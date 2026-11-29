@@ -10,7 +10,18 @@ set -euo pipefail
 HERE=${0:A:h}
 OUT=${1:-/tmp/aiface-stream-jpegs}
 N=30
-rm -rf "$OUT"
+# Only a new or empty folder, or one this script made (marked by .aiface-stream-jpegs), is
+# used, and then only its own sets are replaced: a wrong argument deletes nothing else.
+MARK=.aiface-stream-jpegs
+if [[ -e $OUT && ! -f $OUT/$MARK ]] && [[ ! -d $OUT || -n "$(ls -A "$OUT")" ]]; then
+  echo "$OUT exists and was not made by this script: give a new or empty folder" >&2
+  exit 1
+fi
+mkdir -p "$OUT"
+touch "$OUT/$MARK"
+for old in "$OUT"/src "$OUT"/mandelbrot-*(N/) "$OUT"/noise-*(N/); do
+  [[ -d $old ]] && rm -r -- "$old"
+done
 mkdir -p "$OUT/src"
 
 typeset -A SOURCES

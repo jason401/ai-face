@@ -26,8 +26,11 @@ because its pictures change a few tiles.
 - Receive in the background (USB interrupt fills a buffer while the board decodes): a frame
   takes max(receive, decode + write). Decode + write measured as one loop (16-row strips,
   each written right after it is decoded): **23.6–27.8 ms for 8–19 KB mandelbrot frames
-  (36–42 fps)**, 24.5 ms at 10 KB. With frames ≤ 18.8 KB (USB at 30 fps) **30 fps fits with
-  5–10 ms to spare. This is the 30 fps design (stages 1–6), unchanged by stage 2.**
+  (36–42 fps)**, 24.5 ms at 10 KB; receiving the same frames takes 15–34 ms. At the 12 KB
+  target: max(21, 25) ≈ 25 ms, **30 fps with ~8 ms to spare**. The spare shrinks as frames
+  grow: at 18.8 KB receive alone takes 33.4 ms (decode + write ~27.8 ms), so 30 fps holds up
+  to ~18.8 KB with nothing left over, and USB, not the board, is the limit there.
+  **This is the 30 fps design (stages 1–6), unchanged by stage 2.**
 - What does not fit: noise-like pictures. Decode + write is 34.3–38.0 ms (noise has no
   zero coefficients; decode 19–23 ms), ~1 ms over 1/30 s at the smallest (ffmpeg q 8, 26 KB), and
   those frames are 26–48 KB, so USB alone takes 47–85 ms (12–21 fps) anyway. The receive
@@ -89,7 +92,8 @@ Firmware stays `FACE8` (HELLO unchanged). New board commands, all inside the exi
 
 Mac side (server, `core/aiface`):
 - `POST /stream/frame` with `Content-Type: image/jpeg`: body ≤ 32768 bytes, must be baseline
-  (SOF0) 240×240; otherwise 400 without ending the stream. The reply comes when the board
+  (SOF0) 240×240 with 3 components sampled 4:2:0 (Y 2×2, Cb and Cr 1×1; stage 2: the board
+  refuses other layouts or drops their chroma); otherwise 400 without ending the stream. The reply comes when the board
   has **taken** the frame (`OK J`), not drawn it. Raw bodies (`application/octet-stream`,
   115200 bytes) keep the v1 tile path.
 - After a JPEG frame the server forgets its last picture (`stream_last = None`), so the next
@@ -164,9 +168,9 @@ Mac app (Swift):
   (stage 7).
 - **4:2:0 only.** The board refuses ffmpeg's 4:4:4 and throws away 3/4 of the chroma of a
   real 1×1 4:4:4 picture, which is also 1.8× bigger (20.7 vs 11.6 KB, same Pillow quality)
-  and 1.8× slower to decode (16.9 vs 9.5 ms). Stage 4's check (SOF0, 240×240) should also
-  refuse other sampling than Y 2×2 / C 1×1 (ffmpeg 4:4:4 would otherwise reach the board and
-  fail there).
+  and 1.8× slower to decode (16.9 vs 9.5 ms). The server contract above therefore refuses
+  any sampling other than Y 2×2 / C 1×1 with 400 (ffmpeg 4:4:4 would otherwise reach the
+  board and fail there).
 - **Target JPEG size: ≤ 12 KB (app target, unchanged), hard limit 32768 bytes.** At 12 KB:
   receive 21 ms, decode ~9.7 ms, decode + write ~25 ms → 30 fps with room; 30 fps holds up
   to 18.8 KB (USB), 60 fps needs ≤ 9.4 KB (stage 7).

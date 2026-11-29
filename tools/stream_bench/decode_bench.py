@@ -13,13 +13,15 @@ board decodes while the Mac sends 2 MB without pause.
                                                          # bench, measure, put AI Face back
     python3 tools/stream_bench/decode_bench.py           # bench already on the board
 
-Results: a table on stdout and all samples in /tmp/aiface-decode-bench.json (--out).
+Results: a table on stdout and all samples in /tmp/aiface-decode-bench.json (--out). Exits
+with 1 when a check fails (see failures()): then the numbers are not a measurement.
 Python standard library (and ffmpeg for the PSNR check) only.
 """
 import argparse
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -36,6 +38,7 @@ JPEGS = Path('/tmp/aiface-stream-jpegs')
 RESULTS = Path('/tmp/aiface-decode-bench.json')
 RX_SETS = ('mandelbrot-420-q6', 'noise-420-q8', 'mandelbrot-imageio-0.5')
 RX_BYTES = 2 << 20
+MIN_PSNR = 35   # dB vs ffmpeg's decode, 4:2:0 sets (stage 2 measured 39.5–44.1)
 say = ub.say
 
 
@@ -235,6 +238,48 @@ def report(results):
             say(f'      {k:4} {ms(m["p50"])} / {ms(m["p99"])}  idle {ms(idle["p50"])} / {ms(idle["p99"])}  n={m["n"]}')
 
 
+def expect_refused(name):
+    """ffmpeg's "4:4:4" (every component 1×2) is the one format the board must refuse."""
+    return re.fullmatch(r'[a-z]+-444-q\d+', name) is not None
+
+
+def failures(results, frames, reps):
+    """Why this run is not a measurement (empty list = all checks passed): a set refused that
+    should decode (or the other way round), fewer frames or samples than asked, a decode error
+    or block/PSRAM output different from the whole-picture output, a 4:2:0 picture far from
+    ffmpeg's decode, no LCD samples, or USB bytes lost or changed during RXDEC."""
+    bad = []
+    for name, s in results['sets'].items():
+        if expect_refused(name):
+            if not s.get('refused'):
+                bad.append(f'{name}: decoded, expected the board to refuse it')
+            continue
+        if s.get('refused'):
+            bad.append(f'{name}: refused: {s["refused"]}')
+            continue
+        if s['frames'] != frames:
+            bad.append(f'{name}: {s["frames"]} frames, asked for {frames}')
+        for k, v in s['samples'].items():
+            if len(v) != s['frames'] * reps:
+                bad.append(f'{name}: {k} has {len(v)} samples, expected {s["frames"] * reps}')
+        if s['bad_frames']:
+            bad.append(f'{name}: {len(s["bad_frames"])} frames failed the output checks, first {s["bad_frames"][0]}')
+        if '-444-' not in name and s['psnr_vs_ffmpeg_decode'] < MIN_PSNR:
+            bad.append(f'{name}: {s["psnr_vs_ffmpeg_decode"]:.1f} dB vs ffmpeg decode (< {MIN_PSNR} dB)')
+    if not results['lcd'] or not all(results['lcd'].values()):
+        bad.append('LCD write: no samples')
+    for name in RX_SETS:
+        s = results['sets'].get(name)
+        if s is None or s.get('refused'):
+            continue
+        r = results['rx'].get(name)
+        if r is None:
+            bad.append(f'RXDEC {name}: not run')
+        elif not r['result']['ok'] or r['result'].get('errors') != '0' or not all(r['samples'].values()):
+            bad.append(f'RXDEC {name}: {r["result"]}')
+    return bad
+
+
 def main():
     global JPEGS, RESULTS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -272,9 +317,13 @@ def main():
             RESULTS.write_text(json.dumps(results))
         finally:
             ub.restore(port, flashed)
+    results['failures'] = failures(results, args.frames, args.reps)
     RESULTS.write_text(json.dumps(results))
     report(results)
     say(f'\nall samples: {RESULTS}')
+    if results['failures']:
+        say('\nNOT a valid measurement:\n  ' + '\n  '.join(results['failures']))
+        sys.exit(1)
 
 
 if __name__ == '__main__':
