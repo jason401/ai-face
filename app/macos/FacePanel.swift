@@ -182,7 +182,7 @@ final class FacePanel: NSObject {
         if !onFace { hoverArmed = true }
         guard let p = panel, visible else {
             // Resting on the face (not pressing it) for a moment.
-            if FacePanel.showOnHover && hoverArmed && !down && face.contains(mouse) {
+            if FacePanel.showOnHover && hoverArmed && !down && face.contains(mouse) && NSApp.modalWindow == nil {
                 if hoverSince == 0 { hoverSince = now }
                 if now - hoverSince >= FacePanel.openDelay { show(.peek) }
             } else {
@@ -242,6 +242,8 @@ final class FacePanel: NSObject {
 
     /// A click on the menu bar face: open it pinned, pin a peek, or close it.
     func toggle() {
+        // A file or folder chooser is open: bring it forward instead of a second panel over it.
+        if let modal = NSApp.modalWindow { modal.makeKeyAndOrderFront(nil); return }
         if reason == .pinned { hide() } else { show(.pinned) }
     }
 
@@ -651,10 +653,17 @@ struct FacePanelView: View {
                 }
             }
             HStack(spacing: 6) {
-                Text(model.videoName.isEmpty ? L("MP4 or MOV, played once") : model.videoName + " · " + model.videoLine)
+                if model.videoName.isEmpty {
+                    Text(L("MP4 or MOV, played once"))
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    HStack(spacing: 0) {   // a long name is cut in the middle, the state always shows whole
+                        Text(model.videoName).lineLimit(1).truncationMode(.middle)
+                        Text(" · " + model.videoLine).lineLimit(1).layoutPriority(1)
+                    }
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-                    .help(model.videoName)
+                    .help(model.videoName + " · " + model.videoLine)
+                }
                 Spacer(minLength: 4)
                 Picker("", selection: Binding(get: { model.videoFill }, set: { panel.actions?.panelVideoFill($0) })) {
                     Text(L("Fit")).tag(false)

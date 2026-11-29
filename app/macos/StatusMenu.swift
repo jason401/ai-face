@@ -696,6 +696,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
 
     /// One MP4 or MOV file. Choosing it replaces what plays now; Cancel leaves that playing.
     func panelChooseVideo() {
+        guard NSApp.modalWindow == nil else { return }   // one chooser at a time
         let open = NSOpenPanel()
         open.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
         open.allowsMultipleSelection = false
@@ -706,6 +707,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         NSApp.activate(ignoringOtherApps: true)
         guard open.runModal() == .OK, let url = open.url else { return }
         VideoStreamController.shared.play(url)
+        // Back to the panel, so "Starting…" or a board/file error shows at once; it closes like any pinned panel.
+        panel.show(.pinned)
     }
 
     func panelVideoPlayPause() {
