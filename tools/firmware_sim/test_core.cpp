@@ -1,6 +1,6 @@
 #include "fw.cpp"
-uint32_t fakeMillis=0; FakeSerial Serial; FakeSPI SPI; FakeFS LittleFS; FakeWire Wire;
-std::string cmd(const std::string&c){Serial.out.clear();Serial.in=c+"\n";while(Serial.available())loop();std::string r=Serial.out;while(!r.empty()&&(r.back()=='\n'||r.back()=='\r'))r.pop_back();return r;}
+uint32_t fakeMillis=0; FakeSerial Usb; FakeSPI SPI; FakeFS LittleFS; FakeWire Wire;
+std::string cmd(const std::string&c){Usb.out.clear();Usb.in=c+"\n";while(Usb.available())loop();std::string r=Usb.out;while(!r.empty()&&(r.back()=='\n'||r.back()=='\r'))r.pop_back();return r;}
 void run(uint32_t ms){for(uint32_t t=0;t<ms;t+=20){fakeMillis+=20;loop();}}
 int fails=0;
 #define CHECK(c) do{if(!(c)){printf("FAIL line %d: %s\n",__LINE__,#c);fails++;}}while(0)
@@ -13,7 +13,7 @@ std::string makeImg(int seed,uint32_t &sum){std::string img;sum=0;for(int i=0;i<
 std::string sendPhoto(int id,int seed){
   uint32_t s; std::string img=makeImg(seed,s);
   std::string r=cmd("PHOTO:BEGIN:"+std::to_string(id)+":115200"); if(r!="OK PHOTO") return r;
-  for(size_t o=0;o<img.size();o+=4096){size_t n=min<size_t>(4096,img.size()-o);Serial.out.clear();Serial.in="PHOTO:DATA:"+std::to_string(n)+"\n"+img.substr(o,n);while(Serial.available())loop();if(Serial.out!="OK DATA\r\n")return Serial.out;}
+  for(size_t o=0;o<img.size();o+=4096){size_t n=min<size_t>(4096,img.size()-o);Usb.out.clear();Usb.in="PHOTO:DATA:"+std::to_string(n)+"\n"+img.substr(o,n);while(Usb.available())loop();if(Usb.out!="OK DATA\r\n")return Usb.out;}
   return cmd("PHOTO:END:"+std::to_string(s));
 }
 int main(){

@@ -6,7 +6,10 @@
 #include <LittleFS.h>
 #include <Wire.h>
 #include <esp_heap_caps.h>
+#include <esp_log.h>
+#include "esp_jpeg_dec.h"
 #include "clock_faces.h"
+#include "usb_port.h"
 
 // Wiring follows the module's connectors in order (no crossed wires). ESP32-S3 routes SPI and
 // I2C to any pin, so the XIAO's printed SDA/SCL/MOSI/SCK names do not matter here.
@@ -387,47 +390,47 @@ void updatePhotoScreen(uint32_t now) {
 // bytes are not read as commands. Stops once the line has been quiet for 100 ms.
 void drainSerial() {
   uint32_t quiet=millis();
-  while(millis()-quiet<100) { if(Serial.available()) { Serial.read(); quiet=millis(); } else delay(1); }
+  while(millis()-quiet<100) { if(Usb.available()) { Usb.read(); quiet=millis(); } else delay(1); }
 }
 void photoFail(const char *reply) {
   if(photoIn) photoIn.close();
   LittleFS.remove(PHOTO_TMP);
   drainSerial(); lineLength=0; overflow=false;
-  Serial.println(reply);
+  Usb.println(reply);
 }
 // Shown on purpose (app or AI), like the clock: no saver until the next face arrives.
 void showChosenPhoto(int id) {
-  if(!showPhotoScreen(id,false,false)) { Serial.println(fsReady?"ERR NOPHOTO":"ERR FS"); return; }
+  if(!showPhotoScreen(id,false,false)) { Usb.println(fsReady?"ERR NOPHOTO":"ERR FS"); return; }
   setCurrentPhoto(id); saveActive(PHOTO_SCREEN); idleArmed=false;
-  Serial.println("OK PHOTO");
+  Usb.println("OK PHOTO");
 }
 void photoCommand(char *line) {
   unsigned long a; int id, n=0;
   if(sscanf(line,"PHOTO:BEGIN:%d:%lu%n",&id,&a,&n)==2 && !line[n] && id>=0 && id<MAX_PHOTOS && a==PHOTO_BYTES) {
-    if(!fsReady) { Serial.println("ERR FS"); return; }
+    if(!fsReady) { Usb.println("ERR FS"); return; }
     if(photoIn) photoIn.close();
     LittleFS.remove(PHOTO_TMP);
-    if(LittleFS.usedBytes()+PHOTO_BYTES+8192>LittleFS.totalBytes()) { Serial.println("ERR FULL"); return; }
+    if(LittleFS.usedBytes()+PHOTO_BYTES+8192>LittleFS.totalBytes()) { Usb.println("ERR FULL"); return; }
     photoIn=LittleFS.open(PHOTO_TMP,"w"); photoGot=0; photoSum=0; photoInId=id;
-    Serial.println(photoIn?"OK PHOTO":"ERR FS"); return;
+    Usb.println(photoIn?"OK PHOTO":"ERR FS"); return;
   }
   n=0;
   if(sscanf(line,"PHOTO:DATA:%lu%n",&a,&n)==1 && !line[n] && a>=1 && a<=PHOTO_CHUNK) {
     // The n raw bytes follow the line right away; always consume them, even on error.
-    size_t got=Serial.readBytes((char*)photoBuf,a);
+    size_t got=Usb.readBytes((char*)photoBuf,a);
     if(!photoIn || got!=a || photoGot+a>PHOTO_BYTES) { photoFail("ERR DATA"); return; }
     for(uint32_t i=0;i<a;i++) photoSum=photoSum*31u+photoBuf[i];
     if(photoIn.write(photoBuf,a)!=a) { photoFail("ERR FS"); return; }
-    photoGot+=a; Serial.println("OK DATA"); return;
+    photoGot+=a; Usb.println("OK DATA"); return;
   }
   n=0;
   if(sscanf(line,"PHOTO:END:%lu%n",&a,&n)==1 && !line[n]) {
-    if(!photoIn) { Serial.println("ERR DATA"); return; }
+    if(!photoIn) { Usb.println("ERR DATA"); return; }
     photoIn.close();
     if(photoGot!=PHOTO_BYTES || photoSum!=a) { photoFail("ERR DATA"); return; }
     char path[12]; photoPath(path,photoInId);
     LittleFS.remove(path);
-    if(!LittleFS.rename(PHOTO_TMP,path)) { Serial.println("ERR FS"); return; }
+    if(!LittleFS.rename(PHOTO_TMP,path)) { Usb.println("ERR FS"); return; }
     showChosenPhoto(photoInId); return;
   }
   if(!strcmp(line,"PHOTO:SHOW")) { showChosenPhoto(hasPhoto(currentPhoto)?currentPhoto:nextPhoto(-1)); return; }
@@ -442,29 +445,44 @@ void photoCommand(char *line) {
       int nx=nextPhoto(id);
       if(nx<0 || !showPhotoScreen(nx,photoOverlay,slideshow)) { enterClock(); if(savedActive==PHOTO_SCREEN) saveActive(CLOCK_SCREEN); }
     }
-    Serial.println("OK PHOTO"); return;
+    Usb.println("OK PHOTO"); return;
   }
   if(!strcmp(line,"PHOTO:LIST")) {
-    Serial.printf("OK LIST:%lu:%d\r\n",(unsigned long)photoMask(),hasPhoto(currentPhoto)?currentPhoto:-1); return;
+    Usb.printf("OK LIST:%lu:%d\r\n",(unsigned long)photoMask(),hasPhoto(currentPhoto)?currentPhoto:-1); return;
   }
-  Serial.println("ERR COMMAND");
+  Usb.println("ERR COMMAND");
 }
 
 // ----- streaming: pictures drawn on the Mac, shown as they arrive -----
 // STREAM:ON shows a black screen that only takes pictures; STREAM:OFF (or 3 s without
-// anything from the Mac) goes back to the screen from before. Each picture is one rectangle:
-// STREAM:<x>:<y>:<w>:<h>:<enc>:<n>:<adler32> followed by n raw bytes. enc 0 = RGB565
-// little-endian, enc 1 = runs of <count-1><color lo><color hi>. Nothing is stored in flash.
-// The Mac waits for each "OK STREAM", so the USB line never runs ahead of the board.
+// anything from the Mac) goes back to the screen from before. Nothing is stored in flash.
+// One rectangle (v2): STREAM:<x>:<y>:<w>:<h>:<enc>:<n>:<adler32> followed by n raw bytes.
+// enc 0 = RGB565 little-endian, enc 1 = runs of <count-1><color lo><color hi>. The Mac waits
+// for each "OK STREAM", so the USB line never runs ahead of the board.
+// One whole picture (v3): STREAM:J:<seq>:<n>:<adler32> followed by a 240x240 baseline JPEG
+// of n bytes. "OK J:<seq>" comes as soon as the bytes are in, before decoding: the Mac sends
+// the next picture while this one is drawn, and it waits in the USB receive buffer.
+// A picture that does not decode is skipped, counted in STREAM:STATS; the stream goes on.
+// STREAM:CAPS says the board takes JPEG. Protocol: docs/STREAMING_V3.md.
 // "ERR STREAM": the stream screen is not showing (a swipe, a face or the timeout left it).
 const uint32_t STREAM_MAX=16384, STREAM_PIXELS=240*32, STREAM_IDLE_MS=3000;
-uint8_t *streamIn=nullptr; uint16_t *streamPx=nullptr;   // allocated on the first STREAM:ON
+const uint32_t STREAM_JPEG_MAX=32768, STREAM_RX=40960, STREAM_ROWS=16, STREAM_AVG=32;
+const uint32_t STREAM_KEEP=32768;   // internal RAM left free when the JPEG buffer goes there
+// Allocated on the first STREAM:ON.
+uint8_t *streamIn=nullptr, *streamJpeg=nullptr, *streamStrip=nullptr; uint16_t *streamPx=nullptr;
 int streamBack=CLOCK_SCREEN, streamStage=0;
 bool streamIdle=false;
 uint32_t streamLast=0, streamStart=0, streamFrames=0;
+// JPEG pictures drawn and skipped since STREAM:ON; times of the last 32 drawn ones in µs.
+uint32_t jpegFrames=0, jpegDropped=0, jpegRx[STREAM_AVG], jpegDec[STREAM_AVG], jpegLcd[STREAM_AVG];
+// zlib's adler32. The sums stay below 2^32 for 5552 bytes, so it reduces once per block.
 uint32_t adler32(const uint8_t *p,uint32_t n) {
   uint32_t a=1,b=0;
-  for(uint32_t i=0;i<n;i++) { a=(a+p[i])%65521u; b=(b+a)%65521u; }
+  while(n) {
+    uint32_t k=n<5552 ? n : 5552; n-=k;
+    while(k--) { a+=*p++; b+=a; }
+    a%=65521u; b%=65521u;
+  }
   return (b<<16)|a;
 }
 // Unpacks n bytes into exactly count pixels; false if they do not match.
@@ -483,10 +501,53 @@ bool streamDecode(int enc,const uint8_t *in,uint32_t n,uint16_t *px,uint32_t cou
   }
   return k==count;
 }
+// Decodes streamJpeg in strips of 16 rows (one 4:2:0 MCU row), each written to the LCD right
+// after it is decoded, in the LCD's own byte order (RGB565 big-endian). A picture the header
+// refuses (not 240x240, not baseline, unsupported sampling) draws nothing; one that breaks
+// partway keeps the old picture below the last strip.
+bool streamJpegDraw(uint32_t n,uint32_t &decUs,uint32_t &lcdUs) {
+  decUs=lcdUs=0;
+  uint32_t t=micros();
+  jpeg_dec_config_t cfg=DEFAULT_JPEG_DEC_CONFIG();
+  cfg.output_type=JPEG_PIXEL_FORMAT_RGB565_BE; cfg.block_enable=true;
+  jpeg_dec_handle_t dec;
+  if(jpeg_dec_open(&cfg,&dec)!=JPEG_ERR_OK) return false;
+  jpeg_dec_io_t io; memset(&io,0,sizeof io);
+  io.inbuf=streamJpeg; io.inbuf_len=n;
+  jpeg_dec_header_info_t info;
+  int count=0, len=0, y=0;
+  bool ok=jpeg_dec_parse_header(dec,&io,&info)==JPEG_ERR_OK && info.width==240 && info.height==240
+    && jpeg_dec_get_process_count(dec,&count)==JPEG_ERR_OK && jpeg_dec_get_outbuf_len(dec,&len)==JPEG_ERR_OK
+    && count>0 && len>0 && len<=(int)(240*STREAM_ROWS*2);
+  io.outbuf=streamStrip;
+  bool writing=ok;
+  if(writing) tft.startWrite();
+  for(int i=0;ok && i<count;i++) {
+    int rows=0;
+    ok=jpeg_dec_process(dec,&io)==JPEG_ERR_OK && (rows=io.out_size/480)>0 && y+rows<=240;
+    uint32_t w=micros(); decUs+=w-t;
+    if(!ok) { t=w; break; }
+    tft.setAddrWindow(0,y,240,rows);
+    tft.writePixels((uint16_t*)streamStrip,240*rows,true,true);
+    t=micros(); lcdUs+=t-w;
+    y+=rows;
+  }
+  if(writing) tft.endWrite();
+  jpeg_dec_close(dec);
+  decUs+=micros()-t;
+  return ok && y==240;
+}
 bool enterStream() {
   if(!streamIn) streamIn=(uint8_t*)malloc(STREAM_MAX);
   if(!streamPx) streamPx=(uint16_t*)malloc(STREAM_PIXELS*2);
-  if(!streamIn || !streamPx) return false;
+  // The picture is read and decoded from internal RAM when there is room (PSRAM is slower,
+  // docs/STREAMING_V3.md stage 2); the strip has to be internal and 16-byte aligned.
+  if(!streamJpeg && heap_caps_get_free_size(MALLOC_CAP_INTERNAL)>=STREAM_JPEG_MAX+STREAM_KEEP)
+    streamJpeg=(uint8_t*)heap_caps_malloc(STREAM_JPEG_MAX,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  if(!streamJpeg) streamJpeg=(uint8_t*)heap_caps_malloc(STREAM_JPEG_MAX,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+  if(!streamStrip) streamStrip=(uint8_t*)heap_caps_aligned_alloc(16,240*STREAM_ROWS*2,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  if(!streamIn || !streamPx || !streamJpeg || !streamStrip) return false;
+  jpegFrames=jpegDropped=0;
   if(active!=STREAM_SCREEN) {
     // The saver waits while the Mac streams; it goes on counting from where it was.
     streamBack=active; streamIdle=idleArmed; streamStage=idleStage; streamStart=millis();
@@ -515,29 +576,65 @@ void updateStream(uint32_t now) {
   leaveStream();   // the Mac went quiet (asleep, app closed, cable out)
   screenEvent(active==FIRE_SCREEN ? "fire" : active==CLOCK_SCREEN ? "clock" : active==PHOTO_SCREEN ? "photo" : "face");
 }
+// STREAM:J:<seq>:<n>:<adler32> + n bytes. Times: rx from the header line to the last byte.
+void streamJpegCommand(char *line) {
+  unsigned long seq,n,sum; int used=0;
+  if(sscanf(line,"STREAM:J:%lu:%lu:%lu%n",&seq,&n,&sum,&used)!=3 || line[used] || seq>65535) {
+    drainSerial(); lineLength=0; overflow=false;   // the bytes after the line are not commands
+    Usb.println("ERR COMMAND"); return;
+  }
+  if(n<1 || n>STREAM_JPEG_MAX || !streamJpeg) {
+    drainSerial(); lineLength=0; overflow=false;
+    Usb.println(n>=1 && n<=STREAM_JPEG_MAX ? "ERR STREAM" : "ERR DATA"); return;   // no buffer: never streamed
+  }
+  uint32_t t=micros();
+  uint32_t got=Usb.readBytes((char*)streamJpeg,n);
+  if(got!=n || adler32(streamJpeg,n)!=sum) {
+    drainSerial(); lineLength=0; overflow=false;
+    Usb.println("ERR DATA"); return;
+  }
+  uint32_t rx=micros()-t;
+  if(active!=STREAM_SCREEN) { Usb.println("ERR STREAM"); return; }
+  Usb.printf("OK J:%lu\r\n",seq);
+  streamLast=millis();
+  uint32_t dec,lcd;
+  if(!streamJpegDraw(n,dec,lcd)) { jpegDropped++; return; }
+  uint32_t i=jpegFrames++%STREAM_AVG;
+  jpegRx[i]=rx; jpegDec[i]=dec; jpegLcd[i]=lcd;
+  streamLast=millis();
+}
 void streamCommand(char *line) {
-  if(!strcmp(line,"STREAM:ON")) { Serial.println(enterStream() ? "OK STREAM" : "ERR MEMORY"); return; }
-  if(!strcmp(line,"STREAM:OFF")) { leaveStream(); Serial.println("OK STREAM"); return; }
+  if(!strcmp(line,"STREAM:ON")) { Usb.println(enterStream() ? "OK STREAM" : "ERR MEMORY"); return; }
+  if(!strcmp(line,"STREAM:OFF")) { leaveStream(); Usb.println("OK STREAM"); return; }
   if(!strcmp(line,"STREAM:PING")) {
     if(active==STREAM_SCREEN) streamLast=millis();
-    Serial.println(active==STREAM_SCREEN ? "OK STREAM" : "ERR STREAM"); return;
+    Usb.println(active==STREAM_SCREEN ? "OK STREAM" : "ERR STREAM"); return;
   }
+  if(!strcmp(line,"STREAM:CAPS")) { Usb.println("OK STREAM:CAPS:jpeg"); return; }
+  if(!strcmp(line,"STREAM:STATS")) {
+    uint32_t k=min(jpegFrames,STREAM_AVG), rx=0, dec=0, lcd=0;
+    for(uint32_t i=0;i<k;i++) { rx+=jpegRx[i]; dec+=jpegDec[i]; lcd+=jpegLcd[i]; }
+    if(k) { rx/=k; dec/=k; lcd/=k; }
+    Usb.printf("OK STREAM:STATS:%lu:%lu:%lu:%lu:%lu\r\n",(unsigned long)jpegFrames,(unsigned long)jpegDropped,
+               (unsigned long)rx,(unsigned long)dec,(unsigned long)lcd); return;
+  }
+  if(!strncmp(line,"STREAM:J:",9)) { streamJpegCommand(line); return; }
   int x,y,w,h,enc,used=0; unsigned long n,sum;
   if(sscanf(line,"STREAM:%d:%d:%d:%d:%d:%lu:%lu%n",&x,&y,&w,&h,&enc,&n,&sum,&used)!=7 || line[used]
      || x<0 || y<0 || w<1 || h<1 || x+w>240 || y+h>240 || (uint32_t)(w*h)>STREAM_PIXELS
      || n<1 || n>STREAM_MAX || !streamIn) {
     drainSerial(); lineLength=0; overflow=false;   // the bytes after the line are not commands
-    Serial.println("ERR COMMAND"); return;
+    Usb.println("ERR COMMAND"); return;
   }
-  uint32_t got=Serial.readBytes((char*)streamIn,n);
+  uint32_t got=Usb.readBytes((char*)streamIn,n);
   if(got!=n || adler32(streamIn,n)!=sum || !streamDecode(enc,streamIn,n,streamPx,w*h)) {
     drainSerial(); lineLength=0; overflow=false;
-    Serial.println("ERR DATA"); return;
+    Usb.println("ERR DATA"); return;
   }
-  if(active!=STREAM_SCREEN) { Serial.println("ERR STREAM"); return; }
+  if(active!=STREAM_SCREEN) { Usb.println("ERR STREAM"); return; }
   tft.drawRGBBitmap(x,y,streamPx,w,h);
   streamLast=millis(); streamFrames++;
-  Serial.println("OK STREAM");
+  Usb.println("OK STREAM");
 }
 
 // ----- campfire -----
@@ -1085,7 +1182,7 @@ void touchInit() {
   Wire.beginTransmission(TP_ADDR); Wire.write(0xFE); Wire.write(1); Wire.endTransmission();   // no auto sleep
 }
 void screenEvent(const char *name) {
-  if(Serial) Serial.printf("EVT SCREEN:%s\r\n",name);
+  if(Usb) Usb.printf("EVT SCREEN:%s\r\n",name);
 }
 // 0 face (or a photo), 1 campfire, 2 clock.
 int screenIndex() { return active==FIRE_SCREEN ? 1 : active==CLOCK_SCREEN ? 2 : 0; }
@@ -1243,24 +1340,24 @@ void updateTouch(uint32_t now) {
 }
 
 void command(char *line) {
-  if(!strcmp(line,"HELLO")) { Serial.println("OK FACE8"); return; }
+  if(!strcmp(line,"HELLO")) { Usb.println("OK FACE8"); return; }
   int we=0,wk=0,wd=0,wc=0,wi=0,ww=0,wn=0;
   if(sscanf(line,"WEATHER:%d:%d:%d:%d:%d:%d%n",&we,&wk,&wd,&wc,&wi,&ww,&wn)==6 && !line[wn]
      && we>=0 && we<=1 && wk>=0 && wk<=5 && wd>=0 && wd<=100 && wc>=0 && wc<=100
      && wi>=0 && wi<=100 && ww>=-100 && ww<=100) {
-    setFireWeather(we,wk,wd,wc,wi,ww); Serial.println("OK WEATHER"); return;
+    setFireWeather(we,wk,wd,wc,wi,ww); Usb.println("OK WEATHER"); return;
   }
-  if(!strcmp(line,"OWNERS")) { Serial.printf("OK OWNERS:%d\r\n",OWNER_COLORS); return; }
-  if(!strcmp(line,"TOUCH")) { Serial.printf("OK TOUCH:%d\r\n",touchChip); return; }
+  if(!strcmp(line,"OWNERS")) { Usb.printf("OK OWNERS:%d\r\n",OWNER_COLORS); return; }
+  if(!strcmp(line,"TOUCH")) { Usb.printf("OK TOUCH:%d\r\n",touchChip); return; }
   int style=0, days=0, used=0;
   if(sscanf(line,"CLOCKSTYLE:%d%n",&style,&used)==1 && !line[used] && style>=0 && style<CLOCK_STYLES) {
     if(style!=clockStyle) { clockStyle=style; prefs.putInt("clockstyle",style); }
     if(active==CLOCK_SCREEN) drawClock();
-    Serial.println("OK CLOCKSTYLE"); return;
+    Usb.println("OK CLOCKSTYLE"); return;
   }
   used=0;
   if(sscanf(line,"DATE:%d%n",&days,&used)==1 && !line[used] && days>0) {
-    clockDays=days; Serial.println("OK DATE"); return;
+    clockDays=days; Usb.println("OK DATE"); return;
   }
   int lp=0, lsl=0, lni=0, lf=0, lt=0; used=0;
   if(sscanf(line,"LIGHT:%d:%d:%d:%d:%d%n",&lp,&lsl,&lni,&lf,&lt,&used)==5 && !line[used] && lp>=10 && lp<=100
@@ -1268,29 +1365,29 @@ void command(char *line) {
     uint8_t v[5]={(uint8_t)lp,(uint8_t)lsl,(uint8_t)lni,(uint8_t)lf,(uint8_t)lt}, old[5]={lightPct,lightOffSleeping,lightNight,lightFrom,lightTo};
     lightPct=lp; lightOffSleeping=lsl; lightNight=lni; lightFrom=lf; lightTo=lt;
     if(memcmp(v,old,5)) prefs.putBytes("light",v,5);
-    Serial.println("OK LIGHT"); return;
+    Usb.println("OK LIGHT"); return;
   }
   if(!strcmp(line,"PERF")) {   // diagnostics: drawing time per frame (us): face, fire, clock, slide
-    Serial.printf("OK PERF:%lu:%lu:%lu:%lu\r\n",(unsigned long)perfFace,(unsigned long)perfFire,(unsigned long)perfClock,(unsigned long)perfSlide); return;
+    Usb.printf("OK PERF:%lu:%lu:%lu:%lu\r\n",(unsigned long)perfFace,(unsigned long)perfFire,(unsigned long)perfClock,(unsigned long)perfSlide); return;
   }
   if(!strcmp(line,"MEM")) {   // diagnostics: extra memory (PSRAM) size, free internal heap
-    Serial.printf("OK MEM:%lu:%lu\r\n",(unsigned long)ESP.getPsramSize(),(unsigned long)ESP.getFreeHeap()); return;
+    Usb.printf("OK MEM:%lu:%lu\r\n",(unsigned long)ESP.getPsramSize(),(unsigned long)ESP.getFreeHeap()); return;
   }
   if(!strncmp(line,"PHOTO:",6)) { photoCommand(line); return; }
   if(!strncmp(line,"STREAM:",7)) { streamCommand(line); return; }
   if(!strcmp(line,"FIRE")) {
     // Chosen on purpose, like the clock: no saver until the next face arrives.
     enterFire(); saveActive(FIRE_SCREEN); idleArmed=false;
-    Serial.println("OK FIRE"); return;
+    Usb.println("OK FIRE"); return;
   }
   if(!strcmp(line,"CLOCK")) {
     // Chosen on purpose, so idling stops here (the clock is already the last stage).
     enterClock(); saveActive(-1); idleArmed=false;
-    Serial.println("OK CLOCK"); return;
+    Usb.println("OK CLOCK"); return;
   }
   int h,m,s,n=0;
   if(sscanf(line,"TIME:%d:%d:%d%n",&h,&m,&s,&n)==3 && !line[n] && h>=0 && h<24 && m>=0 && m<60 && s>=0 && s<60) {
-    clockHour=h;clockMinute=m;clockSecond=s;clockStartMillis=millis();clockSynced=true;Serial.println("OK TIME");return;
+    clockHour=h;clockMinute=m;clockSecond=s;clockStartMillis=millis();clockSynced=true;Usb.println("OK TIME");return;
   }
   n=0;
   if(sscanf(line,"TIMER:%d:%d:%d%n",&h,&m,&s,&n)==3 && !line[n] && h>=0 && m>=h && m<=86400 && s>=0 && s<8) {
@@ -1299,7 +1396,7 @@ void command(char *line) {
       cdState=T_RUN; cdTotal=(uint32_t)m*1000UL; cdEnd=millis()+(uint32_t)h*1000UL;
       cdColorIdx=s; cdSeg=-1; cdDirty=true;
     }
-    Serial.println("OK TIMER"); return;
+    Usb.println("OK TIMER"); return;
   }
   n=0;
   int t,o,sl; n=0;
@@ -1307,16 +1404,16 @@ void command(char *line) {
      && o>=0 && o<=1 && sl>=5 && sl<=86400) {
     int32_t next[4]={h,t,o,sl};
     if(memcmp(next,saver,sizeof(next))) { memcpy(saver,next,sizeof(next)); prefs.putBytes("saver",saver,sizeof(saver)); }
-    Serial.println("OK SAVER"); return;
+    Usb.println("OK SAVER"); return;
   }
   int slot,count; n=0;
   if(sscanf(line,"SUM:%d%n",&slot,&n)==1 && !line[n] && slot>=0 && slot<SLOTS) {
-    Serial.printf("OK SUM:%lu\r\n",(unsigned long)modeSum(modes[slot])); return;
+    Usb.printf("OK SUM:%lu\r\n",(unsigned long)modeSum(modes[slot])); return;
   }
   n=0;
   if(sscanf(line,"BEGIN:%d:%d%n",&slot,&count,&n)==2 && !line[n] && slot>=0 && slot<SLOTS && count>=1 && count<=24) {
     memset(&staging,0,sizeof(staging));staging.version=MODE_VERSION;staging.count=count;
-    uploadSlot=slot;received=0;Serial.println("OK BEGIN");return;
+    uploadSlot=slot;received=0;Usb.println("OK BEGIN");return;
   }
   if(!strncmp(line,"FRAME:",6)) {
     Frame f; char *cursor=line+6; bool valid=true;
@@ -1326,20 +1423,20 @@ void command(char *line) {
       f.v[i]=(int16_t)value;cursor=end+1;
     }
     if(uploadSlot<0 || !valid || !validFrame(f) || received>=(int)staging.count) {
-      uploadSlot=-1;Serial.println("ERR FRAME");return;
+      uploadSlot=-1;Usb.println("ERR FRAME");return;
     }
-    staging.frames[received++]=f;Serial.println("OK FRAME");return;
+    staging.frames[received++]=f;Usb.println("OK FRAME");return;
   }
   if(!strcmp(line,"COMMIT")) {
-    if(uploadSlot<0 || received!=(int)staging.count || !validMode(staging)) {Serial.println("ERR INCOMPLETE");return;}
+    if(uploadSlot<0 || received!=(int)staging.count || !validMode(staging)) {Usb.println("ERR INCOMPLETE");return;}
     // Skip the flash write when the slot already holds identical data.
     if(memcmp(&modes[uploadSlot],&staging,sizeof(staging))!=0) {
-      char key[8];snprintf(key,sizeof(key),"mode%d",uploadSlot);
-      if(prefs.putBytes(key,&staging,sizeof(staging))!=sizeof(staging)) {Serial.println("ERR SAVE");return;}
+      char key[16];snprintf(key,sizeof(key),"mode%d",uploadSlot);
+      if(prefs.putBytes(key,&staging,sizeof(staging))!=sizeof(staging)) {Usb.println("ERR SAVE");return;}
       modes[uploadSlot]=staging;
       if(active==uploadSlot) activate(uploadSlot);
     }
-    uploadSlot=-1;Serial.println("OK COMMIT");return;
+    uploadSlot=-1;Usb.println("OK COMMIT");return;
   }
   n=0;
   if(sscanf(line,"STYLE:%d%n",&slot,&n)==1 && !line[n] && slot>=0 && slot<=1) {
@@ -1349,25 +1446,25 @@ void command(char *line) {
       ringDirty=true; cdDirty=true; noticeDrawn=-1;
       if(active==FIRE_SCREEN || active==PHOTO_SCREEN || active==CLOCK_SCREEN) cdDirty=true;
     }
-    Serial.println("OK STYLE"); return;
+    Usb.println("OK STYLE"); return;
   }
   n=0;
   if(sscanf(line,"OWNER:%d%n",&slot,&n)==1 && !line[n] && slot>=0 && slot<OWNER_COLORS) {
-    setOwner(slot); Serial.println("OK OWNER"); return;
+    setOwner(slot); Usb.println("OK OWNER"); return;
   }
   n=0;
   if(sscanf(line,"PLAY:%d%n",&slot,&n)==1 && !line[n] && slot>=0 && slot<SLOTS && validMode(modes[slot])) {
     if(active!=slot || sliding) activate(slot);   // a slide in progress is cancelled
     armIdle(slot,millis());
-    saveActive(slot);Serial.println("OK PLAY");return;
+    saveActive(slot);Usb.println("OK PLAY");return;
   }
-  Serial.println("ERR COMMAND");
+  Usb.println("ERR COMMAND");
 }
 void setup() {
-  // USB CDC drops bytes when its receive buffer overflows (no flow control), so make it
-  // hold a whole photo chunk plus its header line while a face frame is being drawn.
-  Serial.setRxBufferSize(16384);
-  Serial.begin(115200);SPI.begin(TFT_SCK,-1,TFT_MOSI,TFT_CS);
+  // USB has no flow control, so the receive buffer holds a whole photo chunk or one waiting
+  // stream picture (STREAM_RX) while the loop draws. Installed once here, never switched.
+  Usb.begin(STREAM_RX,4096);SPI.begin(TFT_SCK,-1,TFT_MOSI,TFT_CS);
+  esp_log_level_set("JPEG_DEC",ESP_LOG_NONE);   // its error lines would land between replies
   ledcAttach(TFT_BL,5000,8);   // backlight PWM (updateLight sets the level)
   tft.begin(80000000);tft.setRotation(0);tft.fillScreen(GC9A01A_BLACK);   // 80 MHz SPI (library default 40)
   prefs.begin("face-engine",false);
@@ -1395,7 +1492,7 @@ void setup() {
   currentPhoto=prefs.getInt("photo",-1);
   if(!hasPhoto(currentPhoto)) currentPhoto=nextPhoto(-1);
   for(int i=0;i<SLOTS;i++) {
-    char key[8];snprintf(key,sizeof(key),"mode%d",i);
+    char key[16];snprintf(key,sizeof(key),"mode%d",i);
     size_t length=prefs.getBytesLength(key);
     if(length==sizeof(Mode)) prefs.getBytes(key,&modes[i],sizeof(Mode));
     if(!validMode(modes[i])) {
@@ -1410,10 +1507,10 @@ void setup() {
   else drawClockFace();
 }
 void loop() {
-  for(int budget=0;budget<192 && Serial.available();budget++) {
-    char c=Serial.read();
+  for(int budget=0;budget<192 && Usb.available();budget++) {
+    char c=Usb.read();
     if(c=='\n') {
-      if(overflow) Serial.println("ERR LENGTH");
+      if(overflow) Usb.println("ERR LENGTH");
       else if(lineLength) {lineBuffer[lineLength]=0;command(lineBuffer);}
       lineLength=0;overflow=false;
     } else if(c!='\r') {

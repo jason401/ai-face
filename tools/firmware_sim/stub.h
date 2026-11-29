@@ -19,10 +19,11 @@ extern uint32_t fakeMillis;
 inline uint32_t millis(){return fakeMillis;}
 inline uint32_t micros(){return fakeMillis*1000u;}
 inline void delay(uint32_t ms){fakeMillis+=ms;}
+// The USB line (firmware/ESP32_Display/usb_port.h on the board).
 struct FakeSerial {
   std::string in, out;
-  void begin(int){}
-  size_t setRxBufferSize(size_t n){return n;}
+  uint32_t rx=0;   // receive buffer size the firmware asked for
+  bool begin(uint32_t r,uint32_t){rx=r; return true;}
   int available(){return (int)in.size();}
   char read(){char c=in[0]; in.erase(0,1); return c;}
   void println(const char*s){out+=s; out+="\r\n";}
@@ -30,7 +31,7 @@ struct FakeSerial {
   int printf(const char*f,...){char b[256];va_list a;va_start(a,f);int n=vsnprintf(b,sizeof b,f,a);va_end(a);out+=b;return n;}
   explicit operator bool() const {return true;}
 };
-extern FakeSerial Serial;
+extern FakeSerial Usb;
 #define OUTPUT 1
 #define LOW 0
 #define HIGH 1
@@ -58,6 +59,45 @@ struct FakeESP { uint32_t getPsramSize(){return 8u<<20;} uint32_t getFreeHeap(){
 static FakeESP ESP;
 inline bool psramFound(){return true;}
 inline void heap_caps_malloc_extmem_enable(size_t){}
+#define MALLOC_CAP_8BIT 4
+#define MALLOC_CAP_SPIRAM 1024
+#define MALLOC_CAP_INTERNAL 2048
+inline size_t fakeInternalFree=200000;   // what heap_caps_get_free_size(MALLOC_CAP_INTERNAL) says
+inline int lastJpegCaps=0;               // caps of the last 32 KB allocation
+inline size_t heap_caps_get_free_size(uint32_t){return fakeInternalFree;}
+inline void *heap_caps_malloc(size_t n,uint32_t caps){if(n==32768) lastJpegCaps=caps; return malloc(n);}
+inline void *heap_caps_aligned_alloc(size_t a,size_t n,uint32_t){return aligned_alloc(a,(n+a-1)/a*a);}
+typedef enum { ESP_LOG_NONE, ESP_LOG_ERROR } esp_log_level_t;
+inline void esp_log_level_set(const char*,esp_log_level_t){}
+
+// esp_new_jpeg stand-in. A fake "JPEG": FF D8 'S' <width lo hi> <height lo hi> <color lo hi>
+// <strip that fails, FF = none>; it decodes to one color in 16-row strips. Anything else is
+// refused by the header, like a real decoder refusing a picture.
+typedef enum { JPEG_ERR_OK=0, JPEG_ERR_FAIL=-1, JPEG_ERR_BAD_DATA=-5, JPEG_ERR_UNSUPPORT_FMT=-6 } jpeg_error_t;
+typedef enum { JPEG_PIXEL_FORMAT_RGB565_LE=1, JPEG_PIXEL_FORMAT_RGB565_BE=2 } jpeg_pixel_format_t;
+struct jpeg_resolution_t { uint16_t width, height; };
+struct jpeg_dec_config_t { jpeg_pixel_format_t output_type; jpeg_resolution_t scale, clipper; int rotate; bool block_enable; };
+#define DEFAULT_JPEG_DEC_CONFIG() jpeg_dec_config_t{JPEG_PIXEL_FORMAT_RGB565_LE,{0,0},{0,0},0,false}
+struct jpeg_dec_header_info_t { uint16_t width, height; };
+struct jpeg_dec_io_t { uint8_t *inbuf; int inbuf_len, inbuf_remain; uint8_t *outbuf; int out_size; };
+struct FakeJpeg { jpeg_dec_config_t cfg; int w=0, h=0, strip=0, fail=255; uint16_t color=0; };
+typedef FakeJpeg *jpeg_dec_handle_t;
+inline int jpegOpen=0, jpegDecoded=0;   // handles open now; pictures decoded to the end
+inline jpeg_error_t jpeg_dec_open(jpeg_dec_config_t *c,jpeg_dec_handle_t *h){*h=new FakeJpeg; (*h)->cfg=*c; jpegOpen++; return JPEG_ERR_OK;}
+inline jpeg_error_t jpeg_dec_close(jpeg_dec_handle_t h){delete h; jpegOpen--; return JPEG_ERR_OK;}
+inline jpeg_error_t jpeg_dec_parse_header(jpeg_dec_handle_t h,jpeg_dec_io_t *io,jpeg_dec_header_info_t *info){
+  const uint8_t *p=io->inbuf;
+  if(io->inbuf_len<10 || p[0]!=0xFF || p[1]!=0xD8 || p[2]!='S') return JPEG_ERR_BAD_DATA;
+  h->w=p[3]|p[4]<<8; h->h=p[5]|p[6]<<8; h->color=p[7]|p[8]<<8; h->fail=p[9];
+  if(!h->cfg.block_enable || h->cfg.output_type!=JPEG_PIXEL_FORMAT_RGB565_BE || h->h%16) return JPEG_ERR_UNSUPPORT_FMT;
+  info->width=h->w; info->height=h->h; return JPEG_ERR_OK;}
+inline jpeg_error_t jpeg_dec_get_process_count(jpeg_dec_handle_t h,int *n){*n=h->h/16; return JPEG_ERR_OK;}
+inline jpeg_error_t jpeg_dec_get_outbuf_len(jpeg_dec_handle_t h,int *n){*n=h->w*16*2; return JPEG_ERR_OK;}
+inline jpeg_error_t jpeg_dec_process(jpeg_dec_handle_t h,jpeg_dec_io_t *io){
+  if(((uintptr_t)io->outbuf&15) || h->strip>=h->h/16) return JPEG_ERR_FAIL;
+  if(h->strip==h->fail) return JPEG_ERR_BAD_DATA;
+  for(int i=0;i<h->w*16;i++){io->outbuf[2*i]=h->color>>8; io->outbuf[2*i+1]=h->color&255;}   // big-endian
+  io->out_size=h->w*16*2; if(++h->strip==h->h/16) jpegDecoded++; return JPEG_ERR_OK;}
 struct FakeSPI { void begin(int,int,int,int){} };
 extern FakeSPI SPI;
 struct Adafruit_GFX {
@@ -91,6 +131,12 @@ struct Adafruit_GC9A01A : Adafruit_GFX {
   Adafruit_GC9A01A(int,int,int){}
   void begin(uint32_t=0){} void setRotation(int){}
   uint16_t *fb=nullptr;   // when set, what the LCD shows (clipped like the real driver)
+  int writing=0, wx=0, wy=0, ww=0, wh=0, wpos=0;   // startWrite depth, address window, next pixel
+  void startWrite(){writing++;} void endWrite(){writing--;}
+  void setAddrWindow(int x,int y,int w,int h){wx=x; wy=y; ww=w; wh=h; wpos=0;}
+  void writePixels(uint16_t *c,uint32_t n,bool=true,bool bigEndian=false){pixels++;
+    for(uint32_t i=0;i<n && wpos<ww*wh;i++,wpos++){ uint16_t v=bigEndian ? (uint16_t)(c[i]>>8|c[i]<<8) : c[i];
+      int x=wx+wpos%ww, y=wy+wpos/ww; if(fb && x<240 && y<240) fb[y*240+x]=v; }}
   void drawRGBBitmap(int x,int y,uint16_t*b,int w,int h) override {pixels++; if(fb) for(int j=0;j<h;j++) for(int i=0;i<w;i++)
     if(x+i>=0&&x+i<240&&y+j>=0&&y+j<240) fb[(y+j)*240+x+i]=b[j*w+i];}
 };

@@ -82,8 +82,18 @@ Firmware stays `FACE8` (HELLO unchanged). New board commands, all inside the exi
   - `ERR STREAM`: the stream screen is not showing.
   - A frame that fails to decode is skipped silently on the screen, counted in
     `STREAM:STATS` and the stream goes on.
-- `STREAM:STATS` → `OK STREAM:STATS:<frames>:<dropped>:<rx_us>:<dec_us>:<lcd_us>` (averages
-  of the last 32 frames in µs; for the benchmarks).
+- `STREAM:STATS` → `OK STREAM:STATS:<frames>:<dropped>:<rx_us>:<dec_us>:<lcd_us>` (for the
+  benchmarks): JPEG frames drawn and skipped since the last `STREAM:ON`, and averages in µs
+  over the last 32 drawn frames of: rx = header line read to last byte read (how long the
+  board waited for the bytes; ~0 when the frame was already in the receive buffer), dec =
+  decoder open + header + decode + close, lcd = the SPI writes of the strips. Answered on
+  any screen (the numbers of the last stream stay until the next `STREAM:ON`).
+- Errors in detail (stage 3): a `STREAM:J` line that does not parse (or `seq` > 65535) →
+  `ERR COMMAND` after draining, like v2; `n` = 0 or > 32768 → `ERR DATA` after draining;
+  `STREAM:J` before the first `STREAM:ON` since boot (no buffer yet) → `ERR STREAM` after
+  draining. A frame the decoder refuses at the header (size, format, sampling) draws nothing;
+  one that fails partway leaves the strips drawn so far (the checksum already rules out
+  transfer errors, so only a broken encoder can cause this).
 - Flow control is the `OK J` itself: the board reads the next frame only after it has drawn
   the current one, so at most one frame waits in the USB receive buffer while one is decoded.
   Dropping old frames (latest wins) is the sender's job: the server and clients send their
@@ -181,6 +191,22 @@ Mac app (Swift):
   (`esp_log_level_set("JPEG_DEC", ESP_LOG_NONE)` or lower the global level) or the Mac
   sees stray lines between replies. USB receiving at 562 KB/s slows decoding on core 1 by
   0.9–1.4% only (table below).
+- **Stage 3 firmware (2026-11-29).** The IDF driver is installed once in `setup()` by a
+  short task pinned to core 0 (RX ring 40960 bytes, TX 4096), never switched at
+  `STREAM:ON`. Arduino's `Serial` is a macro (`#define Serial HWCDCSerial` in the core's
+  `HardwareSerial.h`), so the shim cannot take that name without `#undef`: it is a `Stream`
+  subclass in `firmware/ESP32_Display/usb_port.h` named `Usb`, and every `Serial.` in the
+  sketch became `Usb.` (photo upload, all commands, `EVT` lines). It reads the ring through a
+  256-byte local buffer for `available()`/`read()` and straight into the caller's buffer for
+  `readBytes()` (1 s timeout per piece, like `Stream`). When the Mac stops reading, one write
+  waits 100 ms and later ones are dropped until the Mac sends again. Decoder logs are off
+  (`esp_log_level_set("JPEG_DEC", ESP_LOG_NONE)`). The 32 KB JPEG buffer goes to internal RAM
+  when at least 64 KB of it is free at the first `STREAM:ON`, else to PSRAM; the 7.5 KB strip
+  is always internal, 16-byte aligned. adler32 now reduces once per 5552 bytes (same result,
+  v2 tiles benefit too). Build (arduino-cli, the flasher's FQBN, `--warnings all`, no
+  warnings): flash 539,810 bytes (16%, was 461,610: the decoder and driver are now linked
+  in), static RAM 57,628 bytes (17%, was 56,740). Free heap with streaming on: to be read
+  with `MEM` in stage 6.
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).

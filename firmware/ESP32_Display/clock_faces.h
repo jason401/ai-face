@@ -168,7 +168,7 @@ static void clockRings(Adafruit_GFX &g, const ClockTime &t) {
     disc2(g, r.r0, r.r1, ccScale(r.rr, r.gg, r.bb, 0.22f));
     if (r.p > 0.002f) arc(g, 0, r.p * 360, r.r0, r.r1, cc(r.rr, r.gg, r.bb));
   }
-  char b[6]; snprintf(b, sizeof b, "%d:%02d", t.h % 12 ? t.h % 12 : 12, t.m);
+  char b[12]; snprintf(b, sizeof b, "%d:%02d", t.h % 12 ? t.h % 12 : 12, t.m);
   text(g, b, CC, CC, &FreeSansBold18pt7b, 0xFFFF);
 }
 

@@ -1,6 +1,6 @@
 // Deterministic contact-sheet inputs from the actual firmware renderer, no hardware.
 #include "fw.cpp"
-uint32_t fakeMillis=0; FakeSerial Serial; FakeSPI SPI; FakeFS LittleFS; FakeWire Wire;
+uint32_t fakeMillis=0; FakeSerial Usb; FakeSPI SPI; FakeFS LittleFS; FakeWire Wire;
 int main(){static uint16_t fb[240*240];tft.fb=fb;setup();
   const char *names[]={"original","clear-night","clear-day","partly-cloudy","overcast","rain","snow","fog"};
   int kinds[]={0,0,0,1,2,3,4,5}, clouds[]={0,0,0,45,100,95,90,100};

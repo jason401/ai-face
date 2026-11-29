@@ -1,8 +1,8 @@
 #include "fw.cpp"
-uint32_t fakeMillis=0; FakeSerial Serial; FakeSPI SPI; FakeFS LittleFS; FakeWire Wire;
+uint32_t fakeMillis=0; FakeSerial Usb; FakeSPI SPI; FakeFS LittleFS; FakeWire Wire;
 int failures=0;
 #define CHECK(c) do {if(!(c)){printf("FAIL %d: %s\n",__LINE__,#c);failures++;}}while(0)
-std::string cmd(const std::string &s){Serial.out.clear();Serial.in=s+"\n";while(Serial.available())loop();std::string r=Serial.out;while(!r.empty()&&(r.back()=='\n'||r.back()=='\r'))r.pop_back();return r;}
+std::string cmd(const std::string &s){Usb.out.clear();Usb.in=s+"\n";while(Usb.available())loop();std::string r=Usb.out;while(!r.empty()&&(r.back()=='\n'||r.back()=='\r'))r.pop_back();return r;}
 int main(){setup();fireInit();
   CHECK(cmd("WEATHER:1:3:0:90:70:-80")=="OK WEATHER");
   CHECK(weatherActive&&weatherKind==3&&weatherTarget[3]==-80);
