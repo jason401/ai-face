@@ -89,8 +89,10 @@ final class FakeTransport: VideoStreamTransport {
             return (true, ["streaming": false])
         default:
             if r.path == "stream/frame" && !frameScript.isEmpty { return frameScript.removeFirst() }
-            guard let o = owner else { return (true, ["streaming": false]) }
-            if o.session != r.session { return (false, ["streaming": false, "busy_by": o.app]) }
+            guard let o = owner else { return (true, ["streaming": false, "message": "The board left the stream screen."]) }
+            if o.session != r.session {
+                return (false, ["streaming": false, "busy_by": o.app, "message": "\(o.app) is streaming to the board."])
+            }
             return (true, ["streaming": true, "bytes": r.body.count])
         }
     }
@@ -248,6 +250,7 @@ do {
     rig.transport.owner = nil   // the board left the stream screen
     rig.source.emit(frame(1))
     spin(until: { rig.controller.state == .finished(fileA, .boardLeft) }, "board left")
+    check(rig.controller.message == "The board left the stream screen.", "swipe message: \(rig.controller.message ?? "nil")")
     check(rig.source.stopped, "player still running after a swipe")
     let count = rig.transport.log.count
     rig.source.emit(frame(2))
@@ -257,6 +260,7 @@ do {
     rig.controller.play(fileA)
     spin(until: { rig.playing(fileA) }, "start again")
     check(rig.transport.requests("stream/start").count == 2 && rig.transport.owner?.session == "S2", "new session")
+    check(rig.controller.framesSent == 0 && rig.controller.framesDropped == 0, "counts of the last playback carried over")
     rig.controller.stop()
 }
 
@@ -270,6 +274,7 @@ do {
     rig.transport.owner = ("AI Face", nil)
     spin(until: { rig.controller.state == .finished(fileA, .takenOver("AI Face")) }, "taken over")
     check(rig.transport.requests("stream/stop").isEmpty, "a stop after the window took over")
+    check(rig.controller.message == "AI Face is streaming to the board.", "takeover message: \(rig.controller.message ?? "nil")")
     check(rig.source.stopped, "player still running")
     rig.controller.play(fileB)
     spin(until: { rig.controller.state == .finished(fileB, .busy("AI Face")) }, "busy while the window streams")
@@ -369,6 +374,31 @@ do {
         spin(for: 0.02)
     }
     check(!rig.controller.jpeg && rig.playing(fileA), "three bad_jpeg did not go raw")
+    rig.controller.stop()
+}
+
+// Paused in JPEG mode, Fit/Fill's frame refused three times: it goes raw then, once more.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    for k in UInt64(1)...3 {
+        let before = rig.transport.requests("stream/frame").count
+        rig.source.emit(frame(k))
+        spin(until: { rig.transport.requests("stream/frame").count == before + 1 && rig.transport.waiting.isEmpty }, "frame \(k)")
+        spin(for: 0.02)
+    }
+    check(rig.transport.requests("stream/frame").last?.contentType == "image/jpeg", "no JPEG before the pause")
+    rig.controller.pause()
+    let frames = rig.transport.requests("stream/frame").count
+    rig.transport.frameScript = Array(repeating: (false, ["streaming": true, "reason": "bad_jpeg"]), count: 3)
+    rig.controller.setScaleMode(.fill)
+    spin(until: { rig.transport.requests("stream/frame").count == frames + 4 }, "the held frame raw after 3 bad_jpeg")
+    spin(for: 0.2)
+    let sent = rig.transport.requests("stream/frame").suffix(4).map(\.contentType)
+    check(sent == ["image/jpeg", "image/jpeg", "image/jpeg", "application/octet-stream"], "paused fallback: \(sent)")
+    check(rig.transport.requests("stream/frame").count == frames + 4, "the raw frame went more than once")
+    check(!rig.controller.jpeg && rig.controller.state == .paused(fileA), "not raw, or the pause ended")
     rig.controller.stop()
 }
 

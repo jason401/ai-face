@@ -150,6 +150,8 @@ final class VideoStreamController {
         generation &+= 1
         let gen = generation
         startPaused = false
+        framesSent = 0
+        framesDropped = 0
         setState(.starting(url))
         whenControlIdle { [weak self] in
             guard let self, self.generation == gen else { return }
@@ -345,7 +347,7 @@ final class VideoStreamController {
         inFlight = nil
         let streaming = reply["streaming"] as? Bool
         if let app = reply["busy_by"] as? String {
-            finish(.takenOver(app))
+            finish(.takenOver(app), message: reply["message"] as? String)
         } else if ok && streaming != false {
             let lost = (reply["lost"] as? Bool) == true
             if !lost && (reply["bytes"] as? Int ?? 0) > 0 { framesSent += 1 }
@@ -355,14 +357,25 @@ final class VideoStreamController {
         } else if !ok && isJPEG && streaming == true,
                   let reason = reply["reason"] as? String, reason == "jpeg_off" || reason == "bad_jpeg" {
             encodeQueue.async { [weak self] in
+                let before = encoder.jpegAllowed
                 if reason == "jpeg_off" { encoder.refuseJPEG() } else { encoder.refused() }   // 3 in a row: raw
                 let allowed = encoder.jpegAllowed
-                DispatchQueue.main.async { if self?.generation == gen { self?.jpeg = allowed } }
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen else { return }
+                    self.jpeg = allowed
+                    // Just gone raw while paused with nothing out: the held frame goes once more,
+                    // raw, even when its resends are used up (a frame out now is encoded raw already).
+                    if before && !allowed, case .paused = self.state, self.inFlight == nil, self.pending == nil,
+                       let held = self.held {
+                        self.pending = held
+                        self.pump()
+                    }
+                }
             }
             resendIfPaused()
             pump()
         } else if streaming == false {
-            finish(.boardLeft)   // swiped away, unplugged, or the lease ran out
+            finish(.boardLeft, message: reply["message"] as? String)   // swiped away, unplugged, or the lease ran out
         } else {
             finish(.failed(reply["message"] as? String ?? L("Could not reach the AI Face server.")))
         }
@@ -390,12 +403,12 @@ final class VideoStreamController {
             self.inFlight = nil
             let streaming = reply["streaming"] as? Bool
             if let app = reply["busy_by"] as? String {
-                self.finish(.takenOver(app))
+                self.finish(.takenOver(app), message: reply["message"] as? String)
             } else if ok && streaming == true {
                 self.keepaliveFailures = 0
                 self.pump()
             } else if streaming == false {
-                self.finish(.boardLeft)
+                self.finish(.boardLeft, message: reply["message"] as? String)
             } else {
                 self.keepaliveFailures += 1   // the server did not answer: the lease still runs a while
                 if self.keepaliveFailures >= 3 {
