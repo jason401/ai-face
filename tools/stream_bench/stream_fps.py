@@ -2,11 +2,12 @@
 """Measure end-to-end FPS and board timings through the running AI Face controller.
 
   python3 tools/stream_bench/stream_fps.py --jpeg --quality 8 14 22
+  python3 tools/stream_bench/stream_fps.py --jpeg --scene mandelbrot --pace 60
   python3 tools/stream_bench/stream_fps.py --raw --scene dot
   python3 tools/stream_bench/stream_fps.py --raw --scene sweep --pace max
 
 Files are generated in TMPDIR and removed after the run. Requires ffmpeg for video
-generation and 30 fps playback. At 30 fps, keep the newest input if the board falls
+generation and paced playback. At 30 or 60 fps, keep the newest input if the board falls
 behind. At maximum speed, send every eligible input in order.
 """
 import argparse
@@ -90,7 +91,7 @@ def measure(face, path, pace, jpeg, count):
             with path.open('rb') as pipe:
                 result = send_pictures(face, enumerate(pictures(pipe, jpeg), 1), jpeg, limit)
         else:
-            with Playback(path, jpeg) as pipe:
+            with Playback(path, jpeg, int(pace)) as pipe:
                 result = send_pictures(face, pipe, jpeg, limit)
         if result['source'] != count:
             raise RuntimeError(f"Expected {count} source pictures, got {result['source']}")
@@ -135,16 +136,16 @@ def send_pictures(face, source, jpeg, limit):
 class Playback:
     """Pace the generated file with ffmpeg -re and keep one pending source picture."""
 
-    def __init__(self, path, jpeg):
-        self.path, self.jpeg = path, jpeg
+    def __init__(self, path, jpeg, fps):
+        self.path, self.jpeg, self.fps = path, jpeg, fps
         self.changed = threading.Condition()
         self.index, self.frame, self.finished = 0, None, False
         self.error = None
 
     def __enter__(self):
-        args = (['-f', 'mjpeg', '-framerate', str(FPS)] if self.jpeg else
+        args = (['-f', 'mjpeg', '-framerate', str(self.fps)] if self.jpeg else
                 ['-f', 'rawvideo', '-pixel_format', 'rgb565le', '-video_size', f'{SIZE}x{SIZE}',
-                 '-framerate', str(FPS)])
+                 '-framerate', str(self.fps)])
         self.ffmpeg = subprocess.Popen(
             # A small nonzero value disables ffmpeg's default initial burst for file input.
             ['ffmpeg', '-nostdin', '-loglevel', 'error', '-re', '-readrate_initial_burst', '0.001',
@@ -222,7 +223,8 @@ def main():
                         help='repeat to select multiple scenes (default: mandelbrot and noise)')
     parser.add_argument('--quality', type=int, choices=range(2, 32), nargs='+', default=[8, 14, 22],
                         metavar='Q', help='ffmpeg MJPEG quality levels (default: 8 14 22)')
-    parser.add_argument('--pace', choices=('30', 'max', 'both'), default='both')
+    parser.add_argument('--pace', choices=('30', '60', 'max', 'both'), default='both',
+                        help='play back at 30 or 60 fps, send at max speed, or measure 30 and max (both)')
     parser.add_argument('--frames', type=int, default=180)
     parser.add_argument('--controller', type=Path, default=DISCOVERY, help='path to controller.json')
     args = parser.parse_args()

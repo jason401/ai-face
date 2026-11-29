@@ -205,7 +205,7 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
     func show() {
         if window == nil { build() }
         if timer == nil {
-            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+            let t = Timer(timeInterval: 1.0 / Double(ScreenLens.maximumFrameRate), repeats: true) { [weak self] _ in self?.tick() }
             RunLoop.main.add(t, forMode: .common)   // keeps running while the mouse drags
             timer = t
         }

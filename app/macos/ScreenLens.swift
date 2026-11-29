@@ -42,6 +42,7 @@ final class ScreenLensRingView: NSView {
 /// the window reads the newest one with `picture()` on the main thread.
 final class ScreenLens: NSObject, SCStreamOutput, SCStreamDelegate {
     static let n = 240
+    static let maximumFrameRate: Int32 = 60
     static let sizes = 120...960                  // inside of the ring, in screen pixels
     var follow = false { didSet { window?.ignoresMouseEvents = follow } }
     var pixels = 240 { didSet { pixels = min(max(pixels, ScreenLens.sizes.lowerBound), ScreenLens.sizes.upperBound) } }
@@ -167,7 +168,7 @@ final class ScreenLens: NSObject, SCStreamOutput, SCStreamDelegate {
         c.width = ScreenLens.n
         c.height = ScreenLens.n
         c.sourceRect = rect
-        c.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        c.minimumFrameInterval = CMTime(value: 1, timescale: ScreenLens.maximumFrameRate)
         c.pixelFormat = kCVPixelFormatType_32BGRA
         c.colorSpaceName = CGColorSpace.sRGB
         c.showsCursor = true

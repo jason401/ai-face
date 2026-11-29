@@ -7,6 +7,8 @@
 #include <Wire.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_lcd_panel_io.h>
+#include <freertos/semphr.h>
 #include "esp_jpeg_dec.h"
 #include "clock_faces.h"
 #include "usb_port.h"
@@ -125,6 +127,7 @@ float ringHeadNow=360.0f+RING_BAND, headDrawn=0;
 char lineBuffer[192]; int lineLength=0; bool overflow=false;
 void drawClockFace();
 void drawClock();
+void closeStreamDisplay();
 
 uint16_t rgb(int r,int g,int b) { return ((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3); }
 const uint16_t C_BLACK=0;
@@ -280,6 +283,7 @@ Pose previewPose(int slot) {
   return p;
 }
 void activate(int slot) {
+  closeStreamDisplay();
   if(slot>=0) lastFace=slot;
   if(active<0 && keepScreen && slot>=0) pose=previewPose(slot);   // continue from the slide
   else if(active<0) {
@@ -295,6 +299,7 @@ void activate(int slot) {
   ringDirty=true; cdDirty=true; noticeSeg=noticeDrawn=-1;
 }
 void enterClock() {
+  closeStreamDisplay();
   active=CLOCK_SCREEN; sliding=false;
   if(!keepScreen) tft.fillScreen(GC9A01A_BLACK);
   if(!psramFound()) drawClockFace();   // the canvas-only clock draws its outer ticks once
@@ -365,6 +370,7 @@ bool drawPhoto(int id) {
 }
 bool showPhotoScreen(int id,bool overlay,bool slides) {
   if(!hasPhoto(id)) return false;
+  closeStreamDisplay();
   active=PHOTO_SCREEN; sliding=false; shownPhoto=id; photoOverlay=overlay; slideshow=slides; lastSlide=millis();
   if(!drawPhoto(id)) { enterClock(); return false; }
   if(cdState!=T_OFF) cdDirty=true;
@@ -468,8 +474,14 @@ void photoCommand(char *line) {
 const uint32_t STREAM_MAX=16384, STREAM_PIXELS=240*32, STREAM_IDLE_MS=3000;
 const uint32_t STREAM_JPEG_MAX=32768, STREAM_RX=40960, STREAM_ROWS=16, STREAM_AVG=32;
 const uint32_t STREAM_KEEP=32768;   // internal RAM left free when the JPEG buffer goes there
+const uint32_t STREAM_STRIP_BYTES=240*STREAM_ROWS*2;
+const spi_host_device_t STREAM_SPI_HOST=SPI2_HOST;   // global Arduino SPI (FSPI) on ESP32-S3
 // Allocated on the first STREAM:ON.
-uint8_t *streamIn=nullptr, *streamJpeg=nullptr, *streamStrip=nullptr; uint16_t *streamPx=nullptr;
+uint8_t *streamIn=nullptr, *streamJpeg=nullptr, *streamStrip[2]={}; uint16_t *streamPx=nullptr;
+esp_lcd_panel_io_handle_t streamPanel=nullptr;
+StaticSemaphore_t streamDoneStorage;
+SemaphoreHandle_t streamDone=nullptr;
+bool streamPending=false;
 int streamBack=CLOCK_SCREEN, streamStage=0;
 bool streamIdle=false;
 uint32_t streamLast=0, streamStart=0, streamFrames=0;
@@ -501,8 +513,80 @@ bool streamDecode(int enc,const uint8_t *in,uint32_t n,uint16_t *px,uint32_t cou
   }
   return k==count;
 }
-// Decodes streamJpeg in strips of 16 rows (one 4:2:0 MCU row), each written to the LCD right
-// after it is decoded, in the LCD's own byte order (RGB565 big-endian). A picture the header
+bool streamColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *ctx) {
+  BaseType_t woken=pdFALSE;
+  xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(ctx),&woken);
+  if(woken) portYIELD_FROM_ISR();   // the SPI panel IO discards the callback's return value
+  return woken==pdTRUE;
+}
+void waitStreamColor() {
+  if(!streamPending) return;
+  xSemaphoreTake(streamDone,portMAX_DELAY);
+  streamPending=false;
+}
+void restoreDisplaySPI() {
+  ESP_ERROR_CHECK(SPI.begin(TFT_SCK,-1,TFT_MOSI,TFT_CS) ? ESP_OK : ESP_FAIL);
+  // IDF owns CS and DC during streaming. Restore Adafruit's software-controlled pins.
+  pinMode(TFT_CS,OUTPUT); digitalWrite(TFT_CS,HIGH);
+  pinMode(TFT_DC,OUTPUT); digitalWrite(TFT_DC,HIGH);
+  tft.setRotation(0);   // the GC9A01A stays initialized across the host handoff
+}
+bool openStreamDisplay() {
+  if(!streamDone) streamDone=xSemaphoreCreateBinaryStatic(&streamDoneStorage);
+  spi_bus_config_t bus={};
+  bus.mosi_io_num=TFT_MOSI; bus.sclk_io_num=TFT_SCK; bus.miso_io_num=-1;
+  bus.quadwp_io_num=bus.quadhd_io_num=-1;
+  bus.data4_io_num=bus.data5_io_num=bus.data6_io_num=bus.data7_io_num=-1;
+  bus.max_transfer_sz=STREAM_STRIP_BYTES;
+  esp_lcd_panel_io_spi_config_t panel={};
+  panel.dc_gpio_num=TFT_DC; panel.cs_gpio_num=TFT_CS; panel.pclk_hz=80000000;
+  panel.spi_mode=0; panel.lcd_cmd_bits=panel.lcd_param_bits=8;
+  panel.trans_queue_depth=2; panel.on_color_trans_done=streamColorDone; panel.user_ctx=streamDone;
+  SPI.end();
+  if(spi_bus_initialize(STREAM_SPI_HOST,&bus,SPI_DMA_CH_AUTO)==ESP_OK) {
+    if(esp_lcd_new_panel_io_spi(STREAM_SPI_HOST,&panel,&streamPanel)==ESP_OK) return true;
+    ESP_ERROR_CHECK(spi_bus_free(STREAM_SPI_HOST));
+  }
+  restoreDisplaySPI();
+  return false;
+}
+void closeStreamDisplay() {
+  if(!streamPanel) return;
+  waitStreamColor();
+  ESP_ERROR_CHECK(esp_lcd_panel_io_del(streamPanel));
+  ESP_ERROR_CHECK(spi_bus_free(STREAM_SPI_HOST));
+  streamPanel=nullptr;
+  restoreDisplaySPI();
+}
+bool queueStreamRect(int x,int y,int w,int h,const uint8_t *be) {
+  uint8_t cols[]={uint8_t(x>>8),uint8_t(x),uint8_t((x+w-1)>>8),uint8_t(x+w-1)};
+  uint8_t rows[]={uint8_t(y>>8),uint8_t(y),uint8_t((y+h-1)>>8),uint8_t(y+h-1)};
+  // tx_param drains earlier DMA before changing the window. Wait only after decoding the
+  // next strip, so the previous color transfer and the decoder run at the same time.
+  waitStreamColor();
+  streamPending=esp_lcd_panel_io_tx_param(streamPanel,GC9A01A_CASET,cols,sizeof cols)==ESP_OK
+    && esp_lcd_panel_io_tx_param(streamPanel,GC9A01A_RASET,rows,sizeof rows)==ESP_OK
+    && esp_lcd_panel_io_tx_color(streamPanel,GC9A01A_RAMWR,be,w*h*2)==ESP_OK;
+  return streamPending;
+}
+// Blocking stream tiles (or a black clear if px is null), with the same DMA buffer and byte
+// order as JPEG. Split tall rectangles so even a 240x32 tile fits the transfer buffer.
+bool drawStreamRect(int x,int y,int w,int h,const uint16_t *px) {
+  uint8_t *be=streamStrip[0];
+  if(!px) memset(be,0,STREAM_STRIP_BYTES);
+  for(int dy=0;dy<h;dy+=STREAM_ROWS) {
+    int rows=min((int)STREAM_ROWS,h-dy);
+    if(px) for(int i=0;i<w*rows;i++) {
+      uint16_t c=px[dy*w+i];
+      be[2*i]=c>>8; be[2*i+1]=c;
+    }
+    if(!queueStreamRect(x,y+dy,w,rows,be)) return false;
+    waitStreamColor();
+  }
+  return true;
+}
+// Decodes streamJpeg in strips of 16 rows (one 4:2:0 MCU row), alternating between two
+// DMA buffers in the LCD's own byte order (RGB565 big-endian). A picture the header
 // refuses (not 240x240, not baseline, unsupported sampling) draws nothing. So does one with
 // 8-row blocks (4:4:4, 4:2:2, gray): the decoder would draw 1x1 4:4:4 with 3/4 of its chroma
 // gone (stage 2). One that breaks partway keeps the old picture below the last strip.
@@ -520,42 +604,41 @@ bool streamJpegDraw(uint32_t n,uint32_t &decUs,uint32_t &lcdUs) {
   bool ok=jpeg_dec_parse_header(dec,&io,&info)==JPEG_ERR_OK && info.width==240 && info.height==240
     && jpeg_dec_get_process_count(dec,&count)==JPEG_ERR_OK && jpeg_dec_get_outbuf_len(dec,&len)==JPEG_ERR_OK
     && count==(int)(240/STREAM_ROWS) && len==(int)(240*STREAM_ROWS*2);
-  io.outbuf=streamStrip;
-  bool writing=ok;
-  if(writing) tft.startWrite();
   for(int i=0;ok && i<count;i++) {
-    int rows=0;
-    ok=jpeg_dec_process(dec,&io)==JPEG_ERR_OK && (rows=io.out_size/480)==(int)STREAM_ROWS && y+rows<=240;
+    io.outbuf=streamStrip[i%2];
+    ok=jpeg_dec_process(dec,&io)==JPEG_ERR_OK && io.out_size==(int)STREAM_STRIP_BYTES;
     uint32_t w=micros(); decUs+=w-t;
     if(!ok) { t=w; break; }
-    tft.setAddrWindow(0,y,240,rows);
-    tft.writePixels((uint16_t*)streamStrip,240*rows,true,true);
+    ok=queueStreamRect(0,y,240,STREAM_ROWS,io.outbuf);
     t=micros(); lcdUs+=t-w;
-    y+=rows;
+    y+=STREAM_ROWS;
   }
-  if(writing) tft.endWrite();
   jpeg_dec_close(dec);
-  decUs+=micros()-t;
+  uint32_t w=micros(); decUs+=w-t;
+  waitStreamColor();   // also drain a partially decoded frame before returning
+  lcdUs+=micros()-w;
   return ok && y==240;
 }
 bool enterStream() {
   if(!streamIn) streamIn=(uint8_t*)malloc(STREAM_MAX);
   if(!streamPx) streamPx=(uint16_t*)malloc(STREAM_PIXELS*2);
+  for(auto &strip:streamStrip) if(!strip)
+    strip=(uint8_t*)heap_caps_aligned_alloc(16,STREAM_STRIP_BYTES,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL);
   // The picture is read and decoded from internal RAM when there is room (PSRAM is slower,
   // docs/STREAMING_V3.md stage 2); the strip has to be internal and 16-byte aligned.
   if(!streamJpeg && heap_caps_get_free_size(MALLOC_CAP_INTERNAL)>=STREAM_JPEG_MAX+STREAM_KEEP)
     streamJpeg=(uint8_t*)heap_caps_malloc(STREAM_JPEG_MAX,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
   if(!streamJpeg) streamJpeg=(uint8_t*)heap_caps_malloc(STREAM_JPEG_MAX,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-  if(!streamStrip) streamStrip=(uint8_t*)heap_caps_aligned_alloc(16,240*STREAM_ROWS*2,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-  if(!streamIn || !streamPx) return false;   // no JPEG buffers: tiles only, STREAM:J says ERR MEMORY
+  if(!streamIn || !streamPx || !streamStrip[0]) return false;
   jpegFrames=jpegDropped=0;
   if(active!=STREAM_SCREEN) {
+    if(!openStreamDisplay()) return false;
     // The saver waits while the Mac streams; it goes on counting from where it was.
     streamBack=active; streamIdle=idleArmed; streamStage=idleStage; streamStart=millis();
     idleArmed=false;
   }
   active=STREAM_SCREEN; sliding=false; streamFrames=0;
-  tft.fillScreen(GC9A01A_BLACK);
+  if(!drawStreamRect(0,0,240,240,nullptr)) { leaveStream(); return false; }
   streamLast=millis();
   return true;
 }
@@ -586,7 +669,7 @@ void streamJpegCommand(char *line) {
     drainSerial(); lineLength=0; overflow=false;   // the bytes after the line are not commands
     Usb.println("ERR COMMAND"); return;
   }
-  if(n<1 || n>STREAM_JPEG_MAX || !streamJpeg || !streamStrip) {
+  if(n<1 || n>STREAM_JPEG_MAX || !streamJpeg || !streamStrip[1]) {
     drainSerial(); lineLength=0; overflow=false;
     Usb.println(n<1 || n>STREAM_JPEG_MAX ? "ERR DATA" : active==STREAM_SCREEN ? "ERR MEMORY" : "ERR STREAM"); return;
   }
@@ -635,7 +718,7 @@ void streamCommand(char *line) {
     Usb.println("ERR DATA"); return;
   }
   if(active!=STREAM_SCREEN) { Usb.println("ERR STREAM"); return; }
-  tft.drawRGBBitmap(x,y,streamPx,w,h);
+  if(!drawStreamRect(x,y,w,h,streamPx)) { Usb.println("ERR DISPLAY"); return; }
   streamLast=millis(); streamFrames++;
   Usb.println("OK STREAM");
 }
@@ -894,6 +977,7 @@ void drawFire() {
   }
 }
 void enterFire() {
+  closeStreamDisplay();
   if(!fireReady) fireInit();
   active=FIRE_SCREEN; sliding=false;
   if(!keepScreen) tft.fillScreen(GC9A01A_BLACK);

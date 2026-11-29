@@ -41,7 +41,7 @@ because its pictures change a few tiles.
   For 60 fps (16.7 ms): frames ≤ 9.4 KB (USB), decode 8.3 ms at 8.4 KB fits, and the LCD
   write has to come down from 15.3 ms toward the 11.5 ms wire time while the CPU decodes,
   i.e. `esp_lcd` with DMA (the Adafruit write keeps the CPU busy). Sequentially the same
-  frames take 23.6 ms (~42 fps). **Stage 7, only if stage 6 shows headroom.**
+  frames take 23.6 ms (~42 fps). Stage 7 also targets more headroom at 30 fps.
 
 ## What is already on this Mac (checked 2026-11-29)
 
@@ -86,8 +86,11 @@ Firmware stays `FACE8` (HELLO unchanged). New board commands, all inside the exi
   benchmarks): JPEG frames drawn and skipped since the last `STREAM:ON`, and averages in µs
   over the last 32 drawn frames of: rx = header line read to last byte read (how long the
   board waited for the bytes; ~0 when the frame was already in the receive buffer), dec =
-  decoder open + header + decode + close, lcd = the SPI writes of the strips. Answered on
-  any screen (the numbers of the last stream stay until the next `STREAM:ON`).
+  decoder open + header + decode + close. In stages 3–6, lcd = the blocking SPI writes.
+  From stage 7, lcd = the time outside the decoder spent submitting LCD transfers and waiting
+  for DMA (including the last strip). DMA time that overlaps decode is already covered by
+  `dec_us`. Together, `dec_us + lcd_us` gives the board's draw-stage wall time. Answered
+  on any screen (the numbers of the last stream stay until the next `STREAM:ON`).
 - Errors in detail (stage 3): a `STREAM:J` line that does not parse (or `seq` > 65535) →
   `ERR COMMAND` after draining, like v2; `n` = 0 or > 32768 → `ERR DATA` after draining;
   `STREAM:J` before the first `STREAM:ON` since boot (no buffer yet) → `ERR STREAM` after
@@ -229,7 +232,7 @@ Mac app (Swift):
   1.0, with no ICC profile (~140 bytes of APP1/APP13 metadata). A JPEG over 32768 bytes goes
   as raw that picture. In JPEG mode a picture with no changed tile is not sent. The window's
   status line shows e.g. `24 fps · 280 KB/s · JPEG q0.55` or `raw tiles · no JPEG`. Capture
-  and timer stay at 30 fps (60 fps is stage 7).
+  and timer were capped at 30 fps through stage 6.
 - **Stage 6 quality control (2026-11-29).** ImageIO starts at 0.40 and can go down to 0.10.
   The lower starting point reduces the time spent above the USB budget on the way to the
   target. Blacking out the 24 off-screen 16×16 tiles saves bytes and decode work. Each tile
@@ -238,6 +241,13 @@ Mac app (Swift):
   and 21.80 fps for a 48-row band (16.91 KB/frame). Hybrid now enters JPEG at > 12%
   changed tiles (about 12 KiB of raw tiles before compression) and returns to raw at
   < 6%, keeping enough hysteresis for the rotating dot and intermediate changes.
+- **Stage 7 LCD DMA.** The stream screen takes SPI2 from Arduino SPI and uses `esp_lcd`
+  at 80 MHz. JPEG decode alternates two 240×16 RGB565 BE buffers (7.5 KiB each, internal
+  DMA-capable RAM, 16-byte aligned). It decodes the next strip while SPI sends the last,
+  then waits for the completion callback before changing CASET/RASET. The final strip
+  completes before the firmware counts the frame as drawn. Raw tiles use the same panel
+  IO and wait before ACK. On exit, the firmware releases DMA and restores Arduino SPI
+  and the LCD rotation before drawing the next screen. [ESP-IDF SPI panel IO implementation](https://raw.githubusercontent.com/espressif/esp-idf/v5.5.2/components/esp_lcd/spi/esp_lcd_panel_io_spi.c)
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).
@@ -261,7 +271,7 @@ while bytes arrive, compared with the same work with no USB traffic.
 | Decode + write in one loop (block BE + writePixels per strip) | mandelbrot 8.4–19 KB 23.6–27.8 ms; noise 26–48 KB 34.3–38.0 ms | 2, 2026-11-29 |
 | Decode while USB receives 562 KB/s | +0.9–1.4% (block 9.20 → 9.29 ms, PSRAM 10.83 → 10.96, decode + write 24.42 → 24.75; noise block 19.04 → 19.25), 2 MB received without loss | 2, 2026-11-29 |
 | v3 fps, mandelbrot / noise / screen lens | 30 fps input: mandelbrot 240/240 at all three qualities, noise 900/900 at q22 (16.12 KB), raw dot 240/240. Max: mandelbrot 41.78–46.18 fps, noise 19.93–32.49 fps. Screen lens with local motion: 29.42 fps. | 6, 2026-11-29 |
-| v3 60 fps attempt | – | 7 |
+| v3 60 fps attempt | Mandelbrot at 60 fps input: 58.67–59.49 fps (237–240/240). DMA max: mandelbrot 62.30–64.90 fps, gray noise 20.31–33.30 fps (240/240 in each run). | 7, 2026-11-29 |
 
 ### Stage 6 — complete streaming path on the board
 
@@ -348,6 +358,60 @@ draw was drained with a stats request before sending the next, measured `rx_us`
 was 15.03 ms at 8.73 KB and 16.21 ms at 9.41 KB (last-32 means), leaving little
 USB margin at 9.41 KB against the 16.7 ms budget. The 12 KiB app target and
 the tested noise sizes exceed that budget.
+
+### Stage 7 — LCD DMA on the board
+
+Uploaded the DMA firmware through `POST /api {"action":"firmware"}` to
+`/dev/cu.usbmodem101` and ran the working-tree controller with temporary app data.
+`/stream/start` advertised RGB565 and JPEG. The max runs used the stage 6 sources and
+sent 240 frames per case. The table uses last-32 board timing means and the final
+drawn-frame count from `/stream/stats`. All max JPEG runs drew 240/240 frames, with
+zero decoder drops, oversized frames or transfer losses.
+
+```sh
+python3 tools/stream_bench/stream_fps.py --jpeg --quality 8 14 22 --pace max --frames 240
+python3 tools/stream_bench/stream_fps.py --jpeg --quality 22 --pace 30 --frames 240
+python3 tools/stream_bench/stream_fps.py --jpeg --scene mandelbrot --quality 8 14 22 --pace 60 --frames 240
+python3 tools/stream_bench/stream_fps.py --raw --scene dot --pace max --frames 240
+```
+
+| Scene | FFmpeg q | Feed | Drawn / input | fps | KB/frame | KB/s | rx / dec / lcd (µs) | ACK gap p99 (ms) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| mandelbrot | 8 | max | 240/240 | 62.30 | 7.62 | 474.5 | 43 / 7632 / 7520 | 17.25 |
+| mandelbrot | 14 | max | 240/240 | 64.35 | 5.15 | 331.2 | 36 / 6577 / 8455 | 16.42 |
+| mandelbrot | 22 | max | 240/240 | 64.90 | 3.60 | 233.5 | 31 / 5912 / 9043 | 15.62 |
+| mandelbrot | 8 | 60 fps | 237/240 | 58.67 | 7.60 | 446.1 | 1098 / 7621 / 7505 | 19.39 |
+| mandelbrot | 14 | 60 fps | 240/240 | 59.45 | 5.15 | 306.0 | 1231 / 6558 / 8432 | 20.02 |
+| mandelbrot | 22 | 60 fps | 240/240 | 59.49 | 3.60 | 214.0 | 1406 / 5892 / 9002 | 20.12 |
+| mandelbrot | 22 | 30 fps | 240/240 | 29.93 | 3.60 | 107.7 | 5186 / 5893 / 9008 | 40.51 |
+| gray noise | 8 | max | 240/240 | 20.31 | 27.08 | 549.9 | 25809 / 19743 / 3288 | 50.84 |
+| gray noise | 14 | max | 240/240 | 25.61 | 21.30 | 545.5 | 17829 / 17256 / 3298 | 40.71 |
+| gray noise | 22 | max | 240/240 | 33.30 | 16.12 | 536.7 | 12107 / 14411 / 3288 | 31.96 |
+| gray noise | 22 | 30 fps | 240/240 | 29.83 | 16.12 | 480.8 | 15171 / 14391 / 3255 | 37.25 |
+| rotating dot | raw | max | 240/240 | 332.86 | 0.06 | 19.1 | — | 3.48 |
+
+The 60 fps feed replays the same generated pictures at a 16.7 ms interval. The sender
+superseded three q8 mandelbrot pictures. The completed paced runs had no decoder
+drops or USB transfer losses. One earlier paced mandelbrot run ended when the board
+left the stream at input 240. The 30 fps retry completed. The cause of the early exit
+is unknown. The raw dot rate counts partial updates.
+
+The draw stage for mandelbrot q8 fell from 22.78 to 15.15 ms (33%), and for gray
+noise q22 from 29.46 to 17.70 ms (40%). The latter leaves 15.63 ms in the board's
+33.33 ms draw budget. Noise throughput reached 537–550 KB/s, close to the 563 KB/s
+USB receive benchmark. The faster draw leaves less time to receive the next frame
+while busy, which raises `rx_us` in the noise runs. A 16.7 ms frame period still
+allows only about 9.4 KB over USB, before protocol overhead.
+
+The 60 fps input results qualify the higher cap. Screen Lens capture and the Streaming
+test timer now use 60 fps. The numbers above measure the benchmark through the
+controller. Live Screen Lens capture and ImageIO encoding add their own timing.
+
+The board ACKed the face, clock, campfire and photo transitions via `/api` and
+the subsequent `STREAM:OFF` return to each screen. The simulator checks the LCD
+framebuffer after those transitions, including the exact stored photo pixels. The
+installed controller reclaimed the board. Verifying the physical LCD picture and
+tearing requires visual inspection. The module has no TE pin.
 
 ### Stage 2 — JPEG decoder and LCD timing
 

@@ -69,6 +69,9 @@ start again if you want the board back.
   `["rgb565le", "jpeg"]`. `format` stays `"rgb565le"` for version 1 clients. Whether the
   board takes JPEG is known once a stream has started: check `formats` in the reply to
   `/stream/start`.
+- `lcd_us` on DMA firmware measures LCD transfer submission and waits, including the
+  last strip's completion. SPI time that overlaps JPEG decode is included in `dec_us`.
+  Earlier firmware reports the time spent in blocking LCD writes as `lcd_us`.
 
 Status codes: 200 OK; 400 bad request (wrong picture size, bad JSON, no board, old firmware,
 a JPEG the board cannot draw or a board without JPEG;

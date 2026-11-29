@@ -10,6 +10,7 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+#include <cassert>
 using std::min; using std::max;
 #define PI 3.14159265358979f
 #define DEG_TO_RAD 0.017453292519943295f
@@ -62,6 +63,7 @@ inline void heap_caps_malloc_extmem_enable(size_t){}
 #define MALLOC_CAP_8BIT 4
 #define MALLOC_CAP_SPIRAM 1024
 #define MALLOC_CAP_INTERNAL 2048
+#define MALLOC_CAP_DMA 4096
 inline size_t fakeInternalFree=200000;   // what heap_caps_get_free_size(MALLOC_CAP_INTERNAL) says
 inline int lastJpegCaps=0;               // caps of the last 32 KB allocation
 inline size_t heap_caps_get_free_size(uint32_t){return fakeInternalFree;}
@@ -100,7 +102,12 @@ inline jpeg_error_t jpeg_dec_process(jpeg_dec_handle_t h,jpeg_dec_io_t *io){
   if(h->strip==h->fail) return JPEG_ERR_BAD_DATA;
   for(int i=0;i<h->w*h->rows;i++){io->outbuf[2*i]=h->color>>8; io->outbuf[2*i+1]=h->color&255;}   // big-endian
   io->out_size=h->w*h->rows*2; if(++h->strip==h->h/h->rows) jpegDecoded++; return JPEG_ERR_OK;}
-struct FakeSPI { void begin(int,int,int,int){} };
+inline bool fakeDmaBus=false;
+struct FakeSPI {
+  bool started=false;
+  bool begin(int,int,int,int){assert(!fakeDmaBus); return started=true;}
+  void end(){started=false;}
+};
 extern FakeSPI SPI;
 struct Adafruit_GFX {
   long pixels=0, tris=0;
@@ -133,18 +140,97 @@ struct Adafruit_GC9A01A : Adafruit_GFX {
   Adafruit_GC9A01A(int,int,int){}
   void begin(uint32_t=0){} void setRotation(int){}
   uint16_t *fb=nullptr;   // when set, what the LCD shows (clipped like the real driver)
-  int writing=0, wx=0, wy=0, ww=0, wh=0, wpos=0;   // startWrite depth, address window, next pixel
-  void startWrite(){writing++;} void endWrite(){writing--;}
-  void setAddrWindow(int x,int y,int w,int h){wx=x; wy=y; ww=w; wh=h; wpos=0;}
-  void writePixels(uint16_t *c,uint32_t n,bool=true,bool bigEndian=false){pixels++;
-    for(uint32_t i=0;i<n && wpos<ww*wh;i++,wpos++){ uint16_t v=bigEndian ? (uint16_t)(c[i]>>8|c[i]<<8) : c[i];
-      int x=wx+wpos%ww, y=wy+wpos/ww; if(fb && x<240 && y<240) fb[y*240+x]=v; }}
-  void drawRGBBitmap(int x,int y,uint16_t*b,int w,int h) override {pixels++; if(fb) for(int j=0;j<h;j++) for(int i=0;i<w;i++)
-    if(x+i>=0&&x+i<240&&y+j>=0&&y+j<240) fb[(y+j)*240+x+i]=b[j*w+i];}
+  void fillScreen(uint16_t c){
+    assert(SPI.started && !fakeDmaBus);
+    pixels++;
+    if(fb) std::fill_n(fb,W*H,c);
+  }
+  void drawRGBBitmap(int x,int y,uint16_t*b,int w,int h) override {
+    assert(SPI.started && !fakeDmaBus);
+    pixels++;
+    if(fb) for(int j=0;j<h;j++) for(int i=0;i<w;i++)
+      if(x+i>=0&&x+i<W&&y+j>=0&&y+j<H) fb[(y+j)*W+x+i]=b[j*w+i];
+  }
 };
+extern Adafruit_GC9A01A tft;
 #define GC9A01A_BLACK 0
 #define GC9A01A_WHITE 0xFFFF
 #define GC9A01A_RED 0xF800
+#define GC9A01A_CASET 0x2A
+#define GC9A01A_RASET 0x2B
+#define GC9A01A_RAMWR 0x2C
+
+// SPI panel IO stand-in. Transfers update the same LCD as Adafruit and complete immediately.
+using esp_err_t=int;
+constexpr esp_err_t ESP_OK=0, ESP_FAIL=-1;
+#define ESP_ERROR_CHECK(expr) do { if((expr)!=ESP_OK) abort(); } while(0)
+using BaseType_t=int;
+constexpr int pdFALSE=0, pdTRUE=1, portMAX_DELAY=-1;
+struct StaticSemaphore_t { bool ready=false; };
+using SemaphoreHandle_t=StaticSemaphore_t*;
+inline SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *sem){return sem;}
+inline void xSemaphoreGiveFromISR(SemaphoreHandle_t sem,BaseType_t *){assert(!sem->ready); sem->ready=true;}
+inline int xSemaphoreTake(SemaphoreHandle_t sem,int){assert(sem->ready); sem->ready=false; return pdTRUE;}
+inline void portYIELD_FROM_ISR(){}
+
+using spi_host_device_t=int;
+constexpr int SPI2_HOST=1, SPI_DMA_CH_AUTO=3;
+struct spi_bus_config_t {
+  int mosi_io_num,miso_io_num,sclk_io_num,quadwp_io_num,quadhd_io_num;
+  int data4_io_num,data5_io_num,data6_io_num,data7_io_num,max_transfer_sz;
+};
+struct FakeLCDIO;
+using esp_lcd_panel_io_handle_t=FakeLCDIO*;
+struct esp_lcd_panel_io_event_data_t {};
+struct esp_lcd_panel_io_spi_config_t {
+  int cs_gpio_num,dc_gpio_num,spi_mode,pclk_hz,trans_queue_depth,lcd_cmd_bits,lcd_param_bits;
+  bool (*on_color_trans_done)(esp_lcd_panel_io_handle_t,esp_lcd_panel_io_event_data_t*,void*);
+  void *user_ctx;
+};
+struct FakeLCDIO {
+  esp_lcd_panel_io_spi_config_t config;
+  int x0=0,y0=0,x1=0,y1=0;
+  const void *previousColor=nullptr, *lastColor=nullptr;
+};
+inline bool fakeNoPanel=false;
+inline int fakeMaxTransfer=0;
+inline esp_err_t spi_bus_initialize(spi_host_device_t host,const spi_bus_config_t *bus,int dma){
+  assert(host==SPI2_HOST && dma==SPI_DMA_CH_AUTO && !SPI.started && !fakeDmaBus);
+  fakeDmaBus=true;
+  fakeMaxTransfer=bus->max_transfer_sz;
+  return ESP_OK;
+}
+inline esp_err_t spi_bus_free(spi_host_device_t host){
+  assert(host==SPI2_HOST && fakeDmaBus && !SPI.started);
+  fakeDmaBus=false;
+  return ESP_OK;
+}
+inline esp_err_t esp_lcd_new_panel_io_spi(int host,const esp_lcd_panel_io_spi_config_t *c,esp_lcd_panel_io_handle_t *out){
+  assert(host==SPI2_HOST && fakeDmaBus && !SPI.started);
+  if(fakeNoPanel) return ESP_FAIL;
+  *out=new FakeLCDIO{*c};
+  return ESP_OK;
+}
+inline esp_err_t esp_lcd_panel_io_del(esp_lcd_panel_io_handle_t io){assert(fakeDmaBus); delete io; return ESP_OK;}
+inline esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io,int cmd,const void *param,size_t size){
+  assert(fakeDmaBus && size==4 && (cmd==GC9A01A_CASET || cmd==GC9A01A_RASET));
+  const uint8_t *p=static_cast<const uint8_t*>(param);
+  int first=p[0]<<8|p[1], last=p[2]<<8|p[3];
+  assert(first<=last && last<240);
+  if(cmd==GC9A01A_CASET) { io->x0=first; io->x1=last; }
+  else { io->y0=first; io->y1=last; }
+  return ESP_OK;
+}
+inline esp_err_t esp_lcd_panel_io_tx_color(esp_lcd_panel_io_handle_t io,int cmd,const void *color,size_t size){
+  assert(fakeDmaBus && cmd==GC9A01A_RAMWR && !(reinterpret_cast<uintptr_t>(color)&15));
+  assert(size==(size_t)((io->x1-io->x0+1)*(io->y1-io->y0+1)*2) && size<=(size_t)fakeMaxTransfer);
+  const uint8_t *p=static_cast<const uint8_t*>(color);
+  for(int y=io->y0;y<=io->y1;y++) for(int x=io->x0;x<=io->x1;x++,p+=2)
+    if(tft.fb) tft.fb[y*240+x]=p[0]<<8|p[1];
+  io->previousColor=io->lastColor; io->lastColor=color;
+  io->config.on_color_trans_done(io,nullptr,io->config.user_ctx);
+  return ESP_OK;
+}
 struct Preferences {
   std::map<std::string,std::vector<uint8_t>> kv;
   long writes=0;
