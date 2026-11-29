@@ -128,17 +128,25 @@ static volatile bool b_busy_on = false, b_busy_idle = true;
 static volatile uint64_t b_busy_sum = 0;
 static volatile uint32_t b_busy_runs = 0;
 static volatile uint32_t b_last_cmd_ms = 0;
+static volatile uint32_t b_last_rx_us = 0;   // when the reader last got bytes (busy runs count only then)
 
 static void handle(char *cmd);
+
+static volatile bool b_base_runs = false;   // true while bench_b() takes the 5 runs with no traffic
+static bool bench_rx_seen(uint32_t start) {
+  return b_base_runs || (int32_t)(b_last_rx_us - start) >= 0;
+}
 
 static void bench_b(uint32_t n, int busy) {
   uint32_t base_us = 0;
   if (busy) {   // base measured on core 1 too, so both numbers come from the same core
     b_busy_sum = 0; b_busy_runs = 0;
+    b_base_runs = true;
     b_busy_on = true;   // 5 runs with no USB traffic yet
     while (b_busy_runs < 5) vTaskDelay(1);
     b_busy_on = false;
     while (!b_busy_idle) vTaskDelay(1);
+    b_base_runs = false;
     base_us = b_busy_sum / b_busy_runs;
     b_busy_sum = 0; b_busy_runs = 0;
   }
@@ -155,7 +163,7 @@ static void bench_b(uint32_t n, int busy) {
     }
     adler_update(chunk, r);
     got += r;
-    t1 = micros();
+    b_last_rx_us = t1 = micros();
   }
   b_busy_on = false;
   while (!b_busy_idle) vTaskDelay(1);
@@ -250,8 +258,14 @@ void loop() {
   if (b_busy_on) {
     b_busy_idle = false;
     while (b_busy_on) {
-      b_busy_sum += timed_work();
-      b_busy_runs++;
+      uint32_t start = micros();
+      uint32_t us = timed_work();
+      // like mode A: a run during which no byte came (sender done or stuck, or the 5 base
+      // runs before GO) is left out of the receive numbers
+      if (bench_rx_seen(start)) {
+        b_busy_sum += us;
+        b_busy_runs++;
+      }
     }
     b_busy_idle = true;
   }

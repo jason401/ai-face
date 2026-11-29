@@ -197,21 +197,26 @@ def measure(fd, mode, data, runs):
     return rows
 
 
-def wait_port(gone_first, timeout=20):
+def wait_port(port, gone_first, timeout=20):
+    """Wait for this same device path. macOS names /dev/cu.usbmodem* after the USB location,
+    so the board keeps its name when it re-enumerates on the same socket; another device
+    that shows up meanwhile is never taken for it."""
     end = time.monotonic() + timeout
     if gone_first:   # mode B re-enumerates: the port goes away, then comes back
-        while ports() and time.monotonic() < end:
+        while os.path.exists(port) and time.monotonic() < end:
             time.sleep(0.05)
-    while not ports() and time.monotonic() < end:
+    while not os.path.exists(port) and time.monotonic() < end:
         time.sleep(0.1)
     time.sleep(0.5)
-    if not ports():
-        raise TimeoutError('board did not come back on USB')
-    return ports()[0]
+    if not os.path.exists(port):
+        raise TimeoutError(f'board did not come back on USB as {port} (now: {ports()})')
+    return port
+
+
+EXPECTED_HELLO = 'OK FACE8'   # what core/aiface/board.py expects from the AI Face firmware
 
 
 def check_face(port):
-    """The AI Face firmware answers HELLO with OK FACE8 (the app's own handshake)."""
     fd = open_port(port)
     try:
         return command(fd, 'HELLO', 'OK FACE', timeout=5)
@@ -228,7 +233,7 @@ def run(port, size, runs):
         say(command(fd, 'MODEB', 'OK MODEB'))
     finally:
         os.close(fd)
-    port = wait_port(True)
+    port = wait_port(port, True)
     fd = open_port(port)
     try:
         pong = command(fd, 'PING', 'PONG', timeout=10)
@@ -241,10 +246,51 @@ def run(port, size, runs):
     return rows
 
 
+def pick_port(wanted, app_port):
+    """--port, else the port the app was using, else the only board on USB."""
+    if wanted:
+        if app_port and wanted != app_port:
+            raise SystemExit(f'--port {wanted} is not the app\'s board ({app_port})')
+        return wanted
+    if app_port:
+        return app_port
+    found = ports()
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise SystemExit('no board on USB (/dev/cu.usbmodem*): plug it in')
+    raise SystemExit(f'several USB serial devices {found}: pick one with --port')
+
+
+def restore(port, flashed):
+    """Put AI Face back. Fails unless the board answers OK FACE8 and the app is connected."""
+    problems = []
+    try:
+        if flashed:
+            say('restore AI Face firmware (app compiles and uploads, takes a while)…')
+            say(f'app firmware: {app_call("firmware", timeout=900)["message"]}')
+            app_call('disconnect')   # check the handshake ourselves, then hand the port back
+            time.sleep(1)
+            hello = check_face(wait_port(port, False))
+            say(f'HELLO -> {hello}')
+            if hello != EXPECTED_HELLO:
+                problems.append(f'board answered {hello!r}, not {EXPECTED_HELLO!r}')
+    finally:
+        say(f'app connect: {app_call("connect", timeout=60)["message"]}')
+    status = app_status()
+    say(f'app status: connected={status["connected"]} port={status["port"]}')
+    if not status['connected']:
+        problems.append('the app is not connected to the board')
+    if port and status['port'] != port:
+        problems.append(f'the app is on {status["port"]}, not {port}')
+    if problems:
+        raise SystemExit('AI Face not restored: ' + '; '.join(problems))
+
+
 def main():
     global CHUNK
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--port', help='default: first /dev/cu.usbmodem*')
+    ap.add_argument('--port', help="default: the app's port (--app), else the only /dev/cu.usbmodem*")
     ap.add_argument('--size', type=int, default=1 << 20)
     ap.add_argument('--runs', type=int, default=3)
     ap.add_argument('--chunk', type=int, default=CHUNK, help='bytes per write on the Mac')
@@ -252,30 +298,26 @@ def main():
                     help='release the AI Face app port, upload the bench first and restore AI Face after')
     args = ap.parse_args()
     CHUNK = args.chunk
-    if args.app:
+    if not args.app:
+        rows = run(pick_port(args.port, None), args.size, args.runs)
+        say(json.dumps(rows, indent=1))
+        return
+    status = app_status()   # before disconnect: the board the app is really using
+    if not status.get('connected') and not args.port:
+        raise SystemExit('the app is not connected to a board: plug it in, or give --port')
+    port = pick_port(args.port, status.get('port') if status.get('connected') else None)
+    rows, flashed = None, False
+    try:
         say(f'app disconnect: {app_call("disconnect")}')
         time.sleep(1)
-    port = args.port or (ports() or [None])[0]
-    if not port:
-        raise SystemExit('no board on USB (/dev/cu.usbmodem*): plug it in')
-    rows = None
-    try:
-        if args.app:
-            upload_bench(port)
-            port = wait_port(False)
+        if not os.path.exists(port):
+            raise SystemExit(f'{port} is gone: plug the board in')
+        flashed = True   # from here the board may not run AI Face any more
+        upload_bench(port)
+        port = wait_port(port, False)
         rows = run(port, args.size, args.runs)
     finally:
-        if args.app:
-            say('restore AI Face firmware (app compiles and uploads, takes a while)…')
-            say(f'app firmware: {app_call("firmware", timeout=900)["message"]}')
-            app_call('disconnect')   # check the handshake ourselves, then hand the port back
-            time.sleep(1)
-            try:
-                say(f'HELLO -> {check_face(wait_port(False))}')
-            finally:
-                say(f'app connect: {app_call("connect", timeout=60)["message"]}')
-            status = app_status()
-            say(f'app status: connected={status["connected"]} port={status["port"]}')
+        restore(port, flashed)
     if rows:
         say(json.dumps(rows, indent=1))
 

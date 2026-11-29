@@ -105,27 +105,32 @@ Mac app (Swift):
 
 - Board and wiring stay as they are. No Wi-Fi, no TinyUSB vendor interface (risk to the
   upload/reset path; only reconsider if stage 1 shows Serial/JTAG below 300 KB/s). Stage 1
-  showed 563 KB/s, so it stays out; it is the only way past the USB ceiling below if 60 fps
-  with frames > 9.4 KB is ever wanted (a later decision).
+  showed 563 KB/s, so it stays out. Whether it would get past the 563 KB/s seen below is not
+  known; that question is only worth asking if 60 fps with frames > 9.4 KB is ever wanted
+  (a later decision).
 - **Receive path: the IDF `usb_serial_jtag` driver (mode b), not HWCDC** (stage 1,
   2026-11-29). Rule was: HWCDC if ≥ 600 KB/s and ≤ 10% slowdown of the work on the loop's
   core, else the driver. HWCDC loses bytes as soon as the Mac sends without pause (only
   ~59% of 1 MB arrived; it drains its queue at ~320 KB/s with the loop doing nothing else)
   and makes 12 ms of loop work take 17.9 ms (+50%). The driver took 1 MB without loss at
   563 KB/s, idle or busy, and slowed the core-1 work by 1.3%.
-  - Both paths and both Mac write sizes (64 KB, 1 MB) give the same 564 KB/s on the Mac side,
-    with the receiver idle or busy, so the ceiling is below the receive code: the USB link
-    itself (likely the 64-byte Serial/JTAG OUT FIFO NAKing until the CPU empties it, plus
-    the Mac host controller's retry timing; not checked further). 30 fps has room (18.8 KB per
-    frame); 60 fps only for frames ≤ 9.4 KB.
+  - Measured: 563 KB/s is the loss-free receive rate of this setup (this board, this Mac,
+    Serial/JTAG, IDF driver). Both paths and both Mac write sizes (64 KB, 1 MB) gave the same
+    564 KB/s on the Mac side, receiver idle or busy, so it does not depend on the receive
+    code we tried. Hypothesis, not checked: the limit is in the link (the 64-byte Serial/JTAG
+    OUT FIFO NAKing until the CPU empties it, plus the Mac host controller's retry timing);
+    other causes on the Mac side are not ruled out. Plan with 563 KB/s: 30 fps has room
+    (18.8 KB per frame); 60 fps only for frames ≤ 9.4 KB.
   - For stage 3: the driver's interrupt is on the core of the task that calls
     `usb_serial_jtag_driver_install()` (core 0 in the bench); the loop (core 1) reads the
     ring buffer with `usb_serial_jtag_read_bytes()` and writes replies with
     `usb_serial_jtag_write_bytes()`. `Serial.end()` drives D−/D+ low and switches the USB pads
     off (the host sees a disconnect); the bench gives them back to the PHY
     (`UsbBench.ino`, `switch_to_b()`). With USB Mode Hardware CDC the core never calls
-    `Serial.begin()` by itself, so the firmware can probably skip HWCDC and install the
-    driver in `setup()` without a re-enumeration (not tried on the board yet).
+    `Serial.begin()` by itself, so the firmware can probably skip HWCDC and, from `setup()`,
+    start a short task pinned to core 0 that installs the driver, without a re-enumeration
+    (not tried on the board yet). Not the install call in `setup()` itself: that runs on
+    core 1, so the interrupt would land on the loop's core, unlike what was measured.
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).
