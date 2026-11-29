@@ -272,6 +272,7 @@ while bytes arrive, compared with the same work with no USB traffic.
 | Decode while USB receives 562 KB/s | +0.9–1.4% (block 9.20 → 9.29 ms, PSRAM 10.83 → 10.96, decode + write 24.42 → 24.75; noise block 19.04 → 19.25), 2 MB received without loss | 2, 2026-11-29 |
 | v3 fps, mandelbrot / noise / screen lens | 30 fps input: mandelbrot 240/240 at all three qualities, noise 900/900 at q22 (16.12 KB), raw dot 240/240. Max: mandelbrot 41.78–46.18 fps, noise 19.93–32.49 fps. Screen lens with local motion: 29.42 fps. | 6, 2026-11-29 |
 | v3 60 fps attempt | Mandelbrot at 60 fps input: 58.67–59.49 fps (237–240/240). DMA max: mandelbrot 62.30–64.90 fps, gray noise 20.31–33.30 fps (240/240 in each run). | 7, 2026-11-29 |
+| Local video (menu bar Video), 30 fps H.264 720p, 62 s | **1860/1860 frames drawn in 62.13 s = 29.94 fps**, dropped 0, ACK gap max 43 ms; with a 35 s pause 29.72 fps | video 4/4, 2026-11-29 |
 
 ### Stage 6 — complete streaming path on the board
 
@@ -433,6 +434,75 @@ the subsequent `STREAM:OFF` return to each screen. The simulator checks the LCD
 framebuffer after those transitions, including the exact stored photo pixels. The
 installed controller reclaimed the board. Verifying the physical LCD picture and
 tearing requires visual inspection. The module has no TE pin.
+
+### Local video — menu bar playback on the board (2026-11-29)
+
+Setup: Mac with Apple Silicon, XIAO ESP32-S3 + GC9A01 240×240 on `/dev/cu.usbmodem101`,
+firmware from stage 7. The installed AI Face was quit and a copy of the staged build
+(`tools/build_app.sh --stage`, 7475dd2 + this change) ran with `HOME=/tmp/aiface-video-qa/home`,
+so the installed app's settings and history were not touched; `lsof /dev/cu.usbmodem101`
+showed one owner before each run, and the installed app reclaimed the port after.
+Playback ran through `tools/stream_bench/video_bench` (the app's own `VideoStream.swift`,
+`VideoPlayer.swift`, `StreamEncoder.swift` and `API.swift`, without the menu bar; the
+panel only calls `play`/`pause`/`resume`/`stop` on the same controller):
+
+```sh
+xcrun swiftc -O -o /tmp/video_bench app/macos/{API,StreamEncoder,VideoPlayer,VideoStream}.swift \
+    tools/stream_bench/video_bench/main.swift
+HOME=<test home> /tmp/video_bench mandel.mp4 --seconds 64                          # continuous
+HOME=<test home> /tmp/video_bench mandel.mp4 --seconds 64 --pause-at 15 --pause-for 35
+```
+
+The menu bar app logs the same line at Stop or the end of the file when started with
+`AIFACE_VIDEO_STATS=1`. Source: `ffmpeg -f lavfi -i mandelbrot=s=1280x720:rate=30 -t 62
+-c:v libx264 -pix_fmt yuv420p` (SDR, 1860 frames, every frame changes). Fit mode.
+
+Three counts, kept apart: **board frames** = JPEG frames the board decoded and finished
+writing to the LCD (`/stream/stats` `frames`, read just before the stop); **acked** = HTTP
+`/stream/frame` replies with bytes taken (the controller's count; one picture behind or
+ahead of the board's at the edges); **superseded** = frames from the player replaced by a
+newer one before they were sent (Mac side, latest wins). fps = board frames / time in
+the playing state.
+
+| Run | Board frames | Played | fps (board) | Dropped | Acked / JPEG | Superseded | rx / dec / lcd (µs) | ACK gap max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Continuous 62 s | 1860 | 62.13 s | **29.94** | 0 | 1859 / 1859 | 0 | 17266 / 9449 / 5938 | 43 ms |
+| 15 s, pause 35 s, resume to end | 1846 | 62.12 s | **29.72** | 0 | 1846 / 1846 | 13 | 17274 / 9446 / 5940 | 92 ms |
+| Portrait MOV 1920×1080 rotation −90°, Fill, 20 s | 599 / 600 | 20.46 s | 29.28 (incl. start) | 0 | 599 / 599 | 1 | 14921 / 7701 / 7342 | 159 ms at 0.5 s |
+
+During the pause `/stream/info` showed `busy_by: "AI Face Video"` and `lease_left` 4.5 s
+(keepalives), and after the end `streaming: false`. The 13 superseded frames came right
+after the resume (the player catches up); no ACK gap over 100 ms.
+
+Fixed by this measurement (numbers before → after, same file and board):
+- **Start stall.** The encoder began raw and went JPEG after a few busy frames, so the
+  first whole frame went raw (~115 KB, 0.11–0.23 s on the line) — the only stall of a
+  62 s playback, and again after every still scene. Video now uses JPEG from the first
+  frame (`StreamEncoder.reset(jpegOnly:)`; raw still when the board has no JPEG or
+  refuses it). ACK gap max 113–225 ms → 43 ms; 1853 → 1860 frames.
+- **25–26 fps after a resume.** The player polled the video output at 30 Hz; a resume
+  restarts the timer at a new phase and near frame boundaries it missed up to 1 frame in
+  6 (a 15.56 s run after resumes drew 405 frames, 26.0 fps). Polling at 60 Hz
+  (`LocalVideoPlayer.pollRate`) sees every frame: 29.72 fps across a 35 s pause.
+  `video_player_check` now checks 10 resumes of a 300-frame file for skipped frames.
+
+Formats through the app's player (headless, 2.5 s each, 1280×720 unless noted):
+H.264 24/30/60 fps (60 shows at 30), HEVC `hvc1` 8-bit, HEVC 10-bit HLG, ProRes 422,
+MPEG-4 Part 2, Motion JPEG, AV1 and the rotated portrait MOV play at the source rate up
+to 30 fps; HEVC 4K30 delivered 23.3 fps on the Mac side (not on the board). Refused with
+the panel's message: HEVC `hev1` and VP9 (`unsupportedCodec`), MKV (`fileUnreadable`),
+audio only (`noVideoTrack`), a truncated MP4 (`playbackFailed`).
+
+Covered by the checks rather than on the board (`project_run test`: `video_player_check`,
+`video_stream_check` and the server tests with a fake board): Fit/Fill and rotation
+geometry, Stop/EOF stop requests, a busy board at start, the Streaming test window taking
+over, the board leaving (swipe, unplug, lease), replacing the file mid-play.
+
+Not verified here (needs a person at the board): tearing and visible stutter on the LCD
+(no TE pin; the counters show no stall), the picture returning to the earlier screen after
+Stop/EOF by eye (stage 6 checked `STREAM:OFF` returns over the protocol), a real swipe and
+USB unplug during video, clicking the menu bar panel itself, and the Draw/Screen modes of
+the Streaming test window with this build.
 
 ### Stage 2 — JPEG decoder and LCD timing
 

@@ -98,6 +98,19 @@ precondition(send(e, band(0)) == "raw")
 precondition(send(e, band(1)) == "raw")
 precondition(send(e, band(2)) == "jpeg")
 
+// Video (jpegOnly): JPEG from the first picture, still stretches send nothing and stay JPEG;
+// raw only without JPEG or after the board refused it.
+e.reset(jpegAllowed: true, jpegOnly: true)
+precondition(send(e, moving(0)) == "jpeg" && e.jpeg)
+for t in 1..<5 { precondition(send(e, moving(t)) == "jpeg") }
+for k in 0..<30 { precondition(send(e, moving(4)) == "none" && e.jpeg, "video calm \(k)") }
+precondition(send(e, moving(5)) == "jpeg")
+precondition(send(e, (moving(5).image, { var d = moving(5).rgb565; d[(100 * n + 100) * 2] ^= 0xFF; return d }())) == "jpeg")
+e.refuseJPEG()
+precondition(send(e, moving(6)) == "raw" && !e.jpeg && !e.jpegOnly)
+e.reset(jpegAllowed: false, jpegOnly: true)
+precondition(send(e, moving(0)) == "raw" && !e.jpegOnly)
+
 // One busy picture between still ones does not switch.
 e.reset(jpegAllowed: true)
 precondition(send(e, flat) == "raw")

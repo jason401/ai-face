@@ -153,10 +153,10 @@ struct Rig {
     var sources: [FakeSource] { box.sources }
     let box = SourceBox()
     let controller: VideoStreamController
-    init(keepaliveAfter: TimeInterval = 10, tick: TimeInterval = 0.02) {
+    init(keepaliveAfter: TimeInterval = 10, tick: TimeInterval = 0.02, logStats: Bool = false) {
         let box = self.box
         controller = VideoStreamController(transport: transport, makeSource: { box.make() },
-                                           keepaliveAfter: keepaliveAfter, tick: tick)
+                                           keepaliveAfter: keepaliveAfter, tick: tick, logStats: logStats)
     }
     var source: FakeSource { sources.last! }
     func playing(_ url: URL) -> Bool { controller.state == .playing(url) }
@@ -422,6 +422,42 @@ do {
     rig.controller.shutdown()   // the app quits
     check(rig.transport.stoppedNow == ["S3"] && rig.controller.state == .finished(fileA, .stopped), "quit did not stop at once")
     check(rig.transport.requests("stream/stop").last?.session != "S3", "quit stopped twice")
+}
+
+// AIFACE_VIDEO_STATS=1: the board's counters are read before the stop, at Stop and at the end of
+// the file; a new playback waits for both. Off (the default above), no stats request goes.
+// The first frame of a video goes as JPEG (StreamEncoder jpegOnly).
+do {
+    let rig = Rig(logStats: true)
+    rig.transport.hold = ["stream/stats"]
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    rig.source.emit(frame(1))
+    spin(until: { rig.controller.framesSent == 1 }, "frame")
+    rig.controller.stop()
+    check(rig.transport.requests("stream/stats").map(\.session) == ["S1"], "Stop did not read the stats")
+    check(rig.transport.requests("stream/stop").isEmpty, "the stop went before the stats reply")
+    rig.controller.play(fileB)
+    spin(for: 0.05)
+    check(rig.transport.requests("stream/start").count == 1, "a new start went before the stats and stop")
+    rig.transport.answer(rig.transport.requests("stream/stats")[0],
+                         (true, ["frames": 1, "dropped": 0, "rx_us": 10, "dec_us": 20, "lcd_us": 30]))
+    spin(until: { rig.playing(fileB) }, "start B after the stop")
+    check(rig.transport.log.map(\.path).suffix(3) == ["stream/stats", "stream/stop", "stream/start"], "order: \(rig.transport.log.map(\.path))")
+    check(rig.controller.lastStats?.contains("board frames=1 dropped=0 rx/dec/lcd=10/20/30 us; acked=1 jpeg=1 ") == true,
+          "stats line: \(rig.controller.lastStats ?? "none")")
+    rig.transport.hold = []
+    rig.source.end(fileB)
+    spin(until: { rig.controller.state == .finished(fileB, .ended) && rig.transport.requests("stream/stop").count == 2 }, "EOF")
+    check(rig.transport.requests("stream/stats").map(\.session) == ["S1", "S2"], "EOF did not read the stats")
+}
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    rig.controller.stop()
+    spin(until: { rig.transport.requests("stream/stop").count == 1 }, "stop")
+    check(rig.transport.requests("stream/stats").isEmpty, "stats read without AIFACE_VIDEO_STATS")
 }
 
 print("video stream: OK")

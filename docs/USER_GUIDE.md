@@ -33,6 +33,7 @@ Inside the panel:
 - **Timer** offers 5, 25 or 50 minutes; **Custom…** asks for the minutes right in the panel. **Cancel timer** appears while one runs.
 - **Keep awake** offers 1, 2 or 4 hours. Active sessions show remaining time and a small sun above the face. It appears only after keep awake is set up in Settings.
 - **Transcribe** (macOS 14.2+) writes down what this Mac plays and what the microphone hears, as text only. See [Transcribe](#transcribe-text-only).
+- **Video** plays a local video on the board (needs the board; see [Local video](#local-video)).
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
 - A row of buttons at the bottom: **Settings**, **Update** (when a new version is found) and **Quit**.
 
@@ -151,6 +152,15 @@ Compilation requires Arduino IDE 2 or `arduino-cli`, the ESP32 board package and
 **Streaming test** (Appearance → Board → Details… → Streaming **Test…**) shows pictures drawn on the Mac live on the board: move the mouse over the round pad for an arrow and trail, drag to draw. The number at the bottom is what the board really receives (frames per second, KB/s). Only changed 16×16 tiles go over USB, as raw RGB565 or color runs. Stop streaming, closing the window, a swipe, or a few seconds without data returns the board to its previous screen; faces chosen meanwhile show in the menu bar at once and on the board when it is back on the face. Needs a firmware update once. Other apps can stream too, one at a time; see [STREAMING_API.md](STREAMING_API.md). The test window always takes the board from them, and AI Face waits with updates while anything streams.
 
 **Screen** mode (top of the Streaming test window) puts a pink ring on the screen whose inside starts at 240×240 real screen pixels; whatever is visible inside it (windows, video, the mouse arrow) streams to the board. Drag the ring's edge to move it; clicks inside go through to the window below. **Follow the mouse** makes the ring follow the pointer. **Size** (or scrolling on the ring) resizes it from 120 to 960 screen pixels: smaller magnifies like a loupe (up to ×2), bigger shrinks a wider area; 240 is 1:1. Uses ScreenCaptureKit and needs the Screen Recording permission once (System Settings → Privacy & Security → Screen & System Audio Recording, then reopen AI Face); the ring itself is left out of the picture. Busy content (video) means more USB data and fewer frames per second.
+
+#### Local video
+
+**Video** in the menu bar panel: 🎞 chooses an MP4 or MOV file and starts it on the board; ⏯ pauses and resumes, ■ stops, the speaker turns the sound on (it plays on the Mac; muted at first). **Fit** shows the whole picture inside the circle, **Fill** fills the circle and crops the sides. Phone videos turn upright by their rotation tag. The panel can close: the video keeps playing while you use other apps. Stop, the end of the file, a swipe on the board or unplugging it returns the board to the screen it showed before; a pause can last as long as you like. Choosing another file replaces the current one.
+
+- **Formats.** What macOS itself plays in MP4/MOV: H.264, HEVC (`hvc1`), ProRes, MPEG-4 Part 2, Motion JPEG, AV1 (on Macs with an AV1 decoder; checked on Apple M-series with one). Not: HEVC tagged `hev1`, VP9, MKV/WebM files; the panel says "macOS cannot play this video's format." Convert with e.g. `ffmpeg -i in.mkv -c:v libx264 -pix_fmt yuv420p out.mp4`. HDR (HLG/PQ) plays with SDR colors.
+- **Frame rate.** Up to 30 fps on the board (a 60 fps file shows every second frame; 24 fps stays 24). A 4K HEVC file can drop to ~23 fps on the Mac side; 1080p or smaller is smoothest.
+- **One stream at a time.** When another app streams to the board, the video does not start and says who has it; the Streaming test window always takes the board over and the video stops with a note.
+- Needs firmware with JPEG streaming (Update firmware once). Without it the video still plays, but at a few frames per second.
 
 The current protocol is FACE8; older firmware needs an update before connecting. Use the default partition scheme containing SPIFFS for photo storage. `ESP32_FQBN` can override board configuration. The app retains timer state across board restarts.
 

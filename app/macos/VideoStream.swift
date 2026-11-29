@@ -112,11 +112,22 @@ final class VideoStreamController {
     private(set) var framesSent = 0, framesDropped = 0
     /// The server's words for the last end, when it gave any (e.g. "X is streaming to the board.").
     private(set) var message: String?
+    /// Board measurement (AIFACE_VIDEO_STATS=1, docs/STREAMING_V3.md): at Stop or the end of the
+    /// file the board's JPEG counters (/stream/stats) are read before the stop and logged with
+    /// this playback's own counts. The last line, also for the checks.
+    private(set) var lastStats: String?
 
     private let transport: VideoStreamTransport
     private let makeSource: () -> VideoFrameSource
     private let keepaliveAfter: TimeInterval
     private let tick: TimeInterval
+    private let logStats: Bool
+    private var jpegSent = 0                    // of framesSent, the JPEG ones (the board counts only these)
+    private var playedTime: CFTimeInterval = 0  // time in .playing, for the board's frames per second
+    private var playingSince: CFTimeInterval?
+    private var lastAck: CFTimeInterval?        // ACK gaps while playing, to spot stalls
+    private var maxAckGap: CFTimeInterval = 0
+    private var longAckGaps: [CFTimeInterval] = []   // played seconds at each gap over 100 ms
     private let encodeQueue = DispatchQueue(label: "AIFace.VideoStream.encode", qos: .userInitiated)
 
     private var generation: UInt64 = 0
@@ -139,11 +150,13 @@ final class VideoStreamController {
     /// `keepaliveAfter`: seconds without a request before a keepalive (well inside the lease).
     init(transport: VideoStreamTransport = APIVideoStreamTransport(),
          makeSource: @escaping () -> VideoFrameSource = { LocalVideoPlayer() },
-         keepaliveAfter: TimeInterval = 1.5, tick: TimeInterval = 0.5) {
+         keepaliveAfter: TimeInterval = 1.5, tick: TimeInterval = 0.5,
+         logStats: Bool = ProcessInfo.processInfo.environment["AIFACE_VIDEO_STATS"] == "1") {
         self.transport = transport
         self.makeSource = makeSource
         self.keepaliveAfter = keepaliveAfter
         self.tick = tick
+        self.logStats = logStats
     }
 
     // MARK: - Controls
@@ -156,6 +169,10 @@ final class VideoStreamController {
         startPaused = false
         framesSent = 0
         framesDropped = 0
+        jpegSent = 0
+        playedTime = 0
+        maxAckGap = 0
+        longAckGaps = []
         setState(.starting(url))
         whenControlIdle { [weak self] in
             guard let self, self.generation == gen else { return }
@@ -238,7 +255,7 @@ final class VideoStreamController {
         message = nil
         jpeg = (reply["formats"] as? [String] ?? []).contains("jpeg")
         let encoder = StreamEncoder(), allowed = jpeg
-        encodeQueue.async { encoder.reset(jpegAllowed: allowed) }
+        encodeQueue.async { encoder.reset(jpegAllowed: allowed, jpegOnly: true) }
         self.encoder = encoder
         keepaliveFailures = 0
         lastRequest = CACurrentMediaTime()
@@ -285,7 +302,11 @@ final class VideoStreamController {
         inFlight = nil
         startPaused = false
         switch end {
-        case .stopped, .ended, .failed:
+        case .stopped, .ended:
+            if let session {
+                if logStats { sendStatsAndStop(session, counts: counts()) } else { sendStop(session) }
+            }
+        case .failed:
             if let session { sendStop(session) }
         case .boardLeft, .busy, .takenOver:
             break   // the stream is no longer ours: a stop would be refused anyway
@@ -301,6 +322,32 @@ final class VideoStreamController {
         transport.send("stream/stop", session: session, body: Data(), contentType: "application/octet-stream") { [weak self] _, _ in
             self?.controlDone()   // the reply needs nothing: an old session cannot stop a newer one
         }
+    }
+
+    /// The board's counters first, then the stop (which ends them), as one control step.
+    private func sendStatsAndStop(_ session: String, counts: String) {
+        controlInFlight += 1
+        transport.send("stream/stats", session: session, body: Data(), contentType: "application/octet-stream") { [weak self] ok, reply in
+            let n = { (key: String) in (reply[key] as? Int).map(String.init) ?? "?" }
+            var line = "AI Face Video stats: board frames=\(n("frames")) dropped=\(n("dropped")) " +
+                "rx/dec/lcd=\(n("rx_us"))/\(n("dec_us"))/\(n("lcd_us")) us; \(counts)"
+            if !ok { line += "; stats failed: \(reply["message"] as? String ?? "?")" }
+            NSLog("%@", line)
+            self?.lastStats = line
+            self?.sendStop(session)
+            self?.controlDone()
+        }
+    }
+
+    private var played: CFTimeInterval {
+        playedTime + (playingSince.map { CACurrentMediaTime() - $0 } ?? 0)
+    }
+
+    private func counts() -> String {
+        let at = longAckGaps.prefix(20).map { String(format: "%.1f", $0) }.joined(separator: ",")
+        return "acked=\(framesSent) jpeg=\(jpegSent) superseded=\(framesDropped) " +
+            String(format: "played=%.2f s ack_gap_max=%.0f ms gaps_over_100ms=%d", played, maxAckGap * 1000, longAckGaps.count) +
+            (at.isEmpty ? "" : " at \(at) s")
     }
 
     private func whenControlIdle(_ next: @escaping () -> Void) {
@@ -339,6 +386,7 @@ final class VideoStreamController {
                 self.held = frame
                 guard let body else {   // JPEG mode and nothing changed: the board shows it already
                     self.inFlight = nil
+                    self.lastAck = nil   // a still picture is not a stall
                     self.pump()
                     return
                 }
@@ -360,7 +408,18 @@ final class VideoStreamController {
             finish(.takenOver(app), message: reply["message"] as? String)
         } else if ok && streaming != false {
             let lost = (reply["lost"] as? Bool) == true
-            if !lost && (reply["bytes"] as? Int ?? 0) > 0 { framesSent += 1 }
+            if !lost && (reply["bytes"] as? Int ?? 0) > 0 {
+                framesSent += 1
+                if isJPEG { jpegSent += 1 }
+                if case .playing = state {
+                    let now = CACurrentMediaTime()
+                    if let last = lastAck {
+                        maxAckGap = max(maxAckGap, now - last)
+                        if now - last > 0.1 { longAckGaps.append(played) }
+                    }
+                    lastAck = now
+                }
+            }
             encodeQueue.async { encoder.taken(lost: lost) }   // lost: the next one goes whole
             if lost { resendIfPaused() }
             pump()
@@ -446,6 +505,13 @@ final class VideoStreamController {
 
     private func setState(_ new: VideoStreamState) {
         guard new != state else { return }
+        if case .playing = new {
+            if playingSince == nil { playingSince = CACurrentMediaTime() }
+        } else if let since = playingSince {
+            playedTime += CACurrentMediaTime() - since
+            playingSince = nil
+            lastAck = nil   // a pause is not a stall
+        }
         state = new
         onStateChange?(new)
     }

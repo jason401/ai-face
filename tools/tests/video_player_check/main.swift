@@ -441,6 +441,7 @@ let landscapeRot180MOV = workDir.appendingPathComponent("landscape_rot180.mov")
 let squareRot45MOV = workDir.appendingPathComponent("square_rot45.mov")
 let anamorphicMOV = workDir.appendingPathComponent("anamorphic_16x9.mov")
 let fast60fpsMP4 = workDir.appendingPathComponent("fast_60fps.mp4")
+let steady30fpsMP4 = workDir.appendingPathComponent("steady_30fps.mp4")
 let audioOnlyMP4 = workDir.appendingPathComponent("audio_only.mp4")
 let disabledVideoMOV = workDir.appendingPathComponent("disabled_video_audio.mov")
 let corruptMP4 = workDir.appendingPathComponent("corrupt.mp4")
@@ -457,6 +458,7 @@ writeQuadrantVideo(to: squareRot45MOV, fileType: .mov, width: 200, height: 200, 
 writeQuadrantVideo(to: anamorphicMOV, fileType: .mov, width: 180, height: 180, fps: 24, frameCount: 12,
                    pixelAspectRatio: (16, 9))
 writeQuadrantVideo(to: fast60fpsMP4, fileType: .mp4, width: 320, height: 180, fps: 60, frameCount: 60)
+writeQuadrantVideo(to: steady30fpsMP4, fileType: .mp4, width: 320, height: 180, fps: 30, frameCount: 300)
 writeAudioOnlyMP4(to: audioOnlyMP4)
 writeDisabledVideoWithAudioMOV(to: disabledVideoMOV)
 try Data("this is not a video file".utf8).write(to: corruptMP4)
@@ -738,6 +740,35 @@ do {
     check(waitUntil(5) { lock.withLock { ended } }, "resumed playback should reach EOF")
     check(!player.hasActiveResources, "resources must be cleaned up after resumed EOF")
     print("pause/resume + paused Fit->Fill re-render: OK")
+}
+
+// MARK: - 8b. Every 30 fps frame across resumes (each restarts the poll timer at a new phase)
+
+do {
+    // Polling at the frame rate itself skipped up to 1 frame in 6 for some phases (measured on
+    // the board: 25-26 fps after a resume); at LocalVideoPlayer.pollRate no frame is skipped.
+    let lock = NSLock()
+    var pts: [Double] = []
+    var ended = false
+    player.onStateChange = nil
+    player.onError = { err in fail("30fps resume check: \(err)") }
+    player.onFrame = { frame in lock.withLock { pts.append(frame.presentationTime.seconds) } }
+    player.onEnd = { _ in lock.withLock { ended = true } }
+    player.scaleMode = .fit
+    player.open(steady30fpsMP4)
+    check(waitUntil(5) { lock.withLock { !pts.isEmpty } }, "30fps resume check: no first frame")
+    for _ in 0..<10 {
+        _ = waitUntil(0.6) { false }
+        player.pause()
+        _ = waitUntil(0.1) { false }
+        player.resume()
+    }
+    check(waitUntil(15) { lock.withLock { ended } }, "30fps resume check: playback did not end")
+    let all = lock.withLock { pts }
+    let skips = zip(all, all.dropFirst()).filter { $1 - $0 > 1.5 / 30 }.count
+    check(skips == 0, "30fps resume check: \(skips) skipped frames in \(all.count) (poll timer phase)")
+    check(all.count >= 295, "30fps resume check: \(all.count) of 300 frames")
+    print("30fps every frame across 10 resumes: OK (\(all.count) frames)")
 }
 
 // MARK: - 9. Error handling & recovery + file replacement cleanup

@@ -314,6 +314,10 @@ final class LocalVideoPlayer: @unchecked Sendable {
     static let boardSize = StreamEncoder.n
     static let maxFrameRate: Double = 30
     static let minFrameInterval = CMTime(value: 1, timescale: Int32(LocalVideoPlayer.maxFrameRate))
+    /// Polls of the video output per second: twice the frame rate, so every 30 fps frame is
+    /// seen whatever the timer's phase. Polling at the frame rate itself skipped up to 1 frame
+    /// in 6 (25 fps) when a play or resume started the timer near frame boundaries.
+    static let pollRate = 2 * LocalVideoPlayer.maxFrameRate
     static let supportedExtensions: Set<String> = ["mp4", "mov"]
 
     /// Called on the player's background serial queue for each newly rendered frame (and once
@@ -672,7 +676,7 @@ final class LocalVideoPlayer: @unchecked Sendable {
         stopTimerLocked()
         let gen = generation
         let source = DispatchSource.makeTimerSource(queue: queue)
-        let intervalNs = Int((1_000_000_000.0 / LocalVideoPlayer.maxFrameRate).rounded())
+        let intervalNs = Int((1_000_000_000.0 / LocalVideoPlayer.pollRate).rounded())
         source.schedule(deadline: .now() + .nanoseconds(intervalNs),
                         repeating: .nanoseconds(intervalNs),
                         leeway: .milliseconds(2))

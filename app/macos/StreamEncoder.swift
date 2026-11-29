@@ -30,6 +30,10 @@ final class StreamEncoder {
     /// Whether the board takes JPEG (`formats` of /stream/start). Off: always raw.
     private(set) var jpegAllowed = false
     private(set) var jpeg = false          // the mode: JPEG pictures now
+    /// Video: JPEG from the first picture and never back to raw for calm stretches. A raw
+    /// picture of a whole moving frame takes ~0.2 s on the line (measured: the only stall of a
+    /// 62 s playback), and in hybrid mode one goes at the start and after every still scene.
+    private(set) var jpegOnly = false
     private(set) var quality = StreamEncoder.initialQuality
     /// How the last picture sent went: the quality it was encoded at, nil when it went raw
     /// (also in JPEG mode, for a picture too big as JPEG).
@@ -37,10 +41,11 @@ final class StreamEncoder {
     private var last: Data?                // the last picture sent, as RGB565 (not the JPEG's decode)
     private var busy = 0, calm = 0, refusals = 0
 
-    /// A new stream: nothing sent yet, raw first.
-    func reset(jpegAllowed: Bool) {
+    /// A new stream: nothing sent yet, raw first (JPEG first with `jpegOnly`).
+    func reset(jpegAllowed: Bool, jpegOnly: Bool = false) {
         self.jpegAllowed = jpegAllowed
-        jpeg = false
+        self.jpegOnly = jpegOnly && jpegAllowed
+        jpeg = self.jpegOnly
         quality = StreamEncoder.initialQuality
         sentQuality = nil
         last = nil
@@ -53,6 +58,7 @@ final class StreamEncoder {
     /// for it): raw from now on.
     func refuseJPEG() {
         jpegAllowed = false
+        jpegOnly = false
         jpeg = false
         sentQuality = nil
         busy = 0
@@ -98,7 +104,7 @@ final class StreamEncoder {
     /// and not one tile changed: the board already shows it).
     func next(_ rgb565: Data, image: () -> CGImage?) -> (body: Data, contentType: String)? {
         let share = StreamEncoder.changedShare(last, rgb565)
-        if jpegAllowed && last != nil {   // the first picture of a stream is all new: it does not count
+        if jpegAllowed && !jpegOnly && last != nil {   // the first picture of a stream is all new: it does not count
             busy = share > StreamEncoder.toJPEG.share ? busy + 1 : 0
             calm = share < StreamEncoder.toRaw.share ? calm + 1 : 0
             if !jpeg && busy >= StreamEncoder.toJPEG.frames {
