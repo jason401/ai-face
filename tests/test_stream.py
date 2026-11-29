@@ -171,6 +171,7 @@ class FakeBoard:
     def __init__(self, master, old_firmware=False, jpeg=True):
         self.master, self.old, self.jpeg = master, old_firmware, jpeg
         self.memory, self.corrupt, self.jpegs = True, False, []   # JPEG buffers fit; bytes arrive whole
+        self.mute = 0   # replies lost on the way to the Mac (the picture is still drawn)
         self.stats = '2:1:100:200:300'
         self.screen = bytearray(stream.FRAME_BYTES)
         self.on = False
@@ -257,6 +258,9 @@ class FakeBoard:
         elif text.startswith(('BEGIN:', 'FRAME:', 'COMMIT', 'PLAY:', 'OWNER:')):
             reply = {'BEGIN': 'OK BEGIN', 'FRAME': 'OK FRAME', 'COMMIT': 'OK COMMIT',
                      'PLAY': 'OK PLAY', 'OWNER': 'OK OWNER'}[text.split(':')[0]]
+        if self.mute and reply.startswith('OK J'):
+            self.mute -= 1
+            return
         os.write(self.master, (reply + '\r\n').encode())
         self.rest = buf
 
@@ -489,7 +493,7 @@ class JpegStreamTests(unittest.TestCase):
         self.assertIs(d.stream_jpeg, False)
         self.assertEqual((info['api'], info['formats']), (2, ['rgb565le']))
         status, r = self.request('/stream/frame', jpeg(), info['session'], 'image/jpeg; charset=binary')
-        self.assertEqual((status, r['streaming']), (400, True))
+        self.assertEqual((status, r['streaming'], r['reason']), (400, True, 'jpeg_off'))
         self.assertIn('raw', r['message'])
         status, r = self.request('/stream/stats', session=info['session'])
         self.assertEqual((status, r['streaming']), (400, True))
@@ -519,7 +523,7 @@ class JpegStreamTests(unittest.TestCase):
         s = d.stream_start('Video app')['session']
         for bad in (jpeg(sof=0xC2), jpeg(w=200), jpeg()[:-30], b'', b'\xff' * (stream.JPEG_MAX + 1)):
             status, r = self.request('/stream/frame', bad, s, 'image/jpeg')
-            self.assertEqual((status, r['streaming']), (400, True))
+            self.assertEqual((status, r['streaming'], r['reason']), (400, True, 'bad_jpeg'))   # this picture only
         self.assertTrue(d.streaming and board.on)
         self.assertEqual(board.jpegs, [])
         for other in (jpeg(), jpeg(sof=0xC2), b'\xff' * (stream.JPEG_MAX + 1)):   # 409 comes first
@@ -528,7 +532,10 @@ class JpegStreamTests(unittest.TestCase):
         # A body shorter than its Content-Length (the app went away) is not sent on.
         headers = {'Content-Length': str(len(jpeg()) + 10), 'X-Stream-Session': s, 'Content-Type': 'image/jpeg'}
         status, r = server.stream_request(d, '/stream/frame', headers, io.BytesIO(jpeg()).read)
-        self.assertEqual((status, r['streaming']), (400, True))
+        self.assertEqual((status, r['streaming'], r['reason']), (400, True, 'bad_jpeg'))
+        status, r = self.request('/stream/frame', b'\x00' * 10, s)   # raw pictures carry no reason
+        self.assertEqual(status, 400)
+        self.assertNotIn('reason', r)
         self.assertEqual(self.request('/stream/frame', jpeg(), s, 'image/jpeg')[0], 200)
         self.assertEqual(len(board.jpegs), 1)
 
@@ -543,12 +550,23 @@ class JpegStreamTests(unittest.TestCase):
         # No room for the JPEG buffers: tiles until the next STREAM:ON, which tries again.
         board.memory = False
         status, r = self.request('/stream/frame', jpeg(), s, 'image/jpeg')
-        self.assertEqual((status, r['streaming']), (400, True))
+        self.assertEqual((status, r['streaming'], r['reason']), (400, True, 'jpeg_off'))
+        status, r = self.request('/stream/frame', jpeg(), s, 'image/jpeg')   # known now: refused before USB
+        self.assertEqual((status, r['reason']), (400, 'jpeg_off'))
         self.assertEqual(d.stream_info()['formats'], ['rgb565le'])
         self.assertTrue(d.stream_frame(picture(0x0010), s)['streaming'])
         d.stream_stop(s)
         board.memory = True
         s = d.stream_start('Video app')['session']
+        self.assertEqual(d.stream_jpeg_frame(jpeg(), s)['bytes'], len(jpeg()))
+        # A reply lost on the line: the server stops waiting well before the board's 3 s
+        # without data, and the next picture goes as usual.
+        board.mute = 1
+        started = time.monotonic()
+        r = d.stream_jpeg_frame(jpeg(), s)
+        took = time.monotonic() - started
+        self.assertEqual((r['streaming'], r.get('lost')), (True, True))
+        self.assertLess(took, 2.5)
         self.assertEqual(d.stream_jpeg_frame(jpeg(), s)['bytes'], len(jpeg()))
         # The board left the stream screen.
         board.on = False

@@ -22,6 +22,10 @@ MAX_PIXELS = SIZE * 32     # largest rectangle the board unpacks at once
 MAX_BYTES = 16384          # largest payload the board takes in one command
 RAW, RUNS = 0, 1
 PING_EVERY = 1.0           # seconds without a change before the Mac says it is still there
+# How long a picture's reply may take. The board answers within ~0.1 s; a reply lost on the
+# line must cost less than the board's 3 s without data (STREAM_IDLE_MS), or it leaves the
+# stream screen: this plus the 0.4 s resync, then the next picture goes.
+REPLY_TIMEOUT = 1.5
 API = 2                    # version of the streaming API in docs/STREAMING_API.md (2: JPEG frames)
 JPEG_MAX = 32768           # largest JPEG picture the board takes (STREAM:J)
 USER_APP = 'AI Face'       # AI Face's own streaming window: the user, who may always take over
@@ -36,6 +40,12 @@ class StreamBusy(ValueError):
     def __init__(self, app):
         self.app = app
         super().__init__(f'{app} is streaming to the board.')
+
+
+class JpegOff(ValueError):
+    """The board takes no JPEG now (older firmware, or no memory for it this stream): HTTP 400
+    with reason "jpeg_off", and the app sends raw pictures from then on. Other refused JPEG
+    pictures get reason "bad_jpeg": only that picture is refused."""
 
 
 def app_name(name):

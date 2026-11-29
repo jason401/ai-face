@@ -146,6 +146,30 @@ precondition(send(e, moving(2)) == "jpeg")
 e.refuseJPEG()
 for t in 3..<6 { precondition(send(e, moving(t)) == "raw" && !e.jpeg) }
 
+// One picture refused ("bad_jpeg"): JPEG goes on, and the same picture goes again (the board
+// still shows the one before). A lost picture too. Refused three times in a row: raw.
+e.reset(jpegAllowed: true)
+_ = send(e, moving(0))
+_ = send(e, moving(1))
+precondition(send(e, moving(2)) == "jpeg")
+e.refused()
+precondition(send(e, moving(2)) == "jpeg" && e.jpeg, "a refused picture goes again")
+e.taken(lost: false)
+precondition(send(e, moving(2)) == "none")
+e.taken(lost: true)
+precondition(send(e, moving(2)) == "jpeg", "a lost picture goes again")
+e.taken(lost: false)
+for t in 3..<(3 + StreamEncoder.maxRefused - 1) {
+    precondition(send(e, moving(t)) == "jpeg")
+    e.refused()
+}
+e.taken(lost: false)   // one taken in between: the count starts over
+for t in 10..<(10 + StreamEncoder.maxRefused) {
+    precondition(send(e, moving(t)) == "jpeg" && e.jpegAllowed, "refusal \(t)")
+    e.refused()
+}
+precondition(!e.jpegAllowed && send(e, moving(20)) == "raw")
+
 // Every quality in the range gives the layout the board draws (the test checks the files).
 for q in stride(from: StreamEncoder.qualities.lowerBound, through: StreamEncoder.qualities.upperBound, by: StreamEncoder.step) {
     let data = StreamEncoder.jpeg(moving(q).image, quality: Double(q) / 100)!

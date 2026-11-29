@@ -75,7 +75,8 @@ start again if you want the board back.
 
 Status codes: 200 OK; 400 bad request (wrong picture size, bad JSON, no board, old firmware,
 a JPEG the board cannot draw or a board without JPEG;
-a running stream is left alone, and `streaming` says whether it is still yours); 403 wrong
+a running stream is left alone, and `streaming` says whether it is still yours; for a JPEG
+picture `reason` says what to do next, see below); 403 wrong
 token or host; 409 another app streams (`busy_by`); 503 AI Face is installing an update.
 
 ## Pictures
@@ -98,14 +99,17 @@ goes much faster as JPEG (a 240×240 frame is usually 6 to 15 KB instead of 1152
 You may mix both in one stream, picture by picture.
 
 - `POST /stream/frame` with `Content-Type: image/jpeg` and one whole JPEG file as the body.
-  Only when `formats` contains `"jpeg"`; otherwise 400 (older board firmware, or a board
-  without memory for JPEG this stream: send raw pictures, the stream goes on).
+  Only when `formats` contains `"jpeg"`; otherwise 400 with `"reason": "jpeg_off"` (older
+  board firmware, or a board without memory for JPEG this stream: send raw pictures, the
+  stream goes on).
 - The JPEG must be **baseline** (not progressive), exactly **240 × 240**, at most
   **32768 bytes**, and color sampled **4:2:0** (recommended in every encoder, and the only
   layout the board draws: 4:4:4, 4:2:2 and grayscale are refused with 400). Restart markers
   are fine. AI Face checks the headers and that the body is one picture ending in its EOI
-  (not two pictures in one request); a JPEG that fails these gets 400 and the stream goes
-  on.
+  (not two pictures in one request); a JPEG that fails these gets 400 with
+  `"reason": "bad_jpeg"`. Only that picture is refused: the board keeps the picture before
+  it, the stream goes on, and your next JPEG goes as usual. Do not end the stream or stop
+  sending JPEG for one `bad_jpeg` (in a long video, skip the picture and go on).
 - The reply comes as soon as the board has **received** the picture, before it decodes and
   draws it; the board draws it while your next picture is on its way. So send the next one
   right after the reply, and always your **newest** picture: drop the ones that came in

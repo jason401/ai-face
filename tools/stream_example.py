@@ -40,6 +40,16 @@ class Busy(Exception):
         self.app = app
 
 
+class Refused(RuntimeError):
+    """HTTP 400: the request was refused. .reply has "streaming" (is the stream still mine?)
+    and, for a JPEG picture, "reason": "bad_jpeg" (only this picture) or "jpeg_off" (the
+    board takes no JPEG now: send raw pictures)."""
+
+    def __init__(self, reply):
+        super().__init__(reply.get('message') or 'HTTP 400')
+        self.reply = reply
+
+
 class AIFaceStream:
     def __init__(self, app, lease=5, discovery=DISCOVERY):
         self.app, self.lease, self.session = app, lease, None
@@ -65,6 +75,8 @@ class AIFaceStream:
             reply = json.loads(e.read() or b'{}')
             if e.code == 409:
                 raise Busy(reply.get('busy_by'))
+            if e.code == 400:
+                raise Refused(reply)
             if e.code == 403:
                 self.base = None   # AI Face restarted: new port and token
             raise RuntimeError(reply.get('message') or f'HTTP {e.code}')
@@ -181,6 +193,24 @@ def latest_jpeg_from_stdin(box, done):
     done.set()
 
 
+def skip_bad_jpegs(face):
+    """face.jpeg, except that a picture the server refuses by itself ("bad_jpeg": e.g. one
+    broken picture in a long video) is skipped, said once, and the video goes on."""
+    warned = []
+
+    def send(data):
+        try:
+            return face.jpeg(data)
+        except Refused as refused:
+            if not (refused.reply.get('streaming') and refused.reply.get('reason') == 'bad_jpeg'):
+                raise
+            if not warned:
+                print(f'Skipping pictures the board cannot draw: {refused}', file=sys.stderr)
+                warned.append(True)
+            return True
+    return send
+
+
 def play(face, box, done, send):
     """Send the newest picture in box[0] each time the last one was taken, until the input
     ends (done) or the stream does. Nothing new: renew the lease now and then."""
@@ -233,7 +263,7 @@ def main():
         if args.mjpeg:
             box, done = [None], threading.Event()
             threading.Thread(target=latest_jpeg_from_stdin, args=(box, done), daemon=True).start()
-            play(face, box, done, face.jpeg)
+            play(face, box, done, skip_bad_jpegs(face))
             face.stop()
             return
         start = time.monotonic()

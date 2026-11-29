@@ -233,7 +233,10 @@ def _stream_reply(device, path, headers, body):
             device.close()
         mine = device.streaming and (session == device.stream_session if session
                                      else device.stream_app == stream.USER_APP)
-        return 400, {'message': str(exc), 'streaming': mine}
+        reply = {'message': str(exc), 'streaming': mine}
+        if jpeg and not isinstance(exc, OSError):   # only this picture, or no JPEG at all now
+            reply['reason'] = 'jpeg_off' if isinstance(exc, stream.JpegOff) else 'bad_jpeg'
+        return 400, reply
 
 
 def main():

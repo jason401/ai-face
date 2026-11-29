@@ -15,6 +15,7 @@ final class StreamEncoder {
     static let step = 5
     static let toJPEG = (frames: 2, share: 0.12)   // more than ~12 KiB of uncompressed tiles
     static let toRaw = (frames: 15, share: 0.06)   // sustained small changes return to raw
+    static let maxRefused = 3              // JPEGs refused in a row before this stream goes raw
 
     /// Tiles with any pixel on the round screen (240 across), as stream.VISIBLE on the server.
     static let visible: [(x: Int, y: Int)] = stride(from: 0, to: n, by: tile).flatMap { ty in
@@ -34,7 +35,7 @@ final class StreamEncoder {
     /// (also in JPEG mode, for a picture too big as JPEG).
     private(set) var sentQuality: Int?
     private var last: Data?                // the last picture sent, as RGB565 (not the JPEG's decode)
-    private var busy = 0, calm = 0
+    private var busy = 0, calm = 0, refusals = 0
 
     /// A new stream: nothing sent yet, raw first.
     func reset(jpegAllowed: Bool) {
@@ -45,15 +46,33 @@ final class StreamEncoder {
         last = nil
         busy = 0
         calm = 0
+        refusals = 0
     }
 
-    /// The board refused a JPEG (no memory for it this stream, or a picture it cannot draw).
+    /// The board takes no JPEG this stream (reason "jpeg_off": older firmware, or no memory
+    /// for it): raw from now on.
     func refuseJPEG() {
         jpegAllowed = false
         jpeg = false
         sentQuality = nil
         busy = 0
         calm = 0
+    }
+
+    /// The server refused this one JPEG (reason "bad_jpeg"): the board still shows the picture
+    /// before it, so the next one goes whole. Several in a row: this encoder's JPEGs do not
+    /// suit the board, raw from now on.
+    func refused() {
+        last = nil
+        refusals += 1
+        if refusals >= StreamEncoder.maxRefused { refuseJPEG() }
+    }
+
+    /// The picture was taken. `lost`: its bytes broke on the line and the board did not draw
+    /// it, so the next one goes whole (even if it is the same picture).
+    func taken(lost: Bool) {
+        refusals = 0
+        if lost { last = nil }
     }
 
     /// The share of visible tiles in which `new` differs from `old` (1 without `old`).

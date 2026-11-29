@@ -73,13 +73,13 @@ class Device:
         self.streaming = False
         self.stream_jpeg = None   # the next board may have other firmware
 
-    def exchange(self, command, expected, payload=b''):
-        """Send one line and wait for its reply. An expected value ending in ':' is a
-        prefix (e.g. 'OK SUM:'); the full reply line is returned."""
+    def exchange(self, command, expected, payload=b'', timeout=3):
+        """Send one line and wait up to `timeout` seconds for its reply. An expected value
+        ending in ':' is a prefix (e.g. 'OK SUM:'); the full reply line is returned."""
         if self.fd is None:
             raise ValueError(T('먼저 ESP32에 연결해 주세요.', 'Connect the ESP32 first.'))
         packet = (command + '\n').encode('ascii') + payload   # raw bytes follow the line
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + timeout
         while packet:
             if time.monotonic() > deadline:
                 raise TimeoutError(T('명령 전송 시간이 초과되었습니다.', 'Sending the command timed out.'))
@@ -354,7 +354,8 @@ class Device:
         sent = count = 0
         try:
             for x, y, w, h, enc, data in stream.pieces(self.stream_last, frame):
-                self.exchange(f'STREAM:{x}:{y}:{w}:{h}:{enc}:{len(data)}:{stream.checksum(data)}', 'OK STREAM', data)
+                self.exchange(f'STREAM:{x}:{y}:{w}:{h}:{enc}:{len(data)}:{stream.checksum(data)}', 'OK STREAM', data,
+                              stream.REPLY_TIMEOUT)
                 sent, count = sent + len(data), count + 1
             if not count and time.monotonic() - self.stream_sent >= stream.PING_EVERY:
                 self.exchange('STREAM:PING', 'OK STREAM')   # nothing changed: keep the screen
@@ -386,18 +387,19 @@ class Device:
                                f'The JPEG is too large (at most {stream.JPEG_MAX} bytes). Lower the quality or send a raw picture.'))
         stream.jpeg_info(data)
         if not self.stream_jpeg:
-            raise ValueError(T('이 보드 펌웨어는 JPEG 그림을 못 받아요. raw 그림(RGB565)으로 보내 주세요.',
+            raise stream.JpegOff(T('이 보드 펌웨어는 JPEG 그림을 못 받아요. raw 그림(RGB565)으로 보내 주세요.',
                                'This board firmware does not take JPEG pictures. Send raw (RGB565) pictures.'))
         self.stream_seq = (self.stream_seq + 1) % 65536
         try:
-            self.exchange(f'STREAM:J:{self.stream_seq}:{len(data)}:{stream.checksum(data)}', f'OK J:{self.stream_seq}', data)
+            self.exchange(f'STREAM:J:{self.stream_seq}:{len(data)}:{stream.checksum(data)}', f'OK J:{self.stream_seq}', data,
+                          stream.REPLY_TIMEOUT)
         except (ValueError, TimeoutError) as exc:
             if 'ERR STREAM' in str(exc):
                 self.stream_left()
                 return dict(streaming=False, bytes=0, format='jpeg')
             if 'ERR MEMORY' in str(exc):   # no room for the JPEG buffers: tiles until the next STREAM:ON
                 self.stream_jpeg = False
-                raise ValueError(T('보드에 JPEG를 받을 메모리가 없어요. 이번 스트리밍은 raw 그림(RGB565)으로 보내 주세요.',
+                raise stream.JpegOff(T('보드에 JPEG를 받을 메모리가 없어요. 이번 스트리밍은 raw 그림(RGB565)으로 보내 주세요.',
                                    'The board has no memory for JPEG pictures. Send raw (RGB565) pictures for this stream.'))
             if not (isinstance(exc, TimeoutError) or 'ERR DATA' in str(exc)):
                 self.streaming = False   # the board answered something unexpected

@@ -396,6 +396,27 @@ drops or USB transfer losses. One earlier paced mandelbrot run ended when the bo
 left the stream at input 240. The 30 fps retry completed. The cause of the early exit
 is unknown. The raw dot rate counts partial updates.
 
+#### Lost replies (follow-up, 2026-11-29)
+
+The early exit did not come back on the same board and firmware (1d83883): 15 repeats of
+the q8 60 fps case (237–239 drawn each, none ended), 240 s of q8 at 60 fps through the
+controller (14401/14401 drawn, no reply over 100 ms), and 90 s straight over the serial
+port (5401 replies, none missing). So the cause stays unknown.
+
+What would turn one lost `OK J` into an exit is known: the controller waited 3 s for a
+reply, as long as the board's `STREAM_IDLE_MS`, so the board left the stream first. Now a
+stream reply waits `stream.REPLY_TIMEOUT` (1.5 s); with the 0.4 s resync the next picture
+reaches the board within about 2 s, the lost one counts as `lost`, and the stream goes on.
+A candidate cause, not shown: `usb_serial_jtag_is_connected()` (used by `usb_port.h`
+before each write) judges the host from SOF packets seen at FreeRTOS ticks, and a write
+it calls "not connected" is dropped. The firmware is left as it is until a lost reply
+is caught on the board.
+
+A JPEG the controller refuses now says why (`reason` in the 400 reply): `jpeg_off` (no
+JPEG on this board or stream: send raw) or `bad_jpeg` (only this picture). The Streaming
+test window goes raw only on `jpeg_off` or three `bad_jpeg` in a row, and
+`stream_example.py --mjpeg` skips a `bad_jpeg` picture instead of ending.
+
 The draw stage for mandelbrot q8 fell from 22.78 to 15.15 ms (33%), and for gray
 noise q22 from 29.46 to 17.70 ms (40%). The latter leaves 15.63 ms in the board's
 33.33 ms draw budget. Noise throughput reached 537–550 KB/s, close to the 563 KB/s

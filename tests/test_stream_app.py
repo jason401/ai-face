@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tty
 import unittest
 from pathlib import Path
@@ -184,6 +185,8 @@ class MJPEGClientTests(unittest.TestCase):
             if path == '/stream/info':
                 return device.stream_info()
             status, reply = server.stream_request(device, path, headers, io.BytesIO(body or b'').read)
+            if status == 400:
+                raise stream_example.Refused(reply)
             if status != 200:
                 raise RuntimeError(reply.get('message'))
             return reply
@@ -219,6 +222,40 @@ class MJPEGClientTests(unittest.TestCase):
         self.assertIn('-q:v', err.getvalue())
         self.assertEqual(board.jpegs, [])
         self.assertFalse(self.device.streaming)
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'needs ffmpeg')
+    def test_a_picture_the_board_cannot_draw_is_skipped(self):
+        board = FakeBoard(self.master)
+        good = list(stream_example.jpegs(io.BufferedReader(io.BytesIO(ffmpeg_mjpeg().stdout))))[-1]
+        bad = stream_example.SOI + b'\xff\xc2' + good[4:]   # read as progressive: the server refuses it
+        with self.assertRaises(ValueError):
+            stream.jpeg_info(bad)
+        sent = []
+        real = stream_example.AIFaceStream.jpeg
+
+        def jpeg(client, data):
+            sent.append(data)
+            return real(client, data)
+
+        with patch.object(stream_example.AIFaceStream, 'jpeg', jpeg), patch('sys.stderr', io.StringIO()) as err, \
+                patch.object(stream_example, 'latest_jpeg_from_stdin', self.feed([bad, good], sent)):
+            self.run_client(b'')
+        self.assertEqual(sent, [bad, good])          # the bad one did not end the video
+        self.assertEqual(board.jpegs, [good])
+        self.assertIn('cannot draw', err.getvalue())
+        self.assertFalse(self.device.streaming)
+
+    @staticmethod
+    def feed(pictures, sent):
+        """A stdin reader that hands over the pictures one at a time, the next once the last
+        one went."""
+        def read(box, done):
+            for k, picture in enumerate(pictures, 1):
+                box[0] = picture
+                while len(sent) < k:
+                    time.sleep(0.002)
+            done.set()
+        return read
 
 if __name__ == '__main__':
     unittest.main()

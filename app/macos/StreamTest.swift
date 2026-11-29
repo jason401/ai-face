@@ -355,11 +355,16 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
             self.waiting = false
             guard self.streaming else { return }
             if ok && (reply["streaming"] as? Bool) != false {
-                let bytes = reply["bytes"] as? Int ?? 0
-                if bytes > 0 && (reply["lost"] as? Bool) != true { self.frames += 1 }
+                let bytes = reply["bytes"] as? Int ?? 0, lost = (reply["lost"] as? Bool) == true
+                if bytes > 0 && !lost { self.frames += 1 }
                 self.bytes += bytes
+                self.encoder.taken(lost: lost)
             } else if !ok && jpeg && (reply["streaming"] as? Bool) == true {
-                self.encoder.refuseJPEG()   // no memory on the board for JPEG this stream: tiles from now on
+                if (reply["reason"] as? String) == "jpeg_off" {
+                    self.encoder.refuseJPEG()   // no JPEG on the board this stream: tiles from now on
+                } else {
+                    self.encoder.refused()      // only this picture; the next one goes whole
+                }
             } else {
                 self.setStreaming(false, reply["message"] as? String)
             }
