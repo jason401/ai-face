@@ -14,20 +14,31 @@ before "OK STREAM". Result: **1.9 fps, ~190 KB/s** (mandelbrot and noise test vi
 The Mac's Python tile diff took 22 ms/frame. The streaming test window reaches ~10 fps only
 because its pictures change a few tiles.
 
-## Budget per frame (estimates until measured)
+## Budget per frame (measured, stages 1–2)
 
 | Step | 30 fps budget 33 ms | Source of the number |
 |---|---|---|
 | USB receive, 10 KB JPEG | ~18 ms at 563 KB/s | measured Mac→board, IDF driver (stage 1) |
-| JPEG decode 240×240 | ~11–13 ms | esp_new_jpeg 320×240 benchmark scaled by pixel count |
-| SPI write 240×240 | 11.5 ms | 115200 B × 8 / 80 MHz, command overhead extra |
+| JPEG decode 240×240, 4:2:0 | 8.3–12.6 ms for 8–19 KB pictures (mandelbrot); 19–23 ms for noise (26–48 KB) | measured, esp_new_jpeg block mode (stage 2) |
+| SPI write 240×240 | 15.3 ms (11.5 ms is the bare 80 MHz wire time) | measured, `writePixels` BE in 15 strips (stage 2) |
 
-- In sequence: ~36 ms → ~27 fps. Not enough.
-- Receive in the background (USB interrupt fills a buffer while the board decodes): decode +
-  write ≈ 24 ms → ~40 fps. **This is the 30 fps design (stages 1–6).**
-- Decode and write overlapped with DMA in 16-row strips: the slowest step (USB) sets the
-  rate, ~18 ms for 10 KB → ~56 fps; 60 fps needs frames ≤ 9.4 KB (563 KB/s ÷ 60).
-  **Stage 7, only if stage 6 shows headroom.**
+- In sequence (receive, then decode, then write), 10 KB: 18 + 9.3 + 15.3 ≈ 43 ms → ~23 fps. Not enough.
+- Receive in the background (USB interrupt fills a buffer while the board decodes): a frame
+  takes max(receive, decode + write). Decode + write measured as one loop (16-row strips,
+  each written right after it is decoded): **23.6–27.8 ms for 8–19 KB mandelbrot frames
+  (36–42 fps)**, 24.5 ms at 10 KB. With frames ≤ 18.8 KB (USB at 30 fps) **30 fps fits with
+  5–10 ms to spare. This is the 30 fps design (stages 1–6), unchanged by stage 2.**
+- What does not fit: noise-like pictures. Decode + write is 34.3–38.0 ms (noise has no
+  zero coefficients; decode 19–23 ms), ~1 ms over 1/30 s at the smallest (ffmpeg q 8, 26 KB), and
+  those frames are 26–48 KB, so USB alone takes 47–85 ms (12–21 fps) anyway. The receive
+  limit comes first; no decoder or LCD change gets noise to 30 fps. Ways to get closer:
+  lower quality (the app's controller does this), decode and write overlapped (stage 7:
+  max(decode, write) instead of the sum, ~19–23 ms for noise), a smaller picture.
+- Decode and write overlapped with DMA in 16-row strips: the slowest step sets the rate.
+  For 60 fps (16.7 ms): frames ≤ 9.4 KB (USB), decode 8.3 ms at 8.4 KB fits, and the LCD
+  write has to come down from 15.3 ms toward the 11.5 ms wire time while the CPU decodes,
+  i.e. `esp_lcd` with DMA (the Adafruit write keeps the CPU busy). Sequentially the same
+  frames take 23.6 ms (~42 fps). **Stage 7, only if stage 6 shows headroom.**
 
 ## What is already on this Mac (checked 2026-11-29)
 
@@ -36,7 +47,12 @@ ships, for the S3, with nothing to install:
 - `esp_new_jpeg` (`libesp_new_jpeg.a`, `include/espressif__esp_new_jpeg/include/esp_jpeg_dec.h`):
   output `JPEG_PIXEL_FORMAT_RGB565_LE/BE`, `block_enable` = 8 or 16 rows per call (width and
   height multiples of 8; 240 is), output buffer 16-byte aligned (`jpeg_calloc_align`).
-  Baseline JPEG only.
+  Baseline JPEG only. Version 1.0.2; it is linked into every sketch already (`-lesp_new_jpeg`).
+  Stage 2 found on the board: it refuses ffmpeg's "4:4:4" (every component sampled 1×2,
+  error -6 "Not supported JPEG format"); it decodes true 1×1 4:4:4 but its RGB565 output
+  then takes the chroma of only the top-left pixel of each 2×2 (no better than 4:2:0); it
+  logs errors with `ESP_LOG` (`E (…) JPEG_DEC: …`), which come out on the USB Serial/JTAG
+  port; its own memory is 9028–9652 bytes and already in internal RAM.
 - `esp_driver_usb_serial_jtag` (`driver/usb_serial_jtag.h`): ring-buffered receive.
 - `esp_lcd` (`libesp_lcd.a`): SPI panel IO with DMA transfers.
 
@@ -86,7 +102,10 @@ Mac app (Swift):
   changed, JPEG when many did. Start values: JPEG after 2 frames with > 40% of the visible
   tiles changed, back to raw after 15 frames with < 10%. Stage 6 tunes them.
 - JPEG via ImageIO (`kCGImageDestinationLossyCompressionQuality`), baseline, aiming at
-  ≤ 12 KB per frame: quality starts at 0.6 and moves by 0.05 per frame toward the target.
+  ≤ 12 KB per frame: quality starts at 0.5 and moves by 0.05 per frame toward the target
+  (stage 2: 0.6 made 15 KB of the mandelbrot test video, 0.5 made 12 KB). ImageIO writes
+  baseline 4:2:0 with restart markers (DRI); the board decodes that. Pictures it cannot get
+  under 32768 bytes (noise: 29 KB at 0.4, 34 KB at 0.5) go as raw tiles.
 
 ## Stages (one TODO each, in order)
 
@@ -131,6 +150,33 @@ Mac app (Swift):
     start a short task pinned to core 0 that installs the driver, without a re-enumeration
     (not tried on the board yet). Not the install call in `setup()` itself: that runs on
     core 1, so the interrupt would land on the loop's core, unlike what was measured.
+- **Decoder: esp_new_jpeg block mode, RGB565 big-endian, 16 rows (one 4:2:0 MCU row) per
+  call into a 7.5 KB internal-RAM strip, each strip written to the LCD right after it is
+  decoded** (stage 2, 2026-11-29). Block mode costs +0.04 ms against a whole-picture decode
+  into internal RAM and gives the same bytes; it needs 7.5 KB instead of 115 KB of internal
+  RAM. A whole picture in PSRAM is 1.67 ms slower to decode and 1.15 ms slower to send.
+  Decoding to LE costs the same as BE, but sending LE makes the SPI code swap every pixel.
+- **LCD write: `startWrite()` + `setAddrWindow(0, y, 240, 16)` + `writePixels(strip, 3840,
+  true, true)` per strip, one `endWrite()`**: 15.3 ms per picture. `drawRGBBitmap` (LE data)
+  takes 22.2 ms and `writePixels` with LE data 21.9 ms. One `writePixels` of all 57600
+  pixels takes 15.0 ms, so 15 address windows cost 0.23 ms. The 3.8 ms over the 11.5 ms wire
+  time is the Arduino SPI driver filling the 64-byte FIFO by CPU; only DMA removes it
+  (stage 7).
+- **4:2:0 only.** The board refuses ffmpeg's 4:4:4 and throws away 3/4 of the chroma of a
+  real 1×1 4:4:4 picture, which is also 1.8× bigger (20.7 vs 11.6 KB, same Pillow quality)
+  and 1.8× slower to decode (16.9 vs 9.5 ms). Stage 4's check (SOF0, 240×240) should also
+  refuse other sampling than Y 2×2 / C 1×1 (ffmpeg 4:4:4 would otherwise reach the board and
+  fail there).
+- **Target JPEG size: ≤ 12 KB (app target, unchanged), hard limit 32768 bytes.** At 12 KB:
+  receive 21 ms, decode ~9.7 ms, decode + write ~25 ms → 30 fps with room; 30 fps holds up
+  to 18.8 KB (USB), 60 fps needs ≤ 9.4 KB (stage 7).
+- For stage 3, checked on the board with the bench: installing the IDF driver from a short
+  task pinned to core 0, started from `setup()` with no `Serial.begin()` at all, works
+  without a re-enumeration (the board stays on the same port and answers at once). Decoder
+  errors are printed on the same USB port (above): the firmware must silence them
+  (`esp_log_level_set("JPEG_DEC", ESP_LOG_NONE)` or lower the global level) or the Mac
+  sees stray lines between replies. USB receiving at 562 KB/s slows decoding on core 1 by
+  0.9–1.4% only (table below).
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).
@@ -146,10 +192,57 @@ while bytes arrive, compared with the same work with no USB traffic.
 | What | Result | Stage, date |
 |---|---|---|
 | v2 full-change video | 1.9 fps, ~190 KB/s, ~100 KB/frame | 2026-11-29 |
-| JPEG size, ffmpeg mjpeg 4:2:0 q 8→4, 240×240 | mandelbrot 7.4–11.2 KB, noise 14.4–26.1 KB | 2026-11-29 |
+| JPEG size, ffmpeg mjpeg 4:2:0 q 8→4, 240×240 | mandelbrot 7.4–11.2 KB, noise 14.4–26.1 KB (stage 2's own test pictures are larger: see below) | 2026-11-29 |
 | USB receive, HWCDC, no ack | **loses data**: 1 MB sent at 564 KB/s, 615 KB arrived (busy: 556 KB); drains ~320 KB/s idle, 287 KB/s busy; 12 ms loop work +50% (11.95 → 17.9 ms) | 1, 2026-11-29 |
 | USB receive, IDF usb_serial_jtag driver | **563 KB/s, no loss** (1 MB, adler32 ok, 3+1 runs), same busy; core-1 work +1.3% (11.95 → 12.11 ms) | 1, 2026-11-29 |
-| JPEG decode 240×240 (p50 / p99) | – | 2 |
-| LCD write 240×240 | – | 2 |
+| JPEG decode 240×240 (p50 / p99), block mode BE, 4:2:0 | mandelbrot 8.4 KB **8.35 / 8.43 ms**, 10.1 KB 9.27 / 9.35, 12.7 KB 10.50 / 10.61, ImageIO 0.7 19.0 KB 12.60 / 12.71; noise 26.4 KB 19.06 / 19.20, 33.6 KB 21.06 / 21.16 (all sets in the stage 2 table) | 2, 2026-11-29 |
+| LCD write 240×240, 80 MHz (p50 / p99) | **writePixels BE, 15 strips: 15.26 / 15.28 ms**; one call 15.03; from PSRAM 16.41; writePixels LE 21.88; drawRGBBitmap 22.21 | 2, 2026-11-29 |
+| Decode + write in one loop (block BE + writePixels per strip) | mandelbrot 8.4–19 KB 23.6–27.8 ms; noise 26–48 KB 34.3–38.0 ms | 2, 2026-11-29 |
+| Decode while USB receives 562 KB/s | +0.9–1.4% (block 9.20 → 9.29 ms, PSRAM 10.83 → 10.96, decode + write 24.42 → 24.75; noise block 19.04 → 19.25), 2 MB received without loss | 2, 2026-11-29 |
 | v3 fps, mandelbrot / noise / screen lens | – | 6 |
 | v3 60 fps attempt | – | 7 |
+
+Stage 2: `tools/stream_bench/make_jpegs.sh` (30 frames each of a 240×240 mandelbrot zoom
+from 3 s on and of gray noise, `geq=random(1)*255:128:128`), then
+`tools/stream_bench/decode_bench.py --app` (sketch `tools/stream_bench/DecodeBench`). The Mac
+sends each frame over the IDF driver path; the board decodes it 10 times per variant in
+`loop()` on core 1 (CPU 240 MHz, input in internal RAM): 300 decodes per set and variant.
+Times include `jpeg_dec_open`, header, decode and close (open + header + close ≈ 0.2 ms).
+"Block" = block mode into a 240×16 internal strip; "full int." / "full PSRAM" = whole picture
+into a 16-byte aligned 115200-byte buffer. Every frame was checked: block output equal to the
+whole-picture output, PSRAM equal to internal; the first frame of each set read back from the
+board matched ffmpeg's decode of the same file at 39.5–44.1 dB PSNR (4:2:0; differences are
+IDCT/upsampling rounding). Decode, ms p50 / p99:
+
+| Set (encoder, sampling, quality) | KB (median) | Block BE | Full int. BE | Full PSRAM BE | Block + LCD write |
+|---|---|---|---|---|---|
+| mandelbrot ffmpeg 4:2:0 q 8 | 8.4 | 8.35 / 8.43 | 8.31 / 8.36 | 9.98 / 10.04 | 23.57 / 23.65 |
+| mandelbrot ffmpeg 4:2:0 q 6 | 10.1 | 9.27 / 9.35 | 9.23 / 9.30 | 10.90 / 10.98 | 24.49 / 24.58 |
+| mandelbrot ffmpeg 4:2:0 q 4 | 12.7 | 10.50 / 10.61 | 10.46 / 10.57 | 12.13 / 12.23 | 25.72 / 25.83 |
+| mandelbrot ffmpeg "4:4:4" (1×2) q 6 | 20.3 | refused (-6) | | | |
+| mandelbrot ImageIO 0.4 | 9.3 | 8.36 / 8.42 | 8.31 / 8.37 | 9.98 / 10.05 | 23.59 / 23.65 |
+| mandelbrot ImageIO 0.5 | 12.1 | 9.73 / 9.79 | 9.68 / 9.73 | 11.35 / 11.41 | 24.95 / 25.02 |
+| mandelbrot ImageIO 0.6 | 15.2 | 11.13 / 11.23 | 11.08 / 11.18 | 12.75 / 12.85 | 26.36 / 26.46 |
+| mandelbrot ImageIO 0.7 | 19.0 | 12.60 / 12.71 | 12.56 / 12.66 | 14.23 / 14.34 | 27.83 / 27.93 |
+| mandelbrot Pillow 4:2:0 q 75 | 11.6 | 9.50 / 9.58 | 9.46 / 9.51 | 11.12 / 11.19 | 24.72 / 24.81 |
+| mandelbrot Pillow 4:4:4 (1×1) q 75 | 20.7 | 16.92 / 17.02 ¹ | 16.84 / 16.95 | 19.15 / 19.26 | 32.34 / 32.45 |
+| noise ffmpeg 4:2:0 q 8 | 26.4 | 19.06 / 19.20 | 19.01 / 19.16 | 20.69 / 20.83 | 34.28 / 34.42 |
+| noise ffmpeg 4:2:0 q 6 | 29.5 | 20.03 / 20.16 | 19.98 / 20.09 | 21.66 / 21.80 | 35.25 / 35.38 |
+| noise ffmpeg 4:2:0 q 4 | 33.6 | 21.06 / 21.16 | 21.02 / 21.09 | 22.69 / 22.82 | 36.28 / 36.37 |
+| noise ffmpeg "4:4:4" (1×2) q 6 | 29.8 | refused (-6) | | | |
+| noise ImageIO 0.4 | 28.9 | 19.32 / 19.42 | 19.27 / 19.38 | 20.95 / 21.06 | 34.54 / 34.65 |
+| noise ImageIO 0.5 | 34.4 | 20.83 / 20.93 | 20.78 / 20.87 | 22.46 / 22.59 | 36.05 / 36.16 |
+| noise ImageIO 0.6 | 40.4 | 21.91 / 21.99 | 21.86 / 21.93 | 23.55 / 23.66 | 37.14 / 37.21 |
+| noise ImageIO 0.7 | 47.7 | 22.81 / 22.89 | 22.77 / 22.85 | 24.44 / 24.55 | 38.03 / 38.12 |
+| noise Pillow 4:2:0 q 75 | 33.5 | 20.48 / 20.57 | 20.44 / 20.52 | 22.11 / 22.22 | 35.70 / 35.81 |
+| noise Pillow 4:4:4 (1×1) q 75 | 34.2 | 23.65 / 23.74 ¹ | 23.58 / 23.67 | 25.89 / 26.00 | 39.07 / 39.17 |
+
+¹ 8 rows per block call (30 calls). The decoded 4:4:4 mandelbrot is 19 dB from ffmpeg's
+decode: luma matches (MSE 11), chroma matches only the top-left pixel of each 2×2 (MSE 7–12
+against that, 330–380 against the full chroma). Gray noise has flat chroma, so it hides this.
+
+Other variants measured (same runs, `/tmp/aiface-decode-bench-*.json` while it lasts): LE
+output costs the same as BE (±0.02 ms); forcing the decoder's own memory into internal RAM
+changes nothing (it is already there: 9028–9652 bytes, 0 bytes PSRAM). PSNR against the source
+pictures (not the decoder's fault, the encoding's): mandelbrot 20–22 dB at every quality
+(fine colored detail lost to 4:2:0), noise 26–35 dB.
