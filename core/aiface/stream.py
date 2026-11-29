@@ -155,23 +155,28 @@ def jpeg_info(data):
     """Width, height and chroma sampling of a JPEG picture the board can draw: one whole
     file (SOI ... EOI), baseline (SOF0), 240x240, 3 components sampled 4:2:0 (Y 2x2, Cb and
     Cr 1x1; the board's decoder draws nothing of other layouts). Anything else: ValueError
-    with a message for the app's user. Only the headers are read, not the picture."""
+    with a message for the app's user. The headers are read; the scan data is only skipped
+    to the next marker (not decoded), so two pictures one after the other are refused."""
     bad = ValueError(T('JPEG 파일이 온전하지 않아요 (SOI로 시작해 EOI로 끝나는 한 장 전체여야 해요).',
                        'This is not a whole JPEG file (one picture from SOI to EOI).'))
     if len(data) < 4 or data[:2] != b'\xff\xd8' or data[-2:] != b'\xff\xd9':
         raise bad
-    i, info, restart = 2, None, False
+    i, info, restart, scanned = 2, None, False, False
     while True:
-        if i + 4 > len(data) or data[i] != 0xFF:
+        if i + 2 > len(data) or data[i] != 0xFF:
             raise bad
         marker = data[i + 1]
         if marker == 0xFF:   # fill byte before a marker
             i += 1
             continue
+        if marker == 0xD9:   # end of image: must be the end of the body
+            if i != len(data) - 2 or not scanned:
+                raise bad
+            return dict(info, restart=restart)
         if marker == 0x01 or 0xD0 <= marker <= 0xD7:   # markers without a length
             i += 2
             continue
-        if marker in (0x00, 0xD8, 0xD9):
+        if marker in (0x00, 0xD8) or i + 4 > len(data):
             raise bad
         length = int.from_bytes(data[i + 2:i + 4], 'big')
         if length < 2 or i + 2 + length > len(data) - 2:
@@ -193,8 +198,20 @@ def jpeg_info(data):
             info = dict(width=w, height=h, sampling='4:2:0')
         elif marker == 0xDD:
             restart = True
-        elif marker == 0xDA:   # start of scan: the picture data follows
-            if info is None or i + 2 + length >= len(data) - 2:
+        elif marker == 0xDA:   # start of scan: the picture data follows, up to the next marker
+            if info is None or not seg or not 1 <= seg[0] <= 4 or len(seg) != 4 + 2 * seg[0] \
+                    or i + 2 + length >= len(data) - 2:
                 raise bad
-            return dict(info, restart=restart)
+            i += 2 + length
+            while True:   # 0xFF in the data is followed by 0x00 (stuffed), RSTn or fill
+                i = data.find(b'\xff', i)
+                nxt = data[i + 1]   # the body ends with FF D9, so a 0xFF is found and has a next byte
+                if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
+                    i += 2
+                elif nxt == 0xFF:
+                    i += 1
+                else:
+                    break
+            scanned = True
+            continue
         i += 2 + length

@@ -99,7 +99,8 @@ You may mix both in one stream, picture by picture.
 - The JPEG must be **baseline** (not progressive), exactly **240 × 240**, at most
   **32768 bytes**, and color sampled **4:2:0** (recommended in every encoder, and the only
   layout the board draws: 4:4:4, 4:2:2 and grayscale are refused with 400). Restart markers
-  are fine. AI Face checks the headers; a JPEG that fails these gets 400 and the stream goes
+  are fine. AI Face checks the headers and that the body is one picture ending in its EOI
+  (not two pictures in one request); a JPEG that fails these gets 400 and the stream goes
   on.
 - The reply comes as soon as the board has **received** the picture, before it decodes and
   draws it; the board draws it while your next picture is on its way. So send the next one

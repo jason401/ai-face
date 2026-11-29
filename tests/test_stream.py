@@ -45,7 +45,7 @@ def seen(frame):
 
 def jpeg(w=N, h=N, sof=0xC0, sampling=(0x22, 0x11, 0x11), restart=False, scan=b'\x12\x34\x56\x78'):
     """A small JPEG file made by hand: headers like an encoder writes, then a few scan bytes.
-    The board would not draw it; jpeg_info only reads the headers."""
+    The board would not draw it; jpeg_info only reads the headers and skips the scan."""
     def seg(marker, body):
         return bytes((0xFF, marker)) + (len(body) + 2).to_bytes(2, 'big') + body
     comps = b''.join(bytes((k + 1, s, min(k, 1))) for k, s in enumerate(sampling))
@@ -143,6 +143,8 @@ class EncodeTests(unittest.TestCase):
     def test_jpeg_info_takes_baseline_240_420(self):
         self.assertEqual(stream.jpeg_info(jpeg()), dict(width=N, height=N, sampling='4:2:0', restart=False))
         self.assertTrue(stream.jpeg_info(jpeg(restart=True))['restart'])
+        # 0xFF in the scan data: stuffed, restart markers and fill bytes are skipped.
+        stream.jpeg_info(jpeg(scan=b'\x12\xff\x00\x34\xff\xd0\x56\xff\xff\xd1\x78'))
         self.assertLess(len(jpeg()), 300)
 
     def test_jpeg_info_refuses_what_the_board_cannot_draw(self):
@@ -151,7 +153,9 @@ class EncodeTests(unittest.TestCase):
                  '4:4:4': jpeg(sampling=(0x11, 0x11, 0x11)), '4:2:2': jpeg(sampling=(0x21, 0x11, 0x11)),
                  'gray': jpeg(sampling=(0x22,)),
                  'cut': jpeg()[:-20], 'cut_headers': jpeg()[:40] + b'\xff\xd9', 'no_scan': jpeg(scan=b''),
-                 'not_jpeg': picture(0)[:500], 'empty': b'', 'eoi_only': b'\xff\xd8\xff\xd9'}
+                 'not_jpeg': picture(0)[:500], 'empty': b'', 'eoi_only': b'\xff\xd8\xff\xd9',
+                 'two_pictures': jpeg() + jpeg(), 'eoi_in_scan': jpeg(scan=b'\x12\xff\xd9\x34'),
+                 'empty_sos': jpeg().replace(b'\xff\xda\x00\x0c', b'\xff\xda\x00\x02', 1)}
         for name, data in cases.items():
             with self.subTest(name), self.assertRaises(ValueError) as ctx:
                 stream.jpeg_info(data)
@@ -496,8 +500,13 @@ class JpegStreamTests(unittest.TestCase):
             self.assertEqual((status, r['streaming']), (400, True))
         self.assertTrue(d.streaming and board.on)
         self.assertEqual(board.jpegs, [])
-        status, r = self.request('/stream/frame', jpeg(), 'someone-else', 'image/jpeg')
-        self.assertEqual((status, r['busy_by'], r['streaming']), (409, 'Video app', False))
+        for other in (jpeg(), jpeg(sof=0xC2), b'\xff' * (stream.JPEG_MAX + 1)):   # 409 comes first
+            status, r = self.request('/stream/frame', other, 'someone-else', 'image/jpeg')
+            self.assertEqual((status, r['busy_by'], r['streaming']), (409, 'Video app', False))
+        # A body shorter than its Content-Length (the app went away) is not sent on.
+        headers = {'Content-Length': str(len(jpeg()) + 10), 'X-Stream-Session': s, 'Content-Type': 'image/jpeg'}
+        status, r = server.stream_request(d, '/stream/frame', headers, io.BytesIO(jpeg()).read)
+        self.assertEqual((status, r['streaming']), (400, True))
         self.assertEqual(self.request('/stream/frame', jpeg(), s, 'image/jpeg')[0], 200)
         self.assertEqual(len(board.jpegs), 1)
 

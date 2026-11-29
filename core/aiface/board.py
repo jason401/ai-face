@@ -379,12 +379,12 @@ class Device:
         """Send one whole JPEG picture as it is (checked by stream.jpeg_info first). The reply
         comes when the board has taken it, before it is drawn. A picture the board cannot draw,
         or a board without JPEG, is refused without ending the stream."""
+        if not self._stream_owner(session):   # another app's stream: 409 before any 400
+            return dict(streaming=False, bytes=0, format='jpeg')
         if len(data) > stream.JPEG_MAX:
             raise ValueError(T(f'JPEG가 너무 커요 (최대 {stream.JPEG_MAX}바이트). 품질을 낮추거나 raw 그림으로 보내 주세요.',
                                f'The JPEG is too large (at most {stream.JPEG_MAX} bytes). Lower the quality or send a raw picture.'))
         stream.jpeg_info(data)
-        if not self._stream_owner(session):
-            return dict(streaming=False, bytes=0, format='jpeg')
         if not self.stream_jpeg:
             raise ValueError(T('이 보드 펌웨어는 JPEG 그림을 못 받아요. raw 그림(RGB565)으로 보내 주세요.',
                                'This board firmware does not take JPEG pictures. Send raw (RGB565) pictures.'))

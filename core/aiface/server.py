@@ -170,19 +170,37 @@ STREAM_PATHS = ('/stream/start', '/stream/frame', '/stream/keepalive', '/stream/
 
 
 def stream_request(device, path, headers, read):
-    """One streaming request (docs/STREAMING_API.md) -> (HTTP status, reply); the caller holds
-    device.lock. Start / keep alive / stop, or one picture: a whole raw RGB565 picture of which
-    only the changed parts go to the board, or (Content-Type: image/jpeg) a whole JPEG picture
-    passed on as it is. The app sends the next one after the reply. Apps name themselves in
-    "start" and send the session they got back with X-Stream-Session; AI Face's own window
-    sends none."""
-    session = headers.get('X-Stream-Session') or None
-    jpeg = path == '/stream/frame' and (headers.get('Content-Type') or '').split(';')[0].strip().lower() == 'image/jpeg'
+    """One streaming request (docs/STREAMING_API.md) -> (HTTP status, reply). Start / keep
+    alive / stop, or one picture: a whole raw RGB565 picture of which only the changed parts
+    go to the board, or (Content-Type: image/jpeg) a whole JPEG picture passed on as it is.
+    The app sends the next one after the reply. Apps name themselves in "start" and send the
+    session they got back with X-Stream-Session; AI Face's own window sends none.
+    The body is read before device.lock is taken, so an app that sends slowly does not hold
+    up the board."""
+    body = stream_body(headers, read)
+    with device.lock:
+        return _stream_reply(device, path, headers, body)
+
+
+def stream_body(headers, read):
+    """The whole body, at most one raw picture long, or None. A JPEG over stream.JPEG_MAX is
+    still read whole, so the 400 reply reaches the app."""
     try:
         length = int(headers.get('Content-Length', 0))
         if not 0 <= length <= stream.FRAME_BYTES:
+            return None
+        body = read(length)
+    except (OSError, ValueError):
+        return None
+    return body if len(body) == length else None   # shorter: the app went away mid-body
+
+
+def _stream_reply(device, path, headers, body):
+    session = headers.get('X-Stream-Session') or None
+    jpeg = path == '/stream/frame' and (headers.get('Content-Type') or '').split(';')[0].strip().lower() == 'image/jpeg'
+    try:
+        if body is None:
             raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
-        body = read(length)   # read whole even when refused below, so the reply reaches the app
         if jpeg and not body:
             raise ValueError(T('JPEG 그림이 비어 있어요.', 'The JPEG picture is empty.'))
         if path == '/stream/start':
@@ -508,9 +526,7 @@ def main():
                 except (ValueError, OSError) as exc:
                     return self.reply(400, {'message': str(exc), 'status': folder_access.status()})
             if self.path in STREAM_PATHS:
-                with device.lock:
-                    status, result = stream_request(device, self.path, self.headers, self.rfile.read)
-                return self.reply(status, result)
+                return self.reply(*stream_request(device, self.path, self.headers, self.rfile.read))
             if self.path != '/api':
                 return self.reply(404, {})
             with device.lock:
