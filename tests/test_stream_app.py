@@ -84,6 +84,34 @@ class MJPEGTests(unittest.TestCase):
                 self.assertEqual(list(stream_example.jpegs(Trickle(data, size))), pictures)
         self.assertEqual(list(stream_example.jpegs(Trickle(pictures[0][:-1], 5))), [])   # cut off: not sent
 
+    def test_too_long_pictures_are_dropped_while_reading(self):
+        pictures = [fake_jpeg(k) for k in range(3)]
+        big = stream_example.SOI + b'\x00' * 200 + stream_example.EOI
+        no_eoi = stream_example.SOI + b'\x00' * 500        # broken: its EOI never comes
+        data = pictures[0] + big + pictures[1] + no_eoi + pictures[2]
+        for size in (1, 7, 65536):
+            with self.subTest(size=size):
+                skipped = []
+                got = list(stream_example.jpegs(Trickle(data, size), 100, lambda: skipped.append(1)))
+                self.assertEqual(got, pictures)   # the broken one does not swallow the next picture
+                self.assertTrue(skipped)
+
+    def test_lease_is_renewed_while_nothing_new_goes(self):
+        calls = []
+
+        class Face:
+            def jpeg(self, data):
+                calls.append('jpeg')
+                return True
+
+            def keepalive(self):
+                calls.append('keepalive')
+                return len(calls) < 3
+
+        box, done = [b'one'], threading.Event()
+        stream_example.play(Face(), box, done, Face().jpeg)   # input never ends: keepalive goes on
+        self.assertEqual(calls, ['jpeg', 'keepalive', 'keepalive'])
+
     def test_the_last_picture_goes_once_when_the_input_ends(self):
         sent = []
 

@@ -128,10 +128,12 @@ def latest_from_stdin(box, done):
     done.set()
 
 
-def jpegs(pipe):
+def jpegs(pipe, limit=None, too_big=None):
     """Whole JPEG pictures, SOI to EOI, from a byte stream of them one after the other (ffmpeg's
     `-c:v mjpeg -f image2pipe` output). Cuts at the first EOI after each SOI: right for ffmpeg's
-    pictures, which carry no embedded thumbnail. Bytes outside a picture are skipped."""
+    pictures, which carry no embedded thumbnail. Bytes outside a picture are skipped. With a
+    limit, a picture longer than that (or one whose EOI never comes) is dropped as soon as it
+    is too long, too_big() is called, and reading goes on at the next SOI."""
     buf = b''
     while True:
         chunk = pipe.read1(65536)   # what has arrived, without waiting for a full 64 KB
@@ -144,6 +146,11 @@ def jpegs(pipe):
                 buf = buf[-1:]   # might be the first byte of the next SOI
                 break
             end = buf.find(EOI, start + 2)
+            if limit is not None and (end + 2 - start if end >= 0 else len(buf) - start) > limit:
+                if too_big:
+                    too_big()
+                buf = buf[start + 2:]   # not this one: look for the next SOI
+                continue
             if end < 0:
                 buf = buf[start:]
                 break
@@ -152,8 +159,15 @@ def jpegs(pipe):
 
 
 def latest_jpeg_from_stdin(box, done):
-    """Like latest_from_stdin, for a stream of JPEG pictures."""
-    for picture in jpegs(sys.stdin.buffer):
+    """Like latest_from_stdin, for a stream of JPEG pictures. Pictures the board cannot take
+    are skipped (said once), so they neither go nor count as sent: the lease is still renewed."""
+    warned = []
+
+    def too_big():
+        if not warned:
+            print(f'Skipping pictures over {JPEG_MAX} bytes: raise ffmpeg -q:v.', file=sys.stderr)
+            warned.append(True)
+    for picture in jpegs(sys.stdin.buffer, JPEG_MAX, too_big):
         box[0] = picture
     done.set()
 
@@ -210,16 +224,7 @@ def main():
         if args.mjpeg:
             box, done = [None], threading.Event()
             threading.Thread(target=latest_jpeg_from_stdin, args=(box, done), daemon=True).start()
-            warned = [False]
-
-            def send(picture):
-                if len(picture) > JPEG_MAX:   # the board cannot take it: skip it, say so once
-                    if not warned[0]:
-                        print(f'Skipping pictures over {JPEG_MAX} bytes: raise ffmpeg -q:v.', file=sys.stderr)
-                        warned[0] = True
-                    return True
-                return face.jpeg(picture)
-            play(face, box, done, send)
+            play(face, box, done, face.jpeg)
             face.stop()
             return
         start = time.monotonic()

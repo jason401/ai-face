@@ -47,11 +47,13 @@ func send(_ e: StreamEncoder, _ p: (image: CGImage, rgb565: Data)) -> String {
     guard let out = e.next(p.rgb565, image: { p.image }) else { return "none" }
     if out.contentType == "image/jpeg" {
         precondition(out.body.count <= StreamEncoder.jpegMax, "JPEG over the board's limit")
+        precondition(e.sentQuality != nil, "a JPEG went: the status shows its quality")
         written += 1
         try! out.body.write(to: outDir.appendingPathComponent(String(format: "%04d.jpg", written)))
         return "jpeg"
     }
     precondition(out.contentType == "application/octet-stream" && out.body == p.rgb565, "raw is the picture itself")
+    precondition(e.sentQuality == nil, "raw went (also in JPEG mode): the status says raw")
     return "raw"
 }
 
@@ -98,7 +100,8 @@ e.reset(jpegAllowed: true)
 precondition(e.quality == 50)
 var qualities: [Int] = []
 for t in 0..<20 {
-    _ = send(e, moving(t, detail: 7))
+    let before = e.quality
+    if send(e, moving(t, detail: 7)) == "jpeg" { precondition(e.sentQuality == before, "shown: the quality used") }
     qualities.append(e.quality)
 }
 precondition(qualities.last! < 50 && qualities.last! >= StreamEncoder.qualities.lowerBound, "down: \(qualities)")

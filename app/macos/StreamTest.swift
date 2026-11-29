@@ -365,10 +365,11 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    /// How pictures go now: "JPEG q0.55", "raw tiles", or "raw tiles · no JPEG" when the board
-    /// does not take JPEG (older firmware, or no memory for it this stream).
+    /// How the last picture went: "JPEG q0.55" (the quality it was encoded at), "raw tiles", or
+    /// "raw tiles · no JPEG" when the board does not take JPEG (older firmware, or no memory for
+    /// it this stream).
     private var formatText: String {
-        if encoder.jpeg { return String(format: "JPEG q%.2f", Double(encoder.quality) / 100) }
+        if let q = encoder.sentQuality { return String(format: L("JPEG q%.2f"), Double(q) / 100) }
         return encoder.jpegAllowed ? L("raw tiles") : L("raw tiles · no JPEG")
     }
 

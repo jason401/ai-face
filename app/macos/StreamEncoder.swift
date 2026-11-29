@@ -28,6 +28,9 @@ final class StreamEncoder {
     private(set) var jpegAllowed = false
     private(set) var jpeg = false          // the mode: JPEG pictures now
     private(set) var quality = 50          // hundredths; starts at 0.5 (stage 2: 0.5 made ~12 KB)
+    /// How the last picture sent went: the quality it was encoded at, nil when it went raw
+    /// (also in JPEG mode, for a picture too big as JPEG).
+    private(set) var sentQuality: Int?
     private var last: Data?                // the last picture sent, as RGB565 (not the JPEG's decode)
     private var busy = 0, calm = 0
 
@@ -36,6 +39,7 @@ final class StreamEncoder {
         self.jpegAllowed = jpegAllowed
         jpeg = false
         quality = 50
+        sentQuality = nil
         last = nil
         busy = 0
         calm = 0
@@ -45,6 +49,7 @@ final class StreamEncoder {
     func refuseJPEG() {
         jpegAllowed = false
         jpeg = false
+        sentQuality = nil
         busy = 0
         calm = 0
     }
@@ -85,15 +90,18 @@ final class StreamEncoder {
         }
         if jpeg {
             if share == 0 { return nil }
-            if let picture = image(), let data = StreamEncoder.jpeg(picture, quality: Double(quality) / 100) {
+            let used = quality
+            if let picture = image(), let data = StreamEncoder.jpeg(picture, quality: Double(used) / 100) {
                 adjust(data.count)
                 if data.count <= StreamEncoder.jpegMax {
                     last = rgb565
+                    sentQuality = used
                     return (data, "image/jpeg")
                 }
             }   // too big even now (noise) or not encoded: this one goes raw
         }
         last = rgb565
+        sentQuality = nil
         return (rgb565, "application/octet-stream")
     }
 
