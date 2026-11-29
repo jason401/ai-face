@@ -53,6 +53,44 @@ class EncoderChecks(unittest.TestCase):
                     self.assertEqual(stream.jpeg_info(data)['sampling'], '4:2:0')   # baseline 240x240 too, or it raises
 
 
+@unittest.skipUnless(shutil.which('xcrun'), 'needs Xcode command line tools')
+class VideoPlayerChecks(unittest.TestCase):
+    def test_swift_local_video_player(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            binary, out = tmp_path / 'video_check', tmp_path / 'out'
+            out.mkdir()
+            built = subprocess.run([
+                'xcrun', 'swiftc', '-swift-version', '5', '-Onone', '-target', f'{ARCH}-apple-macos13.0',
+                '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
+                '-framework', 'CoreImage', '-framework', 'CoreGraphics',
+                '-o', str(binary),
+                str(ROOT / 'app/macos/StreamEncoder.swift'),
+                str(ROOT / 'app/macos/VideoPlayer.swift'),
+                str(ROOT / 'tools/tests/video_player_check/main.swift'),
+            ], capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            cmd = [str(binary), str(out)]
+            if shutil.which('ffmpeg'):
+                bad_codec = tmp_path / 'unsupported_flv.mov'
+                mux = subprocess.run([
+                    'ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=160x120:r=24:d=0.5',
+                    '-c:v', 'flv', str(bad_codec),
+                ], capture_output=True, text=True, timeout=60)
+                self.assertEqual(mux.returncode, 0, mux.stderr[-2000:])
+                cmd.append(str(bad_codec))
+            run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('video player: OK', run.stdout)
+            files = sorted(out.glob('video_*.jpg'))
+            self.assertGreater(len(files), 0)
+            for f in files:
+                data = f.read_bytes()
+                with self.subTest(f.name):
+                    self.assertLessEqual(len(data), stream.JPEG_MAX)
+                    self.assertEqual(stream.jpeg_info(data)['sampling'], '4:2:0')
+
+
 class Trickle(io.RawIOBase):
     """A pipe that gives a few bytes at a time, as ffmpeg's output arrives."""
 
