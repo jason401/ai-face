@@ -504,3 +504,35 @@
 "No calendars available." = "표시할 캘린더가 없어요.";
 "Open Mail to see your accounts." = "계정 목록을 보려면 메일 앱을 열어 주세요.";
 "Read only. Drop folders below. Hidden and secret files are never shown." = "읽기 전용. 아래로 폴더를 끌어다 놓아도 돼요. 숨김·비밀 파일은 보이지 않아요.";
+
+/* Video on the board (menu bar panel) */
+"Video" = "동영상";
+"Play an MP4 or MOV file on the board" = "MP4나 MOV 파일을 보드에서 재생해요";
+"Choose a video…" = "동영상 선택…";
+"Pause" = "일시정지";
+"Resume" = "이어서 재생";
+"Play again" = "다시 재생";
+"Stop video" = "동영상 멈추기";
+"Sound off · click to play it on this Mac" = "소리 꺼짐 · 클릭하면 이 Mac에서 소리가 나요";
+"Sound on this Mac · click to mute" = "이 Mac에서 소리 나는 중 · 클릭하면 음소거";
+"MP4 or MOV, played once" = "MP4 또는 MOV, 한 번 재생";
+"Fit" = "맞춤";
+"Fill" = "채움";
+"Fit: the whole picture inside the circle. Fill: the circle filled, edges cut." = "맞춤: 화면 전체가 원 안에 들어가요. 채움: 원을 가득 채우고 가장자리는 잘려요.";
+"Starting… (paused)" = "시작하는 중… (일시정지)";
+"Playing" = "재생 중";
+"Paused" = "일시정지됨";
+"Stopped" = "멈춤";
+"Finished" = "끝까지 재생함";
+"Error" = "오류";
+"The board left the video (a swipe, or the cable). Press ▶ to play it again." = "보드가 동영상 화면을 떠났어요 (스와이프나 케이블). ▶를 누르면 다시 재생해요.";
+"%@ is streaming to the board." = "%@이(가) 보드에 스트리밍 중이에요.";
+"Stop that stream, then press ▶ to try again." = "그 스트리밍을 끝낸 뒤 ▶를 눌러 다시 시도해 주세요.";
+"When it is done, press ▶ to play the video again." = "그쪽이 끝나면 ▶를 눌러 동영상을 다시 재생하세요.";
+"Press ▶ to try again, or choose another file." = "▶를 눌러 다시 시도하거나 다른 파일을 골라 주세요.";
+"Play" = "재생";
+"Choose an MP4 or MOV video to play on the board." = "보드에서 재생할 MP4 또는 MOV 동영상을 고르세요.";
+"Could not open this video file." = "이 동영상 파일을 열 수 없어요.";
+"This file has no video to play." = "이 파일에는 재생할 영상이 없어요.";
+"macOS cannot play this video's format." = "macOS가 이 동영상 형식을 재생할 수 없어요.";
+"The video stopped with an error." = "동영상 재생 중 오류가 났어요.";

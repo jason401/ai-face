@@ -106,6 +106,7 @@ final class FakeSource: VideoFrameSource {
     var onEnd: ((URL) -> Void)?
     var onError: ((VideoPlayerError) -> Void)?
     var opened: (URL, Bool)?
+    var isMuted = true
     var paused = false, stopped = false, resumed = 0
     var lastFrame: VideoFrame?
     private let queue = DispatchQueue(label: "fake player")

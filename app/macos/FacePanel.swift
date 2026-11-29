@@ -1,4 +1,4 @@
-// The panel under the menu bar face: the face, timer, keep awake, shared folders, Settings and Quit
+// The panel under the menu bar face: the face, timer, keep awake, video, shared folders, Settings and Quit
 // in one place (it replaces the old click menu; right-click on the face still opens that menu).
 // - Peek: resting the pointer on the face for 0.15 s shows it without taking the keyboard
 //   from the app you are typing in; it hides when the pointer leaves. Quit and Install wait for a click.
@@ -48,6 +48,11 @@ protocol FacePanelActions: AnyObject {
     func panelTranscribe()
     func panelOpenTranscript()
     func panelOpenTranscriptFolder()
+    func panelChooseVideo()
+    func panelVideoPlayPause()
+    func panelVideoStop()
+    func panelVideoMuted(_ muted: Bool)
+    func panelVideoFill(_ fill: Bool)
     func panelInstall()
     func panelQuit()
     func panelFaces() -> NSViewController?
@@ -82,6 +87,15 @@ final class PanelModel: ObservableObject {
     @Published var transcribeLine = ""
     @Published var transcribeFailed = false
     @Published var transcribeWarning = ""
+    // The video on the board (VideoStreamController): it plays on while the panel is closed.
+    @Published var videoName = ""           // the file's name, once one was chosen
+    @Published var videoLine = ""           // "Playing", "Paused", "Finished"…
+    @Published var videoActive = false      // starting, playing or paused: Stop works
+    @Published var videoCanPlay = false     // ▶ resumes, starts a paused start, or plays the file again
+    @Published var videoCanPause = false
+    @Published var videoMuted = true
+    @Published var videoFill = false
+    @Published var videoError = ""          // why it ended, and what to do (orange)
     @Published var updateAvailable = false
     @Published var updateSummary = ""
     /// Drawn by the 12 fps timer directly, so the face moving does not redraw the whole panel.
@@ -395,6 +409,12 @@ final class FacePanel: NSObject {
         store.chooseFolders()
     }
 
+    /// The file chooser is a window of its own: the panel closes, the video plays on.
+    func chooseVideo() {
+        hide()
+        actions?.panelChooseVideo()
+    }
+
     func settings() {
         hide()
         openSettings?()
@@ -455,6 +475,7 @@ struct FacePanelView: View {
                 if model.transcribeSupported {   // macOS 14.2+ (the system audio tap)
                     transcribe
                 }
+                video
             }
             if store.folderOn {   // AI access to shared folders turned off in Settings: nothing to drop here
                 Divider()
@@ -604,6 +625,46 @@ struct FacePanelView: View {
             }
             if !model.transcribeWarning.isEmpty {
                 Text(model.transcribeWarning).font(.system(size: 11)).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // A local video on the board: choose, play/pause, stop, sound. The sound plays on the Mac.
+    private var video: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            row(L("Video"), tip: model.videoName.isEmpty ? L("Play an MP4 or MOV file on the board") : model.videoName) {
+                cell(L("Choose a video…"), { panel.chooseVideo() }) { Image(systemName: "film") }
+                if model.videoCanPause {
+                    cell(L("Pause"), { panel.actions?.panelVideoPlayPause() }) { Image(systemName: "pause.fill") }
+                } else {
+                    cell(model.videoActive ? L("Resume") : L("Play again"), { panel.actions?.panelVideoPlayPause() }) {
+                        Image(systemName: "play.fill")
+                    }
+                    .disabled(!model.videoCanPlay)
+                }
+                cell(L("Stop video"), { panel.actions?.panelVideoStop() }) { Image(systemName: "stop.fill") }
+                    .disabled(!model.videoActive)
+                cell(model.videoMuted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute"),
+                     on: !model.videoMuted, { panel.actions?.panelVideoMuted(!model.videoMuted) }) {
+                    Image(systemName: model.videoMuted ? "speaker.slash" : "speaker.wave.2")
+                }
+            }
+            HStack(spacing: 6) {
+                Text(model.videoName.isEmpty ? L("MP4 or MOV, played once") : model.videoName + " · " + model.videoLine)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(model.videoName)
+                Spacer(minLength: 4)
+                Picker("", selection: Binding(get: { model.videoFill }, set: { panel.actions?.panelVideoFill($0) })) {
+                    Text(L("Fit")).tag(false)
+                    Text(L("Fill")).tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.mini).fixedSize()
+                .help(L("Fit: the whole picture inside the circle. Fill: the circle filled, edges cut."))
+            }
+            if !model.videoError.isEmpty {   // errors stay as lines
+                Text(model.videoError).font(.system(size: 11)).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

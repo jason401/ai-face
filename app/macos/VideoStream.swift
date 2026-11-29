@@ -49,6 +49,7 @@ protocol VideoFrameSource: AnyObject {
     var onEnd: ((URL) -> Void)? { get set }
     var onError: ((VideoPlayerError) -> Void)? { get set }
     var scaleMode: VideoScaleMode { get set }
+    var isMuted: Bool { get set }
     func open(_ url: URL, autoPlay: Bool)
     func pause()
     func resume()
@@ -105,6 +106,8 @@ final class VideoStreamController {
     private(set) var jpeg = false
     var fullRateTarget: Bool { jpeg && state.active }
     private(set) var scaleMode: VideoScaleMode = .fit
+    /// The sound plays on the Mac (the board has no speaker); muted until the user turns it on.
+    private(set) var muted = true
     /// Diagnostics: frames the board took, and frames replaced by a newer one before they went.
     private(set) var framesSent = 0, framesDropped = 0
     /// The server's words for the last end, when it gave any (e.g. "X is streaming to the board.").
@@ -128,7 +131,8 @@ final class VideoStreamController {
     private var timer: Timer?
     private var keepaliveFailures = 0
     private var resends = 0
-    private var startPaused = false
+    /// Pause was pressed while starting: the playback begins paused.
+    private(set) var startPaused = false
     private var controlInFlight = 0         // starts and stops not answered yet
     private var afterControl: (() -> Void)?
 
@@ -195,6 +199,11 @@ final class VideoStreamController {
         source?.scaleMode = mode
     }
 
+    func setMuted(_ on: Bool) {
+        muted = on
+        source?.isMuted = on
+    }
+
     /// Ends the playback and gives the board back (the screen from before streaming).
     func stop() { finish(.stopped) }
 
@@ -245,10 +254,11 @@ final class VideoStreamController {
         }
         player.onError = { [weak self] error in
             DispatchQueue.main.async {
-                if self?.generation == gen { self?.finish(.failed(error.localizedDescription)) }
+                if self?.generation == gen { self?.finish(.failed(VideoStreamController.text(for: error))) }
             }
         }
         player.scaleMode = scaleMode
+        player.isMuted = muted
         source = player
         player.open(url, autoPlay: !startPaused)
         setState(startPaused ? .paused(url) : .playing(url))
@@ -417,6 +427,20 @@ final class VideoStreamController {
                     self.pump()
                 }
             }
+        }
+    }
+
+    /// The player's error in the app's language (the panel adds what to do next).
+    static func text(for error: VideoPlayerError) -> String {
+        switch error {
+        case .unsupportedSource, .fileNotFound, .fileUnreadable:
+            return L("Could not open this video file.")
+        case .noVideoTrack:
+            return L("This file has no video to play.")
+        case .unsupportedCodec:
+            return L("macOS cannot play this video's format.")
+        case .playbackFailed:
+            return L("The video stopped with an error.")
         }
     }
 

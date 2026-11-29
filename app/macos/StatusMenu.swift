@@ -2,6 +2,7 @@
 // (FacePanel.swift); right-click opens the classic short menu: a bigger face on top, quick
 // actions, Settings…, Quit.
 import Cocoa
+import UniformTypeIdentifiers
 
 /// Top of the menu: a bigger animated face (click it to pick a face), the mood name, who
 /// chose it, and two small buttons on the right: campfire and clock.
@@ -396,8 +397,60 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.set(\.transcribeLine, transcriber.statusLine())
         m.set(\.transcribeFailed, transcriber.state == "error")
         m.set(\.transcribeWarning, transcriber.on ? transcriber.warning : "")
+        syncVideo(m)
         m.set(\.updateAvailable, updateAvailable)
         m.set(\.updateSummary, updateProgress?.summary(at: Date()) ?? "")
+    }
+
+    /// The video row, from the controller itself (it outlives the panel), so reopening shows it as it is.
+    private func syncVideo(_ m: PanelModel) {
+        let video = VideoStreamController.shared
+        let state = video.state
+        m.set(\.videoName, state.url?.lastPathComponent ?? "")
+        m.set(\.videoActive, state.active)
+        m.set(\.videoMuted, video.muted)
+        m.set(\.videoFill, video.scaleMode == .fill)
+        var line = "", error = "", canPlay = false, canPause = false
+        switch state {
+        case .idle:
+            break
+        case .starting:
+            line = video.startPaused ? L("Starting… (paused)") : L("Starting…")
+            canPlay = video.startPaused
+            canPause = !video.startPaused
+        case .playing:
+            line = L("Playing")
+            canPause = true
+        case .paused:
+            line = L("Paused")
+            canPlay = true
+        case .finished(let url, let end):
+            canPlay = url != nil
+            switch end {
+            case .stopped:
+                line = L("Stopped")
+            case .ended:
+                line = L("Finished")
+            case .boardLeft:
+                line = L("Stopped")
+                error = L("The board left the video (a swipe, or the cable). Press ▶ to play it again.")
+            case .busy(let app):
+                line = L("Error")
+                error = (video.message ?? String(format: L("%@ is streaming to the board."), app))
+                    + " " + L("Stop that stream, then press ▶ to try again.")
+            case .takenOver(let app):
+                line = L("Stopped")
+                error = (video.message ?? String(format: L("%@ is streaming to the board."), app))
+                    + " " + L("When it is done, press ▶ to play the video again.")
+            case .failed(let text):
+                line = L("Error")
+                error = text + " " + L("Press ▶ to try again, or choose another file.")
+            }
+        }
+        m.set(\.videoLine, line)
+        m.set(\.videoError, error)
+        m.set(\.videoCanPlay, canPlay)
+        m.set(\.videoCanPause, canPause)
     }
 
     /// The face with a small red dot while AI Face Listener transcribes (macOS's orange microphone dot
@@ -639,6 +692,47 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     func panelOpenTranscriptFolder() {
         panel.hide()
         Transcriber.shared.openTranscriptFolder()
+    }
+
+    /// One MP4 or MOV file. Choosing it replaces what plays now; Cancel leaves that playing.
+    func panelChooseVideo() {
+        let open = NSOpenPanel()
+        open.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
+        open.allowsMultipleSelection = false
+        open.canChooseDirectories = false
+        open.canChooseFiles = true
+        open.prompt = L("Play")
+        open.message = L("Choose an MP4 or MOV video to play on the board.")
+        NSApp.activate(ignoringOtherApps: true)
+        guard open.runModal() == .OK, let url = open.url else { return }
+        VideoStreamController.shared.play(url)
+    }
+
+    func panelVideoPlayPause() {
+        let video = VideoStreamController.shared
+        switch video.state {
+        case .playing: video.pause()
+        case .paused: video.resume()
+        case .starting: if video.startPaused { video.resume() } else { video.pause() }
+        case .finished(let url?, _): video.play(url)   // the same file again, from the start
+        default: break
+        }
+        syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    func panelVideoStop() {
+        VideoStreamController.shared.stop()
+        syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    func panelVideoMuted(_ muted: Bool) {
+        VideoStreamController.shared.setMuted(muted)
+        syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    func panelVideoFill(_ fill: Bool) {
+        VideoStreamController.shared.setScaleMode(fill ? .fill : .fit)
+        syncPanel(Date.timeIntervalSinceReferenceDate)
     }
 
     func panelInstall() {
