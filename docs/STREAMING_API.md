@@ -2,11 +2,12 @@
 
 Other apps on this Mac can show their own pictures on the AI Face board: an animation from
 a menu bar app, a status card from an AI app, a video. The app draws 240×240 pictures and
-sends them to AI Face, which forwards only the changed parts over USB. One app streams at a
-time. A working client: [`tools/stream_example.py`](../tools/stream_example.py).
+sends them to AI Face, which forwards only the changed parts over USB, or sends JPEG
+pictures, which go to the board as they are. One app streams at a time. A working client: [`tools/stream_example.py`](../tools/stream_example.py).
 
-API version 1 (`"api": 1` in `/stream/info`). Needs a board with the streaming firmware
-(Settings → Board → Details → update the firmware once).
+API version 2 (`"api": 2` in `/stream/info`). Needs a board with the streaming firmware
+(Settings → Board → Details → update the firmware once). Version 2 adds JPEG pictures
+(see [JPEG pictures](#jpeg-pictures)); everything from version 1 works as before.
 
 ## Connecting
 
@@ -33,8 +34,10 @@ port and the token from
 2. **Start**: `POST /stream/start` with `{"app": "Cats in Menubar", "lease": 5}`. You get a
    `session`. If another app is streaming you get 409 with `busy_by`; try again later.
 3. **Send pictures**: `POST /stream/frame` with the picture as the body and
-   `X-Stream-Session: <session>`. Send the next one only after the reply (the reply comes
-   when the board has drawn it). Send your newest picture, not a queue of old ones.
+   `X-Stream-Session: <session>`: raw pixels, or a JPEG with `Content-Type: image/jpeg`.
+   Send the next one only after the reply (raw: the reply comes when the board has drawn
+   it; JPEG: when the board has received it). Send your newest picture, not a queue of old
+   ones.
 4. **Stay alive**: every request of yours renews your lease. With nothing new to show, call
    `POST /stream/keepalive` (or send nothing and let the lease run out).
 5. **Stop**: `POST /stream/stop`. The board returns to the screen it showed before, and a
@@ -48,9 +51,10 @@ start again if you want the board back.
 
 | Request | Body | Reply |
 |---|---|---|
-| `GET /stream/info` | – | `{api, board, supported, streaming, busy_by, lease_left, size: 240, format: "rgb565le", shape: "circle", frame_bytes: 115200}` |
+| `GET /stream/info` | – | `{api: 2, board, supported, streaming, busy_by, lease_left, size: 240, format: "rgb565le", formats, jpeg_max_bytes: 32768, shape: "circle", frame_bytes: 115200}` |
 | `POST /stream/start` | JSON `{"app": name, "lease": seconds}` | `{…info, session, app, lease, message}` |
-| `POST /stream/frame` | 115200 bytes | `{streaming, bytes, pieces, lost?, message}` |
+| `POST /stream/frame` | 115200 bytes (any other `Content-Type`) | `{streaming, bytes, pieces, lost?, message}` |
+| `POST /stream/frame` | `Content-Type: image/jpeg`, 1 to 32768 bytes | `{streaming, bytes, format: "jpeg", lost?, message}` |
 | `POST /stream/keepalive` | empty | `{streaming, message}` |
 | `POST /stream/stop` | empty | `{streaming: false, message}` |
 
@@ -58,9 +62,15 @@ start again if you want the board back.
   long the stream lives after your last request. Use a short lease for live content and a
   longer one to leave a single picture up (e.g. send one frame with `"lease": 30`).
 - `bytes` / `pieces`: what went over USB for this picture (0 when nothing changed).
-  `lost: true`: bytes were lost on the USB line; the next picture is sent whole.
+  `lost: true`: bytes were lost on the USB line; the next picture is sent whole (a lost JPEG
+  is simply gone: send the next one).
+- `formats`: the kinds of picture the connected board takes, `["rgb565le"]` or
+  `["rgb565le", "jpeg"]`. `format` stays `"rgb565le"` for version 1 clients. Whether the
+  board takes JPEG is known once a stream has started: check `formats` in the reply to
+  `/stream/start`.
 
-Status codes: 200 OK; 400 bad request (wrong picture size, bad JSON, no board, old firmware;
+Status codes: 200 OK; 400 bad request (wrong picture size, bad JSON, no board, old firmware,
+a JPEG the board cannot draw or a board without JPEG;
 a running stream is left alone, and `streaming` says whether it is still yours); 403 wrong
 token or host; 409 another app streams (`busy_by`); 503 AI Face is installing an update.
 
@@ -76,6 +86,35 @@ token or host; 409 another app streams (`busy_by`); 503 AI Face is installing an
   per second. The Streaming test window (Settings → Board → Details) shows the real rate.
 - ffmpeg writes this format directly:
   `ffmpeg -re -i in.mp4 -vf "scale=240:240:force_original_aspect_ratio=increase,crop=240:240" -pix_fmt rgb565le -f rawvideo - | python3 tools/stream_example.py --raw`
+
+## JPEG pictures
+
+Raw pictures are lossless and cheap when little changes; video, which changes everywhere,
+goes much faster as JPEG (a 240×240 frame is usually 6 to 15 KB instead of 115200 bytes).
+You may mix both in one stream, picture by picture.
+
+- `POST /stream/frame` with `Content-Type: image/jpeg` and one whole JPEG file as the body.
+  Only when `formats` contains `"jpeg"`; otherwise 400 (older board firmware, or a board
+  without memory for JPEG this stream: send raw pictures, the stream goes on).
+- The JPEG must be **baseline** (not progressive), exactly **240 × 240**, at most
+  **32768 bytes**, and color sampled **4:2:0** (recommended in every encoder, and the only
+  layout the board draws: 4:4:4, 4:2:2 and grayscale are refused with 400). Restart markers
+  are fine. AI Face checks the headers; a JPEG that fails these gets 400 and the stream goes
+  on.
+- The reply comes as soon as the board has **received** the picture, before it decodes and
+  draws it; the board draws it while your next picture is on its way. So send the next one
+  right after the reply, and always your **newest** picture: drop the ones that came in
+  meanwhile instead of queueing them (latest wins).
+- After a JPEG the next raw picture is sent whole, so no JPEG traces stay on still parts of
+  the screen.
+- A broken picture (one that passes the header check but cannot be decoded) is not drawn,
+  or only its top part, and the stream goes on.
+- ffmpeg writes such JPEGs one after another to a pipe (the `--jpeg` client follows in
+  `tools/stream_example.py`):
+  `ffmpeg -re -i in.mp4 -vf "scale=240:240:force_original_aspect_ratio=increase,crop=240:240" -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe -`
+  Each picture starts with `FF D8` and ends with `FF D9`. `-pix_fmt yuvj420p` matters: for
+  RGB input (pictures, screen captures) ffmpeg otherwise writes 4:4:4. Raise `-q:v` (lower
+  quality) when pictures come out larger than 32768 bytes.
 
 ## Who gets the board
 

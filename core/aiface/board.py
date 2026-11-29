@@ -61,6 +61,8 @@ class Device:
         self.stream_app, self.stream_session = None, None
         self.stream_lease, self.stream_until = stream.LEASE, 0.0
         self.stream_supported = None   # the firmware's answer to STREAM:ON (None: not asked yet)
+        self.stream_jpeg = None        # its answer to STREAM:CAPS after STREAM:ON: takes JPEG pictures
+        self.stream_seq = 0            # number of the last JPEG picture (STREAM:J, 0-65535)
 
     def close(self):
         if self.fd is not None:
@@ -69,6 +71,7 @@ class Device:
         self.port = ''
         self.mode = ''
         self.streaming = False
+        self.stream_jpeg = None   # the next board may have other firmware
 
     def exchange(self, command, expected, payload=b''):
         """Send one line and wait for its reply. An expected value ending in ':' is a
@@ -287,6 +290,7 @@ class Device:
                         raise
             if not on:
                 self.exchange('STREAM:ON', 'OK STREAM')
+                self.stream_jpeg = self._stream_caps()   # asked after each STREAM:ON (ERR MEMORY may have passed)
         except ValueError as exc:
             if 'ERR COMMAND' in str(exc):
                 self.stream_supported = False
@@ -305,13 +309,24 @@ class Device:
                         T(f'스트리밍 중 · {app}', f'Streaming: {app}'))
         return self.stream_info(self.stream_session)
 
+    def _stream_caps(self):
+        """Whether the board takes whole JPEG pictures (v3 firmware). Older firmware answers
+        ERR COMMAND: it still streams tiles."""
+        try:
+            reply = self.exchange('STREAM:CAPS', 'OK STREAM:CAPS:')
+        except ValueError:
+            return False
+        return 'jpeg' in reply[len('OK STREAM:CAPS:'):].split(',')
+
     def stream_info(self, session=None):
         """What an app needs to know before (or while) streaming. Read-only, no lock needed."""
         on = self.streaming and self.fd is not None
         info = dict(api=stream.API, board=self.fd is not None, supported=self.stream_supported,
                     streaming=on, busy_by=self.stream_app if on else None,
                     lease_left=round(max(0.0, self.stream_until - time.monotonic()), 1) if on else 0,
-                    size=stream.SIZE, format='rgb565le', shape='circle', frame_bytes=stream.FRAME_BYTES)
+                    size=stream.SIZE, format='rgb565le', shape='circle', frame_bytes=stream.FRAME_BYTES,
+                    formats=['rgb565le'] + (['jpeg'] if self.stream_jpeg and self.fd is not None else []),
+                    jpeg_max_bytes=stream.JPEG_MAX)
         if session is not None and on and session == self.stream_session:
             info.update(session=session, app=self.stream_app, lease=self.stream_lease)
         return info
@@ -359,6 +374,40 @@ class Device:
             self.stream_sent = time.monotonic()
         self.stream_last = frame
         return dict(streaming=True, bytes=sent, pieces=count)
+
+    def stream_jpeg_frame(self, data, session=None):
+        """Send one whole JPEG picture as it is (checked by stream.jpeg_info first). The reply
+        comes when the board has taken it, before it is drawn. A picture the board cannot draw,
+        or a board without JPEG, is refused without ending the stream."""
+        if len(data) > stream.JPEG_MAX:
+            raise ValueError(T(f'JPEG가 너무 커요 (최대 {stream.JPEG_MAX}바이트). 품질을 낮추거나 raw 그림으로 보내 주세요.',
+                               f'The JPEG is too large (at most {stream.JPEG_MAX} bytes). Lower the quality or send a raw picture.'))
+        stream.jpeg_info(data)
+        if not self._stream_owner(session):
+            return dict(streaming=False, bytes=0, format='jpeg')
+        if not self.stream_jpeg:
+            raise ValueError(T('이 보드 펌웨어는 JPEG 그림을 못 받아요. raw 그림(RGB565)으로 보내 주세요.',
+                               'This board firmware does not take JPEG pictures. Send raw (RGB565) pictures.'))
+        self.stream_seq = (self.stream_seq + 1) % 65536
+        try:
+            self.exchange(f'STREAM:J:{self.stream_seq}:{len(data)}:{stream.checksum(data)}', f'OK J:{self.stream_seq}', data)
+        except (ValueError, TimeoutError) as exc:
+            if 'ERR STREAM' in str(exc):
+                self.stream_left()
+                return dict(streaming=False, bytes=0, format='jpeg')
+            if 'ERR MEMORY' in str(exc):   # no room for the JPEG buffers: tiles until the next STREAM:ON
+                self.stream_jpeg = False
+                raise ValueError(T('보드에 JPEG를 받을 메모리가 없어요. 이번 스트리밍은 raw 그림(RGB565)으로 보내 주세요.',
+                                   'The board has no memory for JPEG pictures. Send raw (RGB565) pictures for this stream.'))
+            if not (isinstance(exc, TimeoutError) or 'ERR DATA' in str(exc)):
+                self.streaming = False   # the board answered something unexpected
+                raise
+            self.resync()   # bytes lost on the line: this picture is gone, the next one goes as usual
+            self.stream_last = None
+            return dict(streaming=True, bytes=0, format='jpeg', lost=True)
+        self.stream_last = None   # the next raw picture goes whole and lossless (no JPEG traces)
+        self.stream_sent = time.monotonic()
+        return dict(streaming=True, bytes=len(data), format='jpeg')
 
     def stream_keepalive(self, session=None):
         """The owner is still there: renew its lease without sending a picture."""

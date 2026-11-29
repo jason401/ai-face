@@ -2,6 +2,8 @@
 board as they change. Only the parts that differ from the last picture go over USB, each as
 a rectangle in the smaller of two forms: raw pixels or runs of one color. The board command is
 STREAM:<x>:<y>:<w>:<h>:<enc>:<n>:<adler32> followed by n bytes (see the firmware).
+Boards that answer STREAM:CAPS also take whole JPEG pictures (STREAM:J, docs/STREAMING_V3.md);
+the server checks them with jpeg_info() and passes them on as they are.
 
 Other apps stream through the server (docs/STREAMING_API.md): one app at a time, each with a
 session and a lease, so a crashed app cannot keep the board."""
@@ -11,6 +13,8 @@ import zlib
 from array import array
 from itertools import groupby
 
+from .i18n import T
+
 SIZE = 240
 FRAME_BYTES = SIZE * SIZE * 2
 TILE = 16                  # changes are found in 16x16 tiles (240 = 15 tiles)
@@ -18,7 +22,8 @@ MAX_PIXELS = SIZE * 32     # largest rectangle the board unpacks at once
 MAX_BYTES = 16384          # largest payload the board takes in one command
 RAW, RUNS = 0, 1
 PING_EVERY = 1.0           # seconds without a change before the Mac says it is still there
-API = 1                    # version of the streaming API in docs/STREAMING_API.md
+API = 2                    # version of the streaming API in docs/STREAMING_API.md (2: JPEG frames)
+JPEG_MAX = 32768           # largest JPEG picture the board takes (STREAM:J)
 USER_APP = 'AI Face'       # AI Face's own streaming window: the user, who may always take over
 LEASE = 5.0                # default seconds a stream lives after its app's last request
 MAX_LEASE = 600.0          # e.g. one picture shown for a few minutes
@@ -144,3 +149,52 @@ def unpack(enc, data, count):
     if len(out) != count * 2:
         raise ValueError('wrong pixel count')
     return bytes(out)
+
+
+def jpeg_info(data):
+    """Width, height and chroma sampling of a JPEG picture the board can draw: one whole
+    file (SOI ... EOI), baseline (SOF0), 240x240, 3 components sampled 4:2:0 (Y 2x2, Cb and
+    Cr 1x1; the board's decoder draws nothing of other layouts). Anything else: ValueError
+    with a message for the app's user. Only the headers are read, not the picture."""
+    bad = ValueError(T('JPEG 파일이 온전하지 않아요 (SOI로 시작해 EOI로 끝나는 한 장 전체여야 해요).',
+                       'This is not a whole JPEG file (one picture from SOI to EOI).'))
+    if len(data) < 4 or data[:2] != b'\xff\xd8' or data[-2:] != b'\xff\xd9':
+        raise bad
+    i, info, restart = 2, None, False
+    while True:
+        if i + 4 > len(data) or data[i] != 0xFF:
+            raise bad
+        marker = data[i + 1]
+        if marker == 0xFF:   # fill byte before a marker
+            i += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:   # markers without a length
+            i += 2
+            continue
+        if marker in (0x00, 0xD8, 0xD9):
+            raise bad
+        length = int.from_bytes(data[i + 2:i + 4], 'big')
+        if length < 2 or i + 2 + length > len(data) - 2:
+            raise bad
+        seg = data[i + 4:i + 2 + length]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):   # start of frame
+            if marker != 0xC0:
+                raise ValueError(T('baseline JPEG만 보낼 수 있어요 (progressive 등은 안 돼요).',
+                                   'Only baseline JPEG works (not progressive or other kinds).'))
+            if info is not None or len(seg) < 6 or len(seg) < 6 + 3 * seg[5]:
+                raise bad
+            h, w, n = int.from_bytes(seg[1:3], 'big'), int.from_bytes(seg[3:5], 'big'), seg[5]
+            if (w, h) != (SIZE, SIZE):
+                raise ValueError(T(f'JPEG 크기는 {SIZE}×{SIZE}여야 해요 (이 그림은 {w}×{h}).',
+                                   f'The JPEG must be {SIZE}x{SIZE} (this one is {w}x{h}).'))
+            if n != 3 or [seg[7 + 3 * k] for k in range(3)] != [0x22, 0x11, 0x11]:
+                raise ValueError(T('JPEG는 4:2:0 컬러여야 해요 (Y 2×2, Cb·Cr 1×1).',
+                                   'The JPEG must be 4:2:0 color (Y 2x2, Cb and Cr 1x1).'))
+            info = dict(width=w, height=h, sampling='4:2:0')
+        elif marker == 0xDD:
+            restart = True
+        elif marker == 0xDA:   # start of scan: the picture data follows
+            if info is None or i + 2 + length >= len(data) - 2:
+                raise bad
+            return dict(info, restart=restart)
+        i += 2 + length

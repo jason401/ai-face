@@ -1,3 +1,4 @@
+import io
 import os
 import pty
 import random
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401  (temporary HOME for the whole test run)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'core'))
 from aiface import moods as face_modes  # noqa: E402
-from aiface import stream  # noqa: E402
+from aiface import server, stream  # noqa: E402
 from aiface.board import Device  # noqa: E402
 
 N = stream.SIZE
@@ -40,6 +41,22 @@ def seen(frame):
                 for j in range(ty, ty + stream.TILE):
                     out[(j * N + tx) * 2:(j * N + tx + stream.TILE) * 2] = bytes(stream.TILE * 2)
     return bytes(out)
+
+
+def jpeg(w=N, h=N, sof=0xC0, sampling=(0x22, 0x11, 0x11), restart=False, scan=b'\x12\x34\x56\x78'):
+    """A small JPEG file made by hand: headers like an encoder writes, then a few scan bytes.
+    The board would not draw it; jpeg_info only reads the headers."""
+    def seg(marker, body):
+        return bytes((0xFF, marker)) + (len(body) + 2).to_bytes(2, 'big') + body
+    comps = b''.join(bytes((k + 1, s, min(k, 1))) for k, s in enumerate(sampling))
+    out = b'\xff\xd8' + seg(0xE0, b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00')
+    out += seg(0xDB, b'\x00' + bytes(range(1, 65)))
+    out += seg(sof, b'\x08' + h.to_bytes(2, 'big') + w.to_bytes(2, 'big') + bytes((len(sampling),)) + comps)
+    out += seg(0xC4, b'\x00' + bytes(16))
+    if restart:
+        out += seg(0xDD, b'\x00\x0f')
+    out += seg(0xDA, bytes((len(sampling),)) + b''.join(bytes((k + 1, 0)) for k in range(len(sampling))) + b'\x00\x3f\x00')
+    return out + scan + b'\xff\xd9'
 
 
 def apply(screen, pieces):
@@ -123,12 +140,33 @@ class EncodeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stream.lease_seconds(bad)
 
+    def test_jpeg_info_takes_baseline_240_420(self):
+        self.assertEqual(stream.jpeg_info(jpeg()), dict(width=N, height=N, sampling='4:2:0', restart=False))
+        self.assertTrue(stream.jpeg_info(jpeg(restart=True))['restart'])
+        self.assertLess(len(jpeg()), 300)
+
+    def test_jpeg_info_refuses_what_the_board_cannot_draw(self):
+        cases = {'progressive': jpeg(sof=0xC2), 'extended': jpeg(sof=0xC1),
+                 'size': jpeg(w=320, h=240), 'size2': jpeg(w=240, h=239),
+                 '4:4:4': jpeg(sampling=(0x11, 0x11, 0x11)), '4:2:2': jpeg(sampling=(0x21, 0x11, 0x11)),
+                 'gray': jpeg(sampling=(0x22,)),
+                 'cut': jpeg()[:-20], 'cut_headers': jpeg()[:40] + b'\xff\xd9', 'no_scan': jpeg(scan=b''),
+                 'not_jpeg': picture(0)[:500], 'empty': b'', 'eoi_only': b'\xff\xd8\xff\xd9'}
+        for name, data in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError) as ctx:
+                stream.jpeg_info(data)
+            if name == 'progressive':
+                self.assertIn('progressive', str(ctx.exception))
+            if name == 'size':
+                self.assertIn('320', str(ctx.exception))
+
 
 class FakeBoard:
     """The board side of streaming over a pseudo terminal, like the firmware."""
 
-    def __init__(self, master, old_firmware=False):
-        self.master, self.old = master, old_firmware
+    def __init__(self, master, old_firmware=False, jpeg=True):
+        self.master, self.old, self.jpeg = master, old_firmware, jpeg
+        self.memory, self.corrupt, self.jpegs = True, False, []   # JPEG buffers fit; bytes arrive whole
         self.screen = bytearray(stream.FRAME_BYTES)
         self.on = False
         self.lines, self.leave_after = [], None
@@ -179,6 +217,21 @@ class FakeBoard:
             self.on, reply = False, 'OK STREAM'
         elif text == 'STREAM:PING':
             reply = 'OK STREAM' if self.on else 'ERR STREAM'
+        elif text == 'STREAM:CAPS':
+            reply = 'OK STREAM:CAPS:jpeg' if self.jpeg else 'ERR COMMAND'   # v2 firmware does not know it
+        elif text.startswith('STREAM:J:') and self.jpeg:
+            seq, n, s = map(int, text[9:].split(':'))
+            buf = self.read(n, buf)
+            data, buf = buf[:n], buf[n:]
+            if stream.checksum(data) != s or self.corrupt:
+                self.corrupt, reply = False, 'ERR DATA'
+            elif not self.on:
+                reply = 'ERR STREAM'
+            elif not self.memory:
+                reply = 'ERR MEMORY'
+            else:
+                self.jpegs.append(data)
+                reply = f'OK J:{seq}'
         elif text.startswith('STREAM:'):
             x, y, w, h, enc, n, s = map(int, text[7:].split(':'))
             buf = self.read(n, buf)
@@ -374,6 +427,102 @@ class StreamDeviceTests(unittest.TestCase):
                 self.assertFalse(d.face_due)
                 # The board thread exits when the line goes quiet; start the next one fresh.
                 board.worker.join(3)
+
+
+class JpegStreamTests(unittest.TestCase):
+    """JPEG pictures (API version 2): the board, and the server's /stream requests."""
+    setUp, tearDown = StreamDeviceTests.setUp, StreamDeviceTests.tearDown
+
+    def request(self, path, body=b'', session=None, kind=None):
+        headers = {'Content-Length': str(len(body))}
+        if session:
+            headers['X-Stream-Session'] = session
+        if kind:
+            headers['Content-Type'] = kind
+        return server.stream_request(self.device, path, headers, io.BytesIO(body).read)
+
+    def test_board_with_jpeg(self):
+        board = FakeBoard(self.master)
+        d = self.device
+        info = d.stream_start('Video app')
+        self.assertTrue(d.stream_jpeg)
+        self.assertEqual(board.lines, ['STREAM:ON', 'STREAM:CAPS'])
+        self.assertEqual((info['api'], info['formats'], info['jpeg_max_bytes']), (2, ['rgb565le', 'jpeg'], 32768))
+        self.assertEqual((info['format'], info['frame_bytes'], info['size']), ('rgb565le', stream.FRAME_BYTES, N))   # v1 keys
+        status, r = self.request('/stream/frame', jpeg(), info['session'], 'image/jpeg')
+        self.assertEqual((status, r['streaming'], r['bytes'], r['format']), (200, True, len(jpeg()), 'jpeg'))
+        self.assertEqual(board.jpegs, [jpeg()])
+        self.assertTrue(board.lines[-1].startswith(f'STREAM:J:{d.stream_seq}:{len(jpeg())}:'))
+        d.stream_stop(info['session'])
+        self.assertEqual(d.stream_info()['formats'], ['rgb565le', 'jpeg'])   # known until the board goes
+        d.close()
+        self.assertEqual(d.stream_info()['formats'], ['rgb565le'])
+
+    def test_board_without_jpeg_streams_tiles_and_refuses_jpeg(self):
+        board = FakeBoard(self.master, jpeg=False)
+        d = self.device
+        info = d.stream_start('Video app')
+        self.assertIs(d.stream_jpeg, False)
+        self.assertEqual((info['api'], info['formats']), (2, ['rgb565le']))
+        status, r = self.request('/stream/frame', jpeg(), info['session'], 'image/jpeg; charset=binary')
+        self.assertEqual((status, r['streaming']), (400, True))
+        self.assertIn('raw', r['message'])
+        self.assertTrue(d.streaming and board.on)
+        self.assertFalse(any(line.startswith('STREAM:J') for line in board.lines))
+        status, r = self.request('/stream/frame', picture(0x0010), info['session'], 'application/octet-stream')
+        self.assertEqual((status, r['streaming']), (200, True))
+        self.assertEqual(seen(board.screen), seen(picture(0x0010)))
+
+    def test_raw_after_jpeg_goes_whole(self):
+        board = FakeBoard(self.master)
+        d = self.device
+        s = d.stream_start('Video app')['session']
+        still = picture(0x0841, [(60, 60, 40, 0xFFFF)])
+        d.stream_frame(still, s)
+        self.assertEqual(d.stream_frame(still, s)['pieces'], 0)
+        d.stream_jpeg_frame(jpeg(), s)
+        self.assertIsNone(d.stream_last)
+        board.screen[:] = bytes(stream.FRAME_BYTES)   # the JPEG covered the whole screen
+        r = d.stream_frame(still, s)
+        self.assertEqual(r['pieces'], len(stream.pieces(None, still)))
+        self.assertEqual(seen(board.screen), seen(still))
+
+    def test_bad_jpeg_or_other_app_leaves_the_stream(self):
+        board = FakeBoard(self.master)
+        d = self.device
+        s = d.stream_start('Video app')['session']
+        for bad in (jpeg(sof=0xC2), jpeg(w=200), jpeg()[:-30], b'', b'\xff' * (stream.JPEG_MAX + 1)):
+            status, r = self.request('/stream/frame', bad, s, 'image/jpeg')
+            self.assertEqual((status, r['streaming']), (400, True))
+        self.assertTrue(d.streaming and board.on)
+        self.assertEqual(board.jpegs, [])
+        status, r = self.request('/stream/frame', jpeg(), 'someone-else', 'image/jpeg')
+        self.assertEqual((status, r['busy_by'], r['streaming']), (409, 'Video app', False))
+        self.assertEqual(self.request('/stream/frame', jpeg(), s, 'image/jpeg')[0], 200)
+        self.assertEqual(len(board.jpegs), 1)
+
+    def test_no_memory_lost_bytes_and_leaving(self):
+        board = FakeBoard(self.master)
+        d = self.device
+        s = d.stream_start('Video app')['session']
+        board.corrupt = True
+        r = d.stream_jpeg_frame(jpeg(), s)
+        self.assertEqual((r['streaming'], r.get('lost')), (True, True))
+        self.assertTrue(d.stream_jpeg_frame(jpeg(), s)['streaming'])
+        # No room for the JPEG buffers: tiles until the next STREAM:ON, which tries again.
+        board.memory = False
+        status, r = self.request('/stream/frame', jpeg(), s, 'image/jpeg')
+        self.assertEqual((status, r['streaming']), (400, True))
+        self.assertEqual(d.stream_info()['formats'], ['rgb565le'])
+        self.assertTrue(d.stream_frame(picture(0x0010), s)['streaming'])
+        d.stream_stop(s)
+        board.memory = True
+        s = d.stream_start('Video app')['session']
+        self.assertEqual(d.stream_jpeg_frame(jpeg(), s)['bytes'], len(jpeg()))
+        # The board left the stream screen.
+        board.on = False
+        self.assertFalse(d.stream_jpeg_frame(jpeg(), s)['streaming'] or d.streaming)
+
 
 if __name__ == '__main__':
     unittest.main()

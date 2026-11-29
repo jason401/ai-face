@@ -166,6 +166,56 @@ def expire_working(device, stop, interval=10):
             device.lock.release()
 
 
+STREAM_PATHS = ('/stream/start', '/stream/frame', '/stream/keepalive', '/stream/stop')
+
+
+def stream_request(device, path, headers, read):
+    """One streaming request (docs/STREAMING_API.md) -> (HTTP status, reply); the caller holds
+    device.lock. Start / keep alive / stop, or one picture: a whole raw RGB565 picture of which
+    only the changed parts go to the board, or (Content-Type: image/jpeg) a whole JPEG picture
+    passed on as it is. The app sends the next one after the reply. Apps name themselves in
+    "start" and send the session they got back with X-Stream-Session; AI Face's own window
+    sends none."""
+    session = headers.get('X-Stream-Session') or None
+    jpeg = path == '/stream/frame' and (headers.get('Content-Type') or '').split(';')[0].strip().lower() == 'image/jpeg'
+    try:
+        length = int(headers.get('Content-Length', 0))
+        if not 0 <= length <= stream.FRAME_BYTES:
+            raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+        body = read(length)   # read whole even when refused below, so the reply reaches the app
+        if jpeg and not body:
+            raise ValueError(T('JPEG 그림이 비어 있어요.', 'The JPEG picture is empty.'))
+        if path == '/stream/start':
+            request = json.loads(body) if body.strip() else {}
+            if not isinstance(request, dict):
+                raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+            if device.fd is None and not device.paused and ports():
+                try:
+                    device.connect(ports()[0])
+                except (OSError, ValueError, TimeoutError):
+                    device.close()
+            result = device.stream_start(request.get('app'), request.get('lease'))
+        elif path == '/stream/frame':
+            result = device.stream_jpeg_frame(body, session) if jpeg else device.stream_frame(body, session)
+        elif path == '/stream/keepalive':
+            result = device.stream_keepalive(session)
+        else:
+            device.stream_stop(session)
+            result = dict(streaming=False)
+        return 200, dict(result, message=device.message)
+    except stream.StreamBusy as exc:
+        return 409, {'message': T(f'{exc.app}이(가) 보드에 스트리밍 중이에요.', f'{exc.app} is streaming to the board.'),
+                     'streaming': False, 'busy_by': exc.app}
+    except (OSError, ValueError, TimeoutError) as exc:
+        # A bad request (wrong picture size, a JPEG the board cannot draw, bad JSON) leaves a
+        # running stream alone.
+        if isinstance(exc, OSError):
+            device.close()
+        mine = device.streaming and (session == device.stream_session if session
+                                     else device.stream_app == stream.USER_APP)
+        return 400, {'message': str(exc), 'streaming': mine}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--no-browser', action='store_true')   # accepted for old launchers
@@ -457,46 +507,10 @@ def main():
                     return self.reply(200, folder_access.handle(data))
                 except (ValueError, OSError) as exc:
                     return self.reply(400, {'message': str(exc), 'status': folder_access.status()})
-            if self.path in ('/stream/start', '/stream/frame', '/stream/keepalive', '/stream/stop'):
-                # Streaming (docs/STREAMING_API.md): start / keep alive / stop, or one whole
-                # picture (raw RGB565 bytes) of which only the changed parts go to the board. The
-                # app sends the next one after the reply. Apps name themselves in "start" and send
-                # the session they got back with X-Stream-Session; AI Face's own window sends none.
-                session = self.headers.get('X-Stream-Session') or None
+            if self.path in STREAM_PATHS:
                 with device.lock:
-                    try:
-                        length = int(self.headers.get('Content-Length', 0))
-                        if not 0 <= length <= stream.FRAME_BYTES:
-                            raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
-                        body = self.rfile.read(length)
-                        if self.path == '/stream/start':
-                            request = json.loads(body) if body.strip() else {}
-                            if not isinstance(request, dict):
-                                raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
-                            if device.fd is None and not device.paused and ports():
-                                try:
-                                    device.connect(ports()[0])
-                                except (OSError, ValueError, TimeoutError):
-                                    device.close()
-                            result = device.stream_start(request.get('app'), request.get('lease'))
-                        elif self.path == '/stream/frame':
-                            result = device.stream_frame(body, session)
-                        elif self.path == '/stream/keepalive':
-                            result = device.stream_keepalive(session)
-                        else:
-                            device.stream_stop(session)
-                            result = dict(streaming=False)
-                        return self.reply(200, dict(result, message=device.message))
-                    except stream.StreamBusy as exc:
-                        return self.reply(409, {'message': T(f'{exc.app}이(가) 보드에 스트리밍 중이에요.', f'{exc.app} is streaming to the board.'),
-                                                'streaming': False, 'busy_by': exc.app})
-                    except (OSError, ValueError, TimeoutError) as exc:
-                        # A bad request (wrong picture size, bad JSON) leaves a running stream alone.
-                        if isinstance(exc, OSError):
-                            device.close()
-                        mine = device.streaming and (session == device.stream_session if session
-                                                     else device.stream_app == stream.USER_APP)
-                        return self.reply(400, {'message': str(exc), 'streaming': mine})
+                    status, result = stream_request(device, self.path, self.headers, self.rfile.read)
+                return self.reply(status, result)
             if self.path != '/api':
                 return self.reply(404, {})
             with device.lock:
