@@ -18,7 +18,7 @@ because its pictures change a few tiles.
 
 | Step | 30 fps budget 33 ms | Source of the number |
 |---|---|---|
-| USB receive, 10 KB JPEG | ~13 ms at 0.77 MB/s | someone else's board→PC measurement; Mac→board unmeasured |
+| USB receive, 10 KB JPEG | ~18 ms at 563 KB/s | measured Mac→board, IDF driver (stage 1) |
 | JPEG decode 240×240 | ~11–13 ms | esp_new_jpeg 320×240 benchmark scaled by pixel count |
 | SPI write 240×240 | 11.5 ms | 115200 B × 8 / 80 MHz, command overhead extra |
 
@@ -26,7 +26,8 @@ because its pictures change a few tiles.
 - Receive in the background (USB interrupt fills a buffer while the board decodes): decode +
   write ≈ 24 ms → ~40 fps. **This is the 30 fps design (stages 1–6).**
 - Decode and write overlapped with DMA in 16-row strips: the slowest step (USB) sets the
-  rate, ~13 ms → 60 fps with ~4 ms to spare. **Stage 7, only if stage 6 shows headroom.**
+  rate, ~18 ms for 10 KB → ~56 fps; 60 fps needs frames ≤ 9.4 KB (563 KB/s ÷ 60).
+  **Stage 7, only if stage 6 shows headroom.**
 
 ## What is already on this Mac (checked 2026-11-29)
 
@@ -103,7 +104,28 @@ Mac app (Swift):
 ## Decisions
 
 - Board and wiring stay as they are. No Wi-Fi, no TinyUSB vendor interface (risk to the
-  upload/reset path; only reconsider if stage 1 shows Serial/JTAG below 300 KB/s).
+  upload/reset path; only reconsider if stage 1 shows Serial/JTAG below 300 KB/s). Stage 1
+  showed 563 KB/s, so it stays out; it is the only way past the USB ceiling below if 60 fps
+  with frames > 9.4 KB is ever wanted (a later decision).
+- **Receive path: the IDF `usb_serial_jtag` driver (mode b), not HWCDC** (stage 1,
+  2026-11-29). Rule was: HWCDC if ≥ 600 KB/s and ≤ 10% slowdown of the work on the loop's
+  core, else the driver. HWCDC loses bytes as soon as the Mac sends without pause (only
+  ~59% of 1 MB arrived; it drains its queue at ~320 KB/s with the loop doing nothing else)
+  and makes 12 ms of loop work take 17.9 ms (+50%). The driver took 1 MB without loss at
+  563 KB/s, idle or busy, and slowed the core-1 work by 1.3%.
+  - Both paths and both Mac write sizes (64 KB, 1 MB) give the same 564 KB/s on the Mac side,
+    with the receiver idle or busy, so the ceiling is below the receive code: the USB link
+    itself (likely the 64-byte Serial/JTAG OUT FIFO NAKing until the CPU empties it, plus
+    the Mac host controller's retry timing; not checked further). 30 fps has room (18.8 KB per
+    frame); 60 fps only for frames ≤ 9.4 KB.
+  - For stage 3: the driver's interrupt is on the core of the task that calls
+    `usb_serial_jtag_driver_install()` (core 0 in the bench); the loop (core 1) reads the
+    ring buffer with `usb_serial_jtag_read_bytes()` and writes replies with
+    `usb_serial_jtag_write_bytes()`. `Serial.end()` drives D−/D+ low and switches the USB pads
+    off (the host sees a disconnect); the bench gives them back to the PHY
+    (`UsbBench.ino`, `switch_to_b()`). With USB Mode Hardware CDC the core never calls
+    `Serial.begin()` by itself, so the firmware can probably skip HWCDC and install the
+    driver in `setup()` without a re-enumeration (not tried on the board yet).
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).
@@ -112,12 +134,16 @@ Mac app (Swift):
 
 ## Measurements
 
+Stage 1: `tools/stream_bench/usb_bench.py --app` (sketch `tools/stream_bench/UsbBench`): the
+Mac sends 1 MB of pattern bytes without pause; busy = ~12 ms dummy work repeated on core 1
+while bytes arrive, compared with the same work with no USB traffic.
+
 | What | Result | Stage, date |
 |---|---|---|
 | v2 full-change video | 1.9 fps, ~190 KB/s, ~100 KB/frame | 2026-11-29 |
 | JPEG size, ffmpeg mjpeg 4:2:0 q 8→4, 240×240 | mandelbrot 7.4–11.2 KB, noise 14.4–26.1 KB | 2026-11-29 |
-| USB receive, HWCDC, no ack | – | 1 |
-| USB receive, IDF usb_serial_jtag driver | – | 1 |
+| USB receive, HWCDC, no ack | **loses data**: 1 MB sent at 564 KB/s, 615 KB arrived (busy: 556 KB); drains ~320 KB/s idle, 287 KB/s busy; 12 ms loop work +50% (11.95 → 17.9 ms) | 1, 2026-11-29 |
+| USB receive, IDF usb_serial_jtag driver | **563 KB/s, no loss** (1 MB, adler32 ok, 3+1 runs), same busy; core-1 work +1.3% (11.95 → 12.11 ms) | 1, 2026-11-29 |
 | JPEG decode 240×240 (p50 / p99) | – | 2 |
 | LCD write 240×240 | – | 2 |
 | v3 fps, mandelbrot / noise / screen lens | – | 6 |
