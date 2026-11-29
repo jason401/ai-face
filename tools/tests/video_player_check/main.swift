@@ -239,6 +239,117 @@ func writeAudioOnlyMP4(to url: URL) {
     check(writer.status == .completed, "audio finishWriting failed: \(String(describing: writer.error))")
 }
 
+/// Writes a MOV containing both a video track and an audio track, then clears the `track_enabled`
+/// flag in the video track's `tkhd` box so only the audio track remains enabled.
+func writeDisabledVideoWithAudioMOV(to url: URL) {
+    try? FileManager.default.removeItem(at: url)
+    let writer = try! AVAssetWriter(outputURL: url, fileType: .mov)
+    let vSettings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: 160,
+        AVVideoHeightKey: 160
+    ]
+    let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: vSettings)
+    vInput.expectsMediaDataInRealTime = false
+    let pbAttrs: [String: Any] = [
+        kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+        kCVPixelBufferWidthKey as String: 160,
+        kCVPixelBufferHeightKey as String: 160
+    ]
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vInput, sourcePixelBufferAttributes: pbAttrs)
+    let aSettings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatMPEG4AAC,
+        AVSampleRateKey: 44100,
+        AVNumberOfChannelsKey: 1,
+        AVEncoderBitRateKey: 64000
+    ]
+    let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: aSettings)
+    aInput.expectsMediaDataInRealTime = false
+    writer.add(vInput)
+    writer.add(aInput)
+    check(writer.startWriting(), "disabled-video startWriting failed")
+    writer.startSession(atSourceTime: .zero)
+
+    for index in 0..<12 {
+        while !vInput.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
+        var pbOpt: CVPixelBuffer?
+        _ = CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pbOpt)
+        let pb = pbOpt!
+        CVPixelBufferLockBaseAddress(pb, [])
+        memset(CVPixelBufferGetBaseAddress(pb)!, 128, CVPixelBufferGetBytesPerRow(pb) * 160)
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        check(adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 24)),
+              "disabled-video frame append failed")
+    }
+    vInput.markAsFinished()
+
+    var asbd = AudioStreamBasicDescription(
+        mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2,
+        mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0
+    )
+    var formatDesc: CMAudioFormatDescription?
+    CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil,
+                                   magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &formatDesc)
+    let samples = 22050
+    let pcm = [Int16](repeating: 0, count: samples)
+    var blockBuf: CMBlockBuffer?
+    CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: samples * 2,
+                                       blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+                                       dataLength: samples * 2, flags: 0, blockBufferOut: &blockBuf)
+    pcm.withUnsafeBytes { raw in
+        _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: blockBuf!,
+                                          offsetIntoDestination: 0, dataLength: samples * 2)
+    }
+    var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 44100),
+                                    presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+    var sampleBuf: CMSampleBuffer?
+    CMSampleBufferCreate(allocator: nil, dataBuffer: blockBuf, dataReady: true, makeDataReadyCallback: nil,
+                         refcon: nil, formatDescription: formatDesc, sampleCount: samples,
+                         sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                         sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sampleBuf)
+    while !aInput.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
+    check(aInput.append(sampleBuf!), "disabled-video audio append failed")
+    aInput.markAsFinished()
+
+    let sem = DispatchSemaphore(value: 0)
+    writer.finishWriting { sem.signal() }
+    sem.wait()
+    check(writer.status == .completed, "disabled-video finishWriting failed: \(String(describing: writer.error))")
+
+    // Clear track_enabled (bit 0 of the 24-bit flags field) in the first tkhd (video track).
+    var bytes = [UInt8](try! Data(contentsOf: url))
+    let tag: [UInt8] = [0x74, 0x6B, 0x68, 0x64] // "tkhd"
+    var patched = false
+    for i in 4..<(bytes.count - 12) {
+        if bytes[i] == tag[0] && bytes[i + 1] == tag[1] && bytes[i + 2] == tag[2] && bytes[i + 3] == tag[3] {
+            bytes[i + 7] &= ~0x01
+            patched = true
+            break
+        }
+    }
+    check(patched, "could not locate tkhd box to disable video track")
+    try! Data(bytes).write(to: url)
+
+    // Confirm AVFoundation parses the patched MOV with a disabled video track and enabled audio track.
+    let verifySem = DispatchSemaphore(value: 0)
+    var verified = false
+    Task {
+        let asset = AVURLAsset(url: url)
+        if let vTracks = try? await asset.loadTracks(withMediaType: .video),
+           let aTracks = try? await asset.loadTracks(withMediaType: .audio),
+           vTracks.count == 1, aTracks.count == 1,
+           let vEnabled = try? await vTracks[0].load(.isEnabled),
+           let aEnabled = try? await aTracks[0].load(.isEnabled) {
+            verified = (!vEnabled && aEnabled)
+        }
+        verifySem.signal()
+    }
+    verifySem.wait()
+    check(verified, "patched MOV must have disabled video track and enabled audio track")
+}
+
 // MARK: - Playback helper
 
 struct PlayResult {
@@ -312,6 +423,13 @@ do {
     check(abs(fill169.height - 240.0) < 1e-6 && fill169.width > 426.0, "16:9 fill covers 240x240")
     let fillPortrait = rot90NoTx.destinationRect(for: .fill)
     check(abs(fillPortrait.width - 240.0) < 1e-6 && fillPortrait.height > 426.0, "9:16 fill covers 240x240")
+
+    let rot45Square = VideoTrackGeometry(sourceSize: CGSize(width: 200, height: 200),
+                                         preferredTransform: CGAffineTransform(rotationAngle: .pi / 4))
+    check(abs(rot45Square.circumradius - 100.0 * sqrt(2.0)) < 1e-6, "45deg square circumradius")
+    check(abs(rot45Square.inradius - 100.0) < 1e-6, "45deg square inradius")
+    check(abs(rot45Square.scale(for: .fit) - 120.0 / (100.0 * sqrt(2.0))) < 1e-6, "45deg square fit scale")
+    check(abs(rot45Square.scale(for: .fill) - 1.2) < 1e-6, "45deg square fill scale covers circle")
 }
 
 // MARK: - 2. Generate test videos
@@ -320,9 +438,11 @@ let landscapeMP4 = workDir.appendingPathComponent("landscape_24fps.mp4")
 let portraitRot90MOV = workDir.appendingPathComponent("portrait_rot90.mov")
 let portraitRot270MOV = workDir.appendingPathComponent("portrait_rot270.mov")
 let landscapeRot180MOV = workDir.appendingPathComponent("landscape_rot180.mov")
+let squareRot45MOV = workDir.appendingPathComponent("square_rot45.mov")
 let anamorphicMOV = workDir.appendingPathComponent("anamorphic_16x9.mov")
 let fast60fpsMP4 = workDir.appendingPathComponent("fast_60fps.mp4")
 let audioOnlyMP4 = workDir.appendingPathComponent("audio_only.mp4")
+let disabledVideoMOV = workDir.appendingPathComponent("disabled_video_audio.mov")
 let corruptMP4 = workDir.appendingPathComponent("corrupt.mp4")
 
 writeQuadrantVideo(to: landscapeMP4, fileType: .mp4, width: 320, height: 180, fps: 24, frameCount: 24)
@@ -332,10 +452,13 @@ writeQuadrantVideo(to: portraitRot270MOV, fileType: .mov, width: 320, height: 18
                    transform: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 320))
 writeQuadrantVideo(to: landscapeRot180MOV, fileType: .mov, width: 320, height: 180, fps: 24, frameCount: 12,
                    transform: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 320, ty: 180))
+writeQuadrantVideo(to: squareRot45MOV, fileType: .mov, width: 200, height: 200, fps: 24, frameCount: 12,
+                   transform: CGAffineTransform(rotationAngle: .pi / 4))
 writeQuadrantVideo(to: anamorphicMOV, fileType: .mov, width: 180, height: 180, fps: 24, frameCount: 12,
                    pixelAspectRatio: (16, 9))
 writeQuadrantVideo(to: fast60fpsMP4, fileType: .mp4, width: 320, height: 180, fps: 60, frameCount: 60)
 writeAudioOnlyMP4(to: audioOnlyMP4)
+writeDisabledVideoWithAudioMOV(to: disabledVideoMOV)
 try Data("this is not a video file".utf8).write(to: corruptMP4)
 
 let player = LocalVideoPlayer()
@@ -472,21 +595,99 @@ do {
     let pb = nonBlackBounds(of: parSample)
     let pw = pb.maxX - pb.minX + 1, ph = pb.maxY - pb.minY + 1
     check(abs(pw - 209) <= 5 && abs(ph - 118) <= 5, "anamorphic 16:9 PAR bounds \(pw)x\(ph) expected ~209x118")
-    print("270CW / 180 / anamorphic PAR: OK (PAR bounds \(pw)x\(ph))")
+
+    // 45° rotated square MOV: Fit keeps all 4 corners inside r<=120; Fill leaves zero black gaps inside the circle.
+    let rot45Fit = playToEnd(player, url: squareRot45MOV, mode: .fit)
+    check(rot45Fit.ended && rot45Fit.error == nil && !rot45Fit.frames.isEmpty, "45deg square Fit failed")
+    let rot45FitSample = rot45Fit.frames[rot45Fit.frames.count / 2]
+    let r45b = nonBlackBounds(of: rot45FitSample)
+    check(r45b.maxRadius <= 120.2, "45deg square Fit must stay inside circle (maxR=\(r45b.maxRadius))")
+    assertPixel(rot45FitSample, x: 10, y: 10, is: .black, label: "45deg Fit outer top-left black")
+    assertPixel(rot45FitSample, x: 230, y: 230, is: .black, label: "45deg Fit outer bottom-right black")
+
+    let rot45Fill = playToEnd(player, url: squareRot45MOV, mode: .fill)
+    check(rot45Fill.ended && rot45Fill.error == nil && !rot45Fill.frames.isEmpty, "45deg square Fill failed")
+    let rot45FillSample = rot45Fill.frames[rot45Fill.frames.count / 2]
+    let rot45RGBA = rgbaPixels(of: rot45FillSample.image)
+    var blackInsideCircle = 0
+    for y in 0..<boardSize {
+        for x in 0..<boardSize {
+            let r = hypot(Double(x) + 0.5 - 120.0, Double(y) + 0.5 - 120.0)
+            if r <= 118.0 {
+                let p = cgPixel(rot45RGBA, x: x, y: y)
+                if p.r < 15 && p.g < 15 && p.b < 15 {
+                    blackInsideCircle += 1
+                }
+            }
+        }
+    }
+    check(blackInsideCircle == 0, "45deg square Fill left \(blackInsideCircle) black pixels inside r<=118 circle")
+    print("270CW / 180 / 45deg Fit+Fill / anamorphic PAR: OK (PAR bounds \(pw)x\(ph))")
 }
 
-// MARK: - 7. 60 fps cap check (<= 30 fps emitted)
+// MARK: - 7. 60 fps strict cap check (<= 30 fps emitted) + playing Fit->Fill no duplicate PTS
 
 do {
     let fastRes = playToEnd(player, url: fast60fpsMP4, mode: .fit)
     check(fastRes.ended && fastRes.error == nil, "60fps video failed")
-    check(fastRes.frames.count >= 15 && fastRes.frames.count <= 33,
-          "60fps 1s video emitted \(fastRes.frames.count) frames, expected <= 33 (30fps cap)")
+    check(fastRes.frames.count >= 15 && fastRes.frames.count <= 30,
+          "60fps 1s video emitted \(fastRes.frames.count) frames, expected 15...30 (strict 30fps cap)")
     for i in 1..<fastRes.frames.count {
-        check(CMTimeCompare(fastRes.frames[i].presentationTime, fastRes.frames[i - 1].presentationTime) > 0,
-              "60fps PTS must be strictly increasing")
+        let delta = CMTimeSubtract(fastRes.frames[i].presentationTime, fastRes.frames[i - 1].presentationTime)
+        check(CMTimeCompare(delta, LocalVideoPlayer.minFrameInterval) >= 0,
+              "60fps PTS step \(delta.seconds)s < 1/30s at frame \(i)")
     }
-    print("60fps rate cap: OK (\(fastRes.frames.count) frames in 1s)")
+
+    // Switching scaleMode during active playback must not emit a duplicate-PTS frame, and
+    // calling rerenderCurrentFrame() / reading hasActiveResources inside callbacks must not deadlock.
+    let lock = NSLock()
+    var liveFrames: [VideoFrame] = []
+    var switched = false
+    var callbackRerenderOK = false
+    var callbackResourceCheckOK = false
+    var ended = false
+
+    player.scaleMode = .fit
+    player.onError = { err in fail("unexpected error during live mode switch: \(err)") }
+    player.onStateChange = { st in
+        let active = player.hasActiveResources
+        if case .ended = st {
+            lock.withLock { callbackResourceCheckOK = !active }
+        }
+    }
+    player.onFrame = { frame in
+        var doSwitch = false
+        lock.withLock {
+            liveFrames.append(frame)
+            if !switched && liveFrames.count == 5 {
+                switched = true
+                doSwitch = true
+            }
+        }
+        if doSwitch {
+            let rerendered = player.rerenderCurrentFrame()
+            let active = player.hasActiveResources
+            lock.withLock { callbackRerenderOK = (rerendered != nil && active) }
+            player.scaleMode = .fill
+        }
+    }
+    player.onEnd = { _ in lock.withLock { ended = true } }
+
+    player.open(fast60fpsMP4)
+    check(waitUntil(8) { lock.withLock { ended } }, "live mode switch playback timed out")
+    player.onStateChange = nil
+    let allLive = lock.withLock { liveFrames }
+    check(allLive.count <= 30, "live mode switch emitted \(allLive.count) frames (> 30fps)")
+    for i in 1..<allLive.count {
+        let delta = CMTimeSubtract(allLive[i].presentationTime, allLive[i - 1].presentationTime)
+        check(CMTimeCompare(delta, LocalVideoPlayer.minFrameInterval) >= 0,
+              "live mode switch emitted duplicate/sub-30fps PTS \(delta.seconds)s at frame \(i)")
+    }
+    check(allLive.first?.scaleMode == .fit && allLive.last?.scaleMode == .fill,
+          "live mode switch should transition from .fit to .fill")
+    check(lock.withLock { callbackRerenderOK && callbackResourceCheckOK },
+          "re-entrant callback rerenderCurrentFrame/hasActiveResources check failed")
+    print("60fps strict 30fps cap + live mode switch + callback re-entrancy: OK (\(fastRes.frames.count) frames)")
 }
 
 // MARK: - 8. Pause / Resume + Fit↔Fill while paused
@@ -561,6 +762,7 @@ expectError(workDir.appendingPathComponent("does_not_exist.mp4"), expected: .fil
 expectError(workDir, expected: .fileNotFound, label: "directory path")
 expectError(corruptMP4, expected: .fileUnreadable, label: "corrupt file")
 expectError(audioOnlyMP4, expected: .noVideoTrack, label: "audio-only MP4")
+expectError(disabledVideoMOV, expected: .noVideoTrack, label: "disabled video + audio MOV")
 if let badCodec = unsupportedCodecPath {
     expectError(URL(fileURLWithPath: badCodec), expected: .unsupportedCodec, label: "unsupported codec MOV")
 }

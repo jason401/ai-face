@@ -72,14 +72,34 @@ struct VideoTrackGeometry: Equatable {
     let sourceSize: CGSize
     /// Track transform in top-left-origin (QuickTime / CoreVideo) coordinates.
     let preferredTransform: CGAffineTransform
-    /// Oriented display size after applying `preferredTransform`.
+    /// Oriented axis-aligned display bounding size after applying `preferredTransform`.
     let displaySize: CGSize
+    /// Distance from center to the farthest corner of the transformed frame.
+    let circumradius: CGFloat
+    /// Perpendicular distance from center to the nearest edge of the transformed frame.
+    let inradius: CGFloat
 
     init(sourceSize: CGSize, preferredTransform: CGAffineTransform) {
         self.sourceSize = sourceSize
         self.preferredTransform = preferredTransform
         let transformed = CGRect(origin: .zero, size: sourceSize).applying(preferredTransform)
         self.displaySize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
+
+        let hw = sourceSize.width / 2
+        let hh = sourceSize.height / 2
+        let ux = preferredTransform.a * hw
+        let uy = preferredTransform.b * hw
+        let vx = preferredTransform.c * hh
+        let vy = preferredTransform.d * hh
+        let uLen = hypot(ux, uy)
+        let vLen = hypot(vx, vy)
+        let quarterArea = abs(ux * vy - uy * vx)
+        self.circumradius = max(hypot(ux + vx, uy + vy), hypot(ux - vx, uy - vy))
+        if uLen > 0, vLen > 0, quarterArea > 0 {
+            self.inradius = min(quarterArea / vLen, quarterArea / uLen)
+        } else {
+            self.inradius = 0
+        }
     }
 
     /// Resolves display dimensions using track `naturalSize`, `preferredTransform`, and optional
@@ -108,13 +128,14 @@ struct VideoTrackGeometry: Equatable {
         }
         guard resolved.width > 0, resolved.height > 0 else { return nil }
         let geometry = VideoTrackGeometry(sourceSize: resolved, preferredTransform: preferredTransform)
-        guard geometry.displaySize.width > 0, geometry.displaySize.height > 0 else { return nil }
+        guard geometry.displaySize.width > 0, geometry.displaySize.height > 0,
+              geometry.circumradius > 0, geometry.inradius > 0 else { return nil }
         return geometry
     }
 
-    /// Target rectangle inside a square `canvasSize x canvasSize` frame.
+    /// Target rectangle inside a square `canvasSize x canvasSize` frame for an axis-aligned size.
     /// - `.fit`: inscribes all four corners inside the circle of diameter `canvasSize`.
-    /// - `.fill`: scales from the center to cover the entire square.
+    /// - `.fill`: scales from the center to cover the entire circular board.
     static func destinationRect(displaySize: CGSize,
                                 scaleMode: VideoScaleMode,
                                 canvasSize: CGFloat = CGFloat(StreamEncoder.n)) -> CGRect {
@@ -131,9 +152,29 @@ struct VideoTrackGeometry: Equatable {
         return CGRect(x: (canvasSize - width) / 2, y: (canvasSize - height) / 2, width: width, height: height)
     }
 
+    /// Uniform scale applied to the oriented frame so `.fit` keeps all four corners inside the
+    /// `canvasSize`-diameter circle and `.fill` covers the entire circle even for oblique rotations.
+    func scale(for scaleMode: VideoScaleMode,
+               canvasSize: CGFloat = CGFloat(StreamEncoder.n)) -> CGFloat {
+        guard canvasSize > 0 else { return 0 }
+        let radius = canvasSize / 2
+        switch scaleMode {
+        case .fit:
+            guard circumradius > 0 else { return 0 }
+            return radius / circumradius
+        case .fill:
+            guard inradius > 0 else { return 0 }
+            return radius / inradius
+        }
+    }
+
     func destinationRect(for scaleMode: VideoScaleMode,
                          canvasSize: CGFloat = CGFloat(StreamEncoder.n)) -> CGRect {
-        VideoTrackGeometry.destinationRect(displaySize: displaySize, scaleMode: scaleMode, canvasSize: canvasSize)
+        let s = scale(for: scaleMode, canvasSize: canvasSize)
+        guard s > 0, displaySize.width > 0, displaySize.height > 0 else { return .zero }
+        let width = displaySize.width * s
+        let height = displaySize.height * s
+        return CGRect(x: (canvasSize - width) / 2, y: (canvasSize - height) / 2, width: width, height: height)
     }
 }
 
@@ -169,6 +210,9 @@ final class VideoFrameRenderer {
         let sourceSize = (activeGeometry.sourceSize.width > 0 && activeGeometry.sourceSize.height > 0)
             ? activeGeometry.sourceSize
             : extent.size
+        let renderGeometry = (sourceSize == activeGeometry.sourceSize)
+            ? activeGeometry
+            : VideoTrackGeometry(sourceSize: sourceSize, preferredTransform: activeGeometry.preferredTransform)
 
         // 1. Normalize pixel buffer to [0, sourceSize.width] x [0, sourceSize.height] (CI y-up).
         let toSource = CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y)
@@ -177,12 +221,12 @@ final class VideoFrameRenderer {
 
         // 2. Convert QuickTime's y-down preferredTransform into CoreImage's y-up coordinates
         //    and normalize its output bounding box to origin (0, 0).
-        let transformedDown = CGRect(origin: .zero, size: sourceSize).applying(activeGeometry.preferredTransform)
+        let transformedDown = CGRect(origin: .zero, size: sourceSize).applying(renderGeometry.preferredTransform)
         let outWidth = abs(transformedDown.width)
         let outHeight = abs(transformedDown.height)
         guard outWidth > 0, outHeight > 0 else { return nil }
 
-        let normDown = activeGeometry.preferredTransform.concatenating(
+        let normDown = renderGeometry.preferredTransform.concatenating(
             CGAffineTransform(translationX: -transformedDown.minX, y: -transformedDown.minY)
         )
         let flipIn = CGAffineTransform(scaleX: 1, y: -1)
@@ -191,23 +235,22 @@ final class VideoFrameRenderer {
             .concatenating(CGAffineTransform(translationX: 0, y: outHeight))
         let orientUp = flipIn.concatenating(normDown).concatenating(flipOut)
 
-        // 3. Scale and center into the 240x240 canvas (symmetric in y for both y-up and y-down).
-        let dest = VideoTrackGeometry.destinationRect(
-            displaySize: CGSize(width: outWidth, height: outHeight),
-            scaleMode: scaleMode,
-            canvasSize: CGFloat(VideoFrameRenderer.boardSize)
-        )
-        guard dest.width > 0, dest.height > 0 else { return nil }
-        let placeUp = CGAffineTransform(scaleX: dest.width / outWidth, y: dest.height / outHeight)
+        // 3. Scale and center into the 240x240 canvas using exact circumradius/inradius scaling.
+        let canvas = CGFloat(VideoFrameRenderer.boardSize)
+        let scale = renderGeometry.scale(for: scaleMode, canvasSize: canvas)
+        let dest = renderGeometry.destinationRect(for: scaleMode, canvasSize: canvas)
+        guard scale > 0, dest.width > 0, dest.height > 0 else { return nil }
+        let placeUp = CGAffineTransform(scaleX: scale, y: scale)
             .concatenating(CGAffineTransform(translationX: dest.minX, y: dest.minY))
 
         let total = toSource.concatenating(orientUp).concatenating(placeUp)
-        // For axis-aligned orientations (0/90/180/270 + flips), clamp source edges before resampling
-        // so Fill mode never darkens the outer border, then crop strictly to `dest` for clean black
-        // padding in Fit mode. For oblique rotations, avoid clamping so corners stay black.
+        // Clamp source edges before resampling when axis-aligned or in Fill mode so borders never
+        // darken on the 240px circular edge; keep oblique Fit unclamped so corners stay pure black.
         let isAxisAligned = abs(total.a) < 1e-6 || abs(total.b) < 1e-6
-        let source = isAxisAligned ? raw.clampedToExtent() : raw
-        let transformed = source.transformed(by: total).cropped(to: dest)
+        let clampEdges = isAxisAligned || scaleMode == .fill
+        let source = clampEdges ? raw.clampedToExtent() : raw
+        let cropRect = (scaleMode == .fill) ? VideoFrameRenderer.canvasRect : dest
+        let transformed = source.transformed(by: total).cropped(to: cropRect)
         let composited = transformed.composited(over: VideoFrameRenderer.blackCanvas)
 
         let n = VideoFrameRenderer.boardSize
@@ -270,10 +313,11 @@ final class VideoFrameRenderer {
 final class LocalVideoPlayer: @unchecked Sendable {
     static let boardSize = StreamEncoder.n
     static let maxFrameRate: Double = 30
+    static let minFrameInterval = CMTime(value: 1, timescale: Int32(LocalVideoPlayer.maxFrameRate))
     static let supportedExtensions: Set<String> = ["mp4", "mov"]
 
     /// Called on the player's background serial queue for each newly rendered frame (and once
-    /// when `scaleMode` changes while a frame is held).
+    /// when `scaleMode` changes while paused).
     var onFrame: ((VideoFrame) -> Void)? {
         get { callbackLock.withLock { _onFrame } }
         set { callbackLock.withLock { _onFrame = newValue } }
@@ -313,13 +357,14 @@ final class LocalVideoPlayer: @unchecked Sendable {
 
     /// Diagnostic inspection for tests verifying cleanup on EOF, error, stop, and replacement.
     var hasActiveResources: Bool {
-        queue.sync {
+        syncOnQueue {
             timer != nil || !kvoObservers.isEmpty || !notificationObservers.isEmpty
                 || player != nil || playerItem != nil || videoOutput != nil || loadTask != nil
         }
     }
 
     private let queue = DispatchQueue(label: "AIFace.LocalVideoPlayer", qos: .userInitiated)
+    private let queueKey = DispatchSpecificKey<UInt8>()
     private let renderer = VideoFrameRenderer()
     private let snapshotLock = NSLock()
     private let callbackLock = NSLock()
@@ -350,6 +395,17 @@ final class LocalVideoPlayer: @unchecked Sendable {
     private var geometry: VideoTrackGeometry?
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastDisplayTime: CMTime?
+
+    init() {
+        queue.setSpecific(key: queueKey, value: 1)
+    }
+
+    private func syncOnQueue<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            return body()
+        }
+        return queue.sync(execute: body)
+    }
 
     deinit {
         loadTask?.cancel()
@@ -414,8 +470,10 @@ final class LocalVideoPlayer: @unchecked Sendable {
     /// Re-renders the last decoded pixel buffer using the current `scaleMode`.
     @discardableResult
     func rerenderCurrentFrame() -> VideoFrame? {
-        queue.sync {
-            rerenderHeldFrameLocked(notify: false)
+        let mode = scaleMode
+        return syncOnQueue {
+            activeScaleMode = mode
+            return rerenderHeldFrameLocked(notify: false)
         }
     }
 
@@ -474,28 +532,25 @@ final class LocalVideoPlayer: @unchecked Sendable {
             let tracks = try await asset.loadTracks(withMediaType: .video)
             guard !tracks.isEmpty else { return .failure(.noVideoTrack) }
 
-            var enabledGeometry: VideoTrackGeometry?
-            var fallbackGeometry: VideoTrackGeometry?
+            var sawEnabledVideoTrack = false
             var sawPlayableTrack = false
+            var selectedGeometry: VideoTrackGeometry?
             for track in tracks {
                 let (isEnabled, trackPlayable, trackDecodable, naturalSize, preferredTransform, descriptions) =
                     try await track.load(.isEnabled, .isPlayable, .isDecodable, .naturalSize, .preferredTransform, .formatDescriptions)
+                guard isEnabled else { continue }
+                sawEnabledVideoTrack = true
                 guard trackPlayable && trackDecodable else { continue }
                 sawPlayableTrack = true
-                guard let geometry = VideoTrackGeometry.resolve(naturalSize: naturalSize,
-                                                                preferredTransform: preferredTransform,
-                                                                formatDescriptions: descriptions) else {
-                    continue
-                }
-                if isEnabled {
-                    enabledGeometry = geometry
+                if let geometry = VideoTrackGeometry.resolve(naturalSize: naturalSize,
+                                                             preferredTransform: preferredTransform,
+                                                             formatDescriptions: descriptions) {
+                    selectedGeometry = geometry
                     break
-                } else if fallbackGeometry == nil {
-                    fallbackGeometry = geometry
                 }
             }
-            let selectedGeometry = enabledGeometry ?? fallbackGeometry
 
+            guard sawEnabledVideoTrack else { return .failure(.noVideoTrack) }
             guard isPlayable && sawPlayableTrack else { return .failure(.unsupportedCodec) }
             guard duration.isValid && duration.isNumeric && duration.seconds > 0 else {
                 return .failure(.noVideoTrack)
@@ -655,8 +710,11 @@ final class LocalVideoPlayer: @unchecked Sendable {
         }
 
         let effectiveTime = (displayTime.isValid && displayTime.isNumeric) ? displayTime : queryTime
-        if let prev = lastDisplayTime, CMTimeCompare(effectiveTime, prev) <= 0 {
-            return
+        if let prev = lastDisplayTime {
+            let delta = CMTimeSubtract(effectiveTime, prev)
+            if CMTimeCompare(delta, .zero) <= 0 || CMTimeCompare(delta, LocalVideoPlayer.minFrameInterval) < 0 {
+                return
+            }
         }
 
         frameSequence &+= 1
@@ -678,9 +736,9 @@ final class LocalVideoPlayer: @unchecked Sendable {
         guard newMode != activeScaleMode else { return }
         activeScaleMode = newMode
         switch state {
-        case .playing, .paused:
+        case .paused:
             _ = rerenderHeldFrameLocked(notify: true)
-        case .idle, .loading, .ended, .failed:
+        case .playing, .idle, .loading, .ended, .failed:
             break
         }
     }
@@ -703,6 +761,7 @@ final class LocalVideoPlayer: @unchecked Sendable {
 
     private func handleEndOfFileLocked(_ gen: UInt64, url: URL) {
         guard generation == gen else { return }
+        generation &+= 1
         pollFrameLocked(useItemCurrentTime: true)
         wantsPlay = false
         teardownLocked(clearLatestFrame: false)
@@ -712,6 +771,7 @@ final class LocalVideoPlayer: @unchecked Sendable {
 
     private func failLocked(_ gen: UInt64, url: URL?, error: VideoPlayerError) {
         guard generation == gen else { return }
+        generation &+= 1
         wantsPlay = false
         teardownLocked(clearLatestFrame: true)
         setStateLocked(.failed(url, error))
