@@ -166,7 +166,7 @@ def expire_working(device, stop, interval=10):
             device.lock.release()
 
 
-STREAM_PATHS = ('/stream/start', '/stream/frame', '/stream/keepalive', '/stream/stop')
+STREAM_PATHS = ('/stream/start', '/stream/frame', '/stream/keepalive', '/stream/stats', '/stream/stop')
 
 
 def stream_request(device, path, headers, read):
@@ -217,6 +217,8 @@ def _stream_reply(device, path, headers, body):
             result = device.stream_jpeg_frame(body, session) if jpeg else device.stream_frame(body, session)
         elif path == '/stream/keepalive':
             result = device.stream_keepalive(session)
+        elif path == '/stream/stats':
+            return 200, device.stream_stats(session)
         else:
             device.stream_stop(session)
             result = dict(streaming=False)

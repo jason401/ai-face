@@ -56,6 +56,7 @@ start again if you want the board back.
 | `POST /stream/frame` | 115200 bytes (any other `Content-Type`) | `{streaming, bytes, pieces, lost?, message}` |
 | `POST /stream/frame` | `Content-Type: image/jpeg`, 1 to 32768 bytes | `{streaming, bytes, format: "jpeg", lost?, message}` |
 | `POST /stream/keepalive` | empty | `{streaming, message}` |
+| `POST /stream/stats` (diagnostics) | empty | `{frames, dropped, rx_us, dec_us, lcd_us}` for the active owner. JPEG counters since `STREAM:ON` and board timings averaged over the last 32 drawn JPEGs. Unsupported firmware returns 400. |
 | `POST /stream/stop` | empty | `{streaming: false, message}` |
 
 - `app`: 1 to 60 characters, shown to the user. `lease`: 1 to 600 seconds (default 5): how

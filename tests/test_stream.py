@@ -171,6 +171,7 @@ class FakeBoard:
     def __init__(self, master, old_firmware=False, jpeg=True):
         self.master, self.old, self.jpeg = master, old_firmware, jpeg
         self.memory, self.corrupt, self.jpegs = True, False, []   # JPEG buffers fit; bytes arrive whole
+        self.stats = '2:1:100:200:300'
         self.screen = bytearray(stream.FRAME_BYTES)
         self.on = False
         self.lines, self.leave_after = [], None
@@ -223,6 +224,8 @@ class FakeBoard:
             reply = 'OK STREAM' if self.on else 'ERR STREAM'
         elif text == 'STREAM:CAPS':
             reply = 'OK STREAM:CAPS:jpeg' if self.jpeg else 'ERR COMMAND'   # v2 firmware does not know it
+        elif text == 'STREAM:STATS':
+            reply = 'OK STREAM:STATS:' + self.stats if self.jpeg else 'ERR COMMAND'
         elif text.startswith('STREAM:J:') and self.jpeg:
             seq, n, s = map(int, text[9:].split(':'))
             buf = self.read(n, buf)
@@ -445,6 +448,23 @@ class JpegStreamTests(unittest.TestCase):
             headers['Content-Type'] = kind
         return server.stream_request(self.device, path, headers, io.BytesIO(body).read)
 
+    def test_stats_require_the_active_owner(self):
+        board = FakeBoard(self.master)
+        path = '/stream/stats'
+        self.assertEqual(self.request(path)[0], 400)
+        session = self.device.stream_start('Video app')['session']
+        for other in (None, 'wrong-session'):
+            self.assertEqual(self.request(path, session=other)[0], 409)
+        self.assertNotIn('STREAM:STATS', board.lines)
+        expected = dict(frames=2, dropped=1, rx_us=100, dec_us=200, lcd_us=300)
+        self.assertEqual(self.request(path, session=session), (200, expected))
+        self.device.stream_start()
+        self.assertEqual(self.request(path), (200, expected))
+        self.assertEqual(self.request(path, session=session)[0], 409)
+        board.stats = '2:1:100:200:-300'
+        self.assertEqual(self.request(path)[0], 400)
+        self.assertTrue(board.on and self.device.streaming)
+
     def test_board_with_jpeg(self):
         board = FakeBoard(self.master)
         d = self.device
@@ -471,6 +491,8 @@ class JpegStreamTests(unittest.TestCase):
         status, r = self.request('/stream/frame', jpeg(), info['session'], 'image/jpeg; charset=binary')
         self.assertEqual((status, r['streaming']), (400, True))
         self.assertIn('raw', r['message'])
+        status, r = self.request('/stream/stats', session=info['session'])
+        self.assertEqual((status, r['streaming']), (400, True))
         self.assertTrue(d.streaming and board.on)
         self.assertFalse(any(line.startswith('STREAM:J') for line in board.lines))
         status, r = self.request('/stream/frame', picture(0x0010), info['session'], 'application/octet-stream')

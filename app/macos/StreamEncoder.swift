@@ -10,10 +10,11 @@ final class StreamEncoder {
     static let n = 240, tile = 16
     static let target = 12 * 1024          // bytes per JPEG the quality aims at (30 fps with room)
     static let jpegMax = 32768             // the board's limit; bigger pictures go raw
-    static let qualities = 30...85         // in hundredths; ImageIO writes 4:4:4 at 1.0 (checked up to 0.9)
+    static let qualities = 10...85         // in hundredths; low end keeps noisy frames within the USB budget
+    static let initialQuality = 40         // high-entropy frames can exceed the hard limit at 0.5
     static let step = 5
-    static let toJPEG = (frames: 2, share: 0.40)    // this many pictures in a row with more changed: JPEG
-    static let toRaw = (frames: 15, share: 0.10)    // this many in a row with less changed: raw again
+    static let toJPEG = (frames: 2, share: 0.12)   // more than ~12 KiB of uncompressed tiles
+    static let toRaw = (frames: 15, share: 0.06)   // sustained small changes return to raw
 
     /// Tiles with any pixel on the round screen (240 across), as stream.VISIBLE on the server.
     static let visible: [(x: Int, y: Int)] = stride(from: 0, to: n, by: tile).flatMap { ty in
@@ -23,11 +24,12 @@ final class StreamEncoder {
             return (nx - r) * (nx - r) + (ny - r) * (ny - r) < r * r ? (tx, ty) : nil
         }
     }
+    private static let jpegTiles = visible.map { CGRect(x: $0.x, y: $0.y, width: tile, height: tile) }
 
     /// Whether the board takes JPEG (`formats` of /stream/start). Off: always raw.
     private(set) var jpegAllowed = false
     private(set) var jpeg = false          // the mode: JPEG pictures now
-    private(set) var quality = 50          // hundredths; starts at 0.5 (stage 2: 0.5 made ~12 KB)
+    private(set) var quality = StreamEncoder.initialQuality
     /// How the last picture sent went: the quality it was encoded at, nil when it went raw
     /// (also in JPEG mode, for a picture too big as JPEG).
     private(set) var sentQuality: Int?
@@ -38,7 +40,7 @@ final class StreamEncoder {
     func reset(jpegAllowed: Bool) {
         self.jpegAllowed = jpegAllowed
         jpeg = false
-        quality = 50
+        quality = StreamEncoder.initialQuality
         sentQuality = nil
         last = nil
         busy = 0
@@ -118,11 +120,24 @@ final class StreamEncoder {
 
     /// Baseline JPEG (ImageIO writes 4:2:0 with restart markers below quality 1.0), nil on failure.
     static func jpeg(_ image: CGImage, quality: Double) -> Data? {
+        // A 16x16 tile is also one 4:2:0 MCU. Make the tiles wholly outside the round
+        // screen black so their detail costs no USB bandwidth.
+        let colorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8,
+                                      bytesPerRow: n * 4, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: n, height: n)
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(bounds)
+        context.clip(to: jpegTiles)
+        context.draw(image, in: bounds)
+        guard let visibleImage = context.makeImage() else { return nil }
+
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
         let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality,
                                         kCGImagePropertyJFIFDictionary: [kCGImagePropertyJFIFIsProgressive: false]]
-        CGImageDestinationAddImage(dest, image, options as CFDictionary)
+        CGImageDestinationAddImage(dest, visibleImage, options as CFDictionary)
         return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 }

@@ -115,16 +115,17 @@ Mac side (server, `core/aiface`):
   raw picture goes whole and lossless (no JPEG traces left on still parts of the screen).
 - `/stream/info`: `api: 2`, `formats: ["rgb565le", "jpeg"]` (`"jpeg"` only when the board
   answered `STREAM:CAPS`), `jpeg_max_bytes: 32768`. API version 1 clients keep working.
+- `POST /stream/stats` exposes `STREAM:STATS` as JSON to the active stream owner.
 
 Mac app (Swift):
 - Screen lens and the streaming test window choose per frame: raw tiles when few tiles
-  changed, JPEG when many did. Start values: JPEG after 2 frames with > 40% of the visible
-  tiles changed, back to raw after 15 frames with < 10%. Stage 6 tunes them.
+  changed, JPEG when many did. Switch to JPEG after 2 frames with > 12% of the visible
+  tiles changed and back to raw after 15 frames with < 6%.
 - JPEG via ImageIO (`kCGImageDestinationLossyCompressionQuality`), baseline, aiming at
-  ≤ 12 KB per frame: quality starts at 0.5 and moves by 0.05 per frame toward the target
-  (stage 2: 0.6 made 15 KB of the mandelbrot test video, 0.5 made 12 KB). ImageIO writes
-  baseline 4:2:0 with restart markers (DRI); the board decodes that. Pictures it cannot get
-  under 32768 bytes (noise: 29 KB at 0.4, 34 KB at 0.5) go as raw tiles.
+  ≤ 12 KiB per frame. Quality starts at 0.40 and moves by 0.05 per frame toward the target
+  within 0.10–0.85. The 24 tiles wholly outside the display circle are filled black
+  before encoding. ImageIO writes baseline 4:2:0 with restart markers (DRI).
+  Pictures above 32768 bytes go as raw tiles.
 
 ## Stages (one TODO each, in order)
 
@@ -229,10 +230,18 @@ Mac app (Swift):
   as raw that picture. In JPEG mode a picture with no changed tile is not sent. The window's
   status line shows e.g. `24 fps · 280 KB/s · JPEG q0.55` or `raw tiles · no JPEG`. Capture
   and timer stay at 30 fps (60 fps is stage 7).
+- **Stage 6 quality control (2026-11-29).** ImageIO starts at 0.40 and can go down to 0.10.
+  The lower starting point reduces the time spent above the USB budget on the way to the
+  target. Blacking out the 24 off-screen 16×16 tiles saves bytes and decode work. Each tile
+  is one 4:2:0 MCU, so clipping follows the JPEG block boundaries. The 12 KiB target and
+  0.05 steps remain. The raw sweep reached 69.33 fps for a 16-row noise band (4.62 KB/frame)
+  and 21.80 fps for a 48-row band (16.91 KB/frame). Hybrid now enters JPEG at > 12%
+  changed tiles (about 12 KiB of raw tiles before compression) and returns to raw at
+  < 6%, keeping enough hysteresis for the rotating dot and intermediate changes.
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).
-- Tearing: the module has no TE pin. Checked by eye in stage 6; not fixable in software.
+- Tearing: the module has no TE pin. 사용자 육안 확인 필요.
 - Video stays a stream: AI faces chosen meanwhile still show only after the stream ends.
 
 ## Measurements
@@ -251,8 +260,96 @@ while bytes arrive, compared with the same work with no USB traffic.
 | LCD write 240×240, 80 MHz (p50 / p99) | **writePixels BE, 15 strips: 15.26 / 15.28 ms**; one call 15.03; from PSRAM 16.41; writePixels LE 21.88; drawRGBBitmap 22.21 | 2, 2026-11-29 |
 | Decode + write in one loop (block BE + writePixels per strip) | mandelbrot 8.4–19 KB 23.6–27.8 ms; noise 26–48 KB 34.3–38.0 ms | 2, 2026-11-29 |
 | Decode while USB receives 562 KB/s | +0.9–1.4% (block 9.20 → 9.29 ms, PSRAM 10.83 → 10.96, decode + write 24.42 → 24.75; noise block 19.04 → 19.25), 2 MB received without loss | 2, 2026-11-29 |
-| v3 fps, mandelbrot / noise / screen lens | – | 6 |
+| v3 fps, mandelbrot / noise / screen lens | 30 fps input: mandelbrot 240/240 at all three qualities, noise 900/900 at q22 (16.12 KB), raw dot 240/240. Max: mandelbrot 41.78–46.18 fps, noise 19.93–32.49 fps. Screen lens with local motion: 29.42 fps. | 6, 2026-11-29 |
 | v3 60 fps attempt | – | 7 |
+
+### Stage 6 — complete streaming path on the board
+
+Uploaded the v3 sketch through `POST /api` with `{"action":"firmware"}` on USB
+`/dev/cu.usbmodem101`. After reconnect, `HELLO → OK FACE8` and `/stream/start`
+advertised `["rgb565le", "jpeg"]`. `MEM` during a stream reported 8,388,608 bytes of
+PSRAM and about 189,000 bytes of free heap. The controller ran the working-tree code
+with temporary app data, and the installed app reclaimed the port after testing.
+
+```sh
+python3 tools/stream_bench/stream_fps.py --jpeg --quality 8 14 22 --frames 240
+python3 tools/stream_bench/stream_fps.py --raw --scene dot --frames 240
+```
+
+FFmpeg 8.1.1 generated 240 frames per case from a mandelbrot zoom starting at 3 s and
+grayscale noise (`geq=random(1)*255:128:128`). The paced path used `-re` at 30 fps with
+one replaceable pending picture. The max path sent each frame as soon as the previous
+USB ACK was received. JPEG fps uses the number of frames the board drew and wall time
+through the final stats reply, including startup and the last draw. USB payload rates
+use decimal KB (1000 bytes). The earlier v2 benchmark used 1024-byte units.
+`rx/dec/lcd` are the board's last-32 JPEG means. In particular, `rx_us` measures the
+remaining wait for incoming bytes after the board reads the header. It can be close to
+zero when USB fills the ring during the previous draw.
+
+| Scene | FFmpeg q | Feed | Drawn / input | fps | KB/frame | KB/s | rx / dec / lcd (µs) | ACK gap p99 (ms) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| mandelbrot | 8 | 30 fps | 240/240 | 29.88 | 7.62 | 227.6 | 10017 / 7420 / 15257 | 37.57 |
+| mandelbrot | 8 | max | 240/240 | 41.78 | 7.62 | 318.3 | 44 / 7438 / 15338 | 24.67 |
+| mandelbrot | 14 | 30 fps | 240/240 | 29.89 | 5.15 | 153.8 | 7369 / 6401 / 15253 | 38.56 |
+| mandelbrot | 14 | max | 240/240 | 44.39 | 5.15 | 228.5 | 36 / 6384 / 15317 | 24.09 |
+| mandelbrot | 22 | 30 fps | 240/240 | 29.91 | 3.60 | 107.6 | 5231 / 5749 / 15250 | 38.06 |
+| mandelbrot | 22 | max | 240/240 | 46.18 | 3.60 | 166.2 | 32 / 5728 / 15295 | 22.81 |
+| gray noise | 8 | 30 fps | 161/240 | 19.84 | 27.08 | 537.3 | 14429 / 19356 / 15433 | 51.52 |
+| gray noise | 8 | max | 240/240 | 19.93 | 27.08 | 539.6 | 14460 / 19363 / 15432 | 51.79 |
+| gray noise | 14 | 30 fps | 202/240 | 25.02 | 21.29 | 532.8 | 6710 / 16870 / 15432 | 40.97 |
+| gray noise | 14 | max | 240/240 | 25.05 | 21.30 | 533.4 | 6736 / 16877 / 15434 | 41.33 |
+| gray noise | 22 | 30 fps | 240/240 | 29.78 | 16.12 | 480.0 | 3391 / 14023 / 15417 | 37.82 |
+| gray noise | 22 | max | 240/240 | 32.49 | 16.12 | 523.7 | 488 / 14030 / 15430 | 32.22 |
+| rotating dot | raw | 30 fps | 240/240 | 29.96 | 0.06 | 1.7 | — | 38.89 |
+| rotating dot | raw | max | 240/240 | 318.77 | 0.06 | 18.3 | — | 4.42 |
+
+The matrix had zero USB transfer losses, oversized frames or decoder drops. At high
+noise quality the sender superseded 79 frames at q8 and 38 at q14. The 27 KB/frame run
+hit 540 KB/s, and decode plus LCD also exceeded 33.3 ms (34.8 ms). At 16.1 KB, decode
+plus LCD came down to 29.5 ms and the board drew all 240 paced frames. The ACK p99 of
+37–39 ms in the passing paced cases shows frame pacing jitter. The max raw dot row
+counts partial screen updates and provides a regression check against the previous
+drawing mode's ~10 fps. An exploratory q14 max run ended early once. Two subsequent
+q14 max runs each drew 240/240, so the cause of the early stop remains unknown.
+A separate 30 s run of gray noise at q22 drew 900/900 (29.93 fps; 482.5 KB/s,
+`rx/dec/lcd = 3362/14006/15417 µs`; ACK gap p99 38.34 ms, max 40.76 ms).
+
+The app's ImageIO encoder was also tested on 180 frames per case with the same USB
+path. The q0.30 gray noise pair isolates the effect of filling off-screen tiles. With
+the adjusted floor, the board drew all 180 paced gray and RGB noise frames.
+
+| ImageIO input | Quality | KB/frame | Drawn at 30 fps input | Max fps | Max rx / dec / lcd (µs) |
+|---|---:|---:|---:|---:|---:|
+| gray noise, full square | 0.30 | 24.52 | 133/180 | 20.98 | 13967 / 17467 / 15424 |
+| gray noise, clipped | 0.30 | 22.10 | 140/180 | 23.13 | 10741 / 16131 / 15422 |
+| gray noise, clipped | 0.10 | 16.64 | 180/180 | 31.36 | 5099 / 12926 / 15413 |
+| RGB noise, clipped | 0.10 | 15.47 | 180/180 | 31.47 | 3346 / 12201 / 15414 |
+| mandelbrot, clipped | 0.50 | 10.77 | 180/180 | 39.56 | 57 / 8568 / 15381 |
+
+**Screen lens:** a 480-screen-pixel crop of 60 fps local motion
+(`testsrc2` with rotating hue in an AVPlayer window) ran at 15.31 actual updates/s
+with the old hybrid thresholds. With the new thresholds it drew 354 JPEGs in
+12.03 s (29.42 fps, no drops, 4.43 KB/frame, 130.4 KB/s,
+`rx/dec/lcd = 6815/5646/15251 µs`). The streaming test's display now excludes
+empty raw replies and transport losses from its fps count.
+
+The YouTube check used a 480-pixel crop in a WebKit playback window. One 12 s
+sample near 5:25 gave 27 changed raw updates and 29 drawn JPEGs (4.65 updates/s;
+`rx/dec/lcd = 9807/6737/15260 µs`). In another sample the player clock advanced
+12 s while the crop produced zero changes. The YouTube result is inconclusive
+for sustained motion capture. [Blender's Big Buck Bunny video](https://www.youtube.com/watch?v=aqz-KE-bpKQ)
+
+After each completed run the board ACKed `STREAM:OFF` and a follow-up `STREAM:PING`
+returned `ERR STREAM`. The board's `PERF` reply showed the fire screen rendering both
+before starting and after stopping. The installed app reconnected with `streaming: false`.
+
+**Stage 7 decision:** worth trying for JPEGs under roughly 9 KB. When each frame's
+draw was drained with a stats request before sending the next, measured `rx_us`
+was 15.03 ms at 8.73 KB and 16.21 ms at 9.41 KB (last-32 means), leaving little
+USB margin at 9.41 KB against the 16.7 ms budget. The 12 KiB app target and
+the tested noise sizes exceed that budget.
+
+### Stage 2 — JPEG decoder and LCD timing
 
 Stage 2: `tools/stream_bench/make_jpegs.sh` (30 frames each of a 240×240 mandelbrot zoom
 from 3 s on and of gray noise, `geq=random(1)*255:128:128`), then

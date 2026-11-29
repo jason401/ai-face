@@ -3,6 +3,7 @@
 //                     with the server's jpeg_info) and prints "stream encoder: OK".
 import CoreGraphics
 import Foundation
+import ImageIO
 
 let n = StreamEncoder.n
 let outDir = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? NSTemporaryDirectory(), isDirectory: true)
@@ -74,7 +75,7 @@ let e = StreamEncoder()
 e.reset(jpegAllowed: false)
 for t in 0..<10 { precondition(send(e, moving(t)) == "raw") }
 
-// With JPEG: the first picture (all new) does not count; two more with > 40% changed switch to JPEG.
+// With JPEG: the first picture (all new) does not count; two more past the threshold switch to JPEG.
 e.reset(jpegAllowed: true)
 precondition(send(e, moving(0)) == "raw" && !e.jpeg)
 precondition(send(e, moving(1)) == "raw" && !e.jpeg)
@@ -83,10 +84,19 @@ for t in 3..<20 { precondition(send(e, moving(t)) == "jpeg") }
 // Still: nothing to send in JPEG mode; after 15 calm pictures raw again (sent whole by the server).
 for k in 1..<15 { precondition(send(e, moving(19)) == "none" && e.jpeg, "calm \(k)") }
 precondition(send(e, moving(19)) == "raw" && !e.jpeg)
-// A small change (< 40%) stays raw.
+// A small change stays raw.
 var small = moving(19).rgb565
 small[(100 * n + 100) * 2] ^= 0xFF
 for _ in 0..<5 { precondition(send(e, (moving(19).image, small)) == "raw") }
+
+// The 48-row sweep case is already slower than 30 fps on the board in raw mode.
+func band(_ t: Int) -> (image: CGImage, rgb565: Data) {
+    picture { x, y in y < 48 ? (UInt8((x + t * 40) & 255), 80, 150) : (0, 0, 0) }
+}
+e.reset(jpegAllowed: true)
+precondition(send(e, band(0)) == "raw")
+precondition(send(e, band(1)) == "raw")
+precondition(send(e, band(2)) == "jpeg")
 
 // One busy picture between still ones does not switch.
 e.reset(jpegAllowed: true)
@@ -94,30 +104,39 @@ precondition(send(e, flat) == "raw")
 precondition(send(e, moving(3)) == "raw")
 precondition(send(e, moving(3)) == "raw" && !e.jpeg)
 
-// Rate control: fine detail pushes the quality down step by step, never below 0.3; flat
+// Rate control: fine detail pushes the quality down step by step, never below the floor; flat
 // pictures push it back up to 0.85 at most. Every JPEG stays within the board's limit.
 e.reset(jpegAllowed: true)
-precondition(e.quality == 50)
+precondition(e.quality == StreamEncoder.initialQuality)
 var qualities: [Int] = []
 for t in 0..<20 {
     let before = e.quality
     if send(e, moving(t, detail: 7)) == "jpeg" { precondition(e.sentQuality == before, "shown: the quality used") }
     qualities.append(e.quality)
 }
-precondition(qualities.last! < 50 && qualities.last! >= StreamEncoder.qualities.lowerBound, "down: \(qualities)")
+precondition(qualities.last! < StreamEncoder.initialQuality && qualities.last! >= StreamEncoder.qualities.lowerBound, "down: \(qualities)")
 precondition(zip(qualities, qualities.dropFirst()).allSatisfy { abs($0 - $1) <= StreamEncoder.step }, "steps: \(qualities)")
 for t in 0..<40 {   // gentle pictures that still change everywhere: the quality climbs
     _ = send(e, picture { x, y in (UInt8((x + t) & 255), UInt8((y + t) & 255), 128) })
 }
 precondition(e.jpeg && e.quality == StreamEncoder.qualities.upperBound, "up: \(e.quality)")
 
-// Color noise: over 32768 bytes at 0.5, so those pictures go raw while the quality drops; it
-// fits lower down (stage 2: gray noise 29 KB at 0.4) and ends at the floor.
+// Color noise stays within the JPEG limit from the first JPEG and ends at the quality floor.
 e.reset(jpegAllowed: true)
 var kinds: [String] = []
 for t in 0..<14 { kinds.append(send(e, noise(t))) }
 precondition(e.jpeg && e.quality == StreamEncoder.qualities.lowerBound, "noise quality \(e.quality)")
-precondition(kinds[2] == "raw" && kinds.last == "jpeg", "noise: \(kinds)")
+precondition(kinds.dropFirst(2).allSatisfy { $0 == "jpeg" }, "noise: \(kinds)")
+
+// Encoding a solid red square only blacks out tiles outside the circle.
+let redJPEG = StreamEncoder.jpeg(picture { _, _ in (255, 0, 0) }.image, quality: 0.4)!
+let decoded = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(redJPEG as CFData, nil)!, 0, nil)!
+var decodedPixels = [UInt8](repeating: 0, count: n * n * 4)
+let decodedContext = CGContext(data: &decodedPixels, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+decodedContext.draw(decoded, in: CGRect(x: 0, y: 0, width: n, height: n))
+precondition(decodedPixels[0..<3].allSatisfy { $0 < 10 }, "the corner tile is black")
+precondition(decodedPixels[(120 * n + 120) * 4] > 240, "the center tile is still red")
 
 // The board refused a JPEG: raw until the next stream.
 e.reset(jpegAllowed: true)

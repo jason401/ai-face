@@ -179,7 +179,7 @@ final class StreamPadView: NSView {
 }
 
 /// The window: the pad, Start/Stop and Clear. Pictures go out one at a time: the next one
-/// only after the board took the last one, so the speed shown is what the board really shows.
+/// only after the board took the last one. The displayed rate counts successful updates.
 /// Each goes as raw tiles or as a JPEG, whichever suits how much changed (StreamEncoder).
 final class StreamTestWindow: NSObject, NSWindowDelegate {
     static let shared = StreamTestWindow()
@@ -355,8 +355,9 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
             self.waiting = false
             guard self.streaming else { return }
             if ok && (reply["streaming"] as? Bool) != false {
-                self.frames += 1
-                self.bytes += reply["bytes"] as? Int ?? 0
+                let bytes = reply["bytes"] as? Int ?? 0
+                if bytes > 0 && (reply["lost"] as? Bool) != true { self.frames += 1 }
+                self.bytes += bytes
             } else if !ok && jpeg && (reply["streaming"] as? Bool) == true {
                 self.encoder.refuseJPEG()   // no memory on the board for JPEG this stream: tiles from now on
             } else {

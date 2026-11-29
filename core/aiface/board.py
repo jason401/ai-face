@@ -409,6 +409,18 @@ class Device:
         self.stream_sent = time.monotonic()
         return dict(streaming=True, bytes=len(data), format='jpeg')
 
+    def stream_stats(self, session=None):
+        """Read the board's JPEG counters and recent stage timings for the stream owner."""
+        if not self._stream_owner(session):
+            raise ValueError(T('스트리밍을 먼저 시작해 주세요.', 'Start streaming first.'))
+        prefix = 'OK STREAM:STATS:'
+        reply = self.exchange('STREAM:STATS', prefix)
+        keys = ('frames', 'dropped', 'rx_us', 'dec_us', 'lcd_us')
+        values = reply[len(prefix):].split(':')
+        if len(values) != len(keys) or not all(v.isascii() and v.isdecimal() for v in values):
+            raise ValueError(T('보드의 스트리밍 통계 응답이 올바르지 않습니다.', 'Invalid streaming stats from the board.'))
+        return dict(zip(keys, map(int, values)))
+
     def stream_keepalive(self, session=None):
         """The owner is still there: renew its lease without sending a picture."""
         return dict(streaming=self._stream_owner(session))

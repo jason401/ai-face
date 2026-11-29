@@ -41,12 +41,13 @@ class Busy(Exception):
 
 
 class AIFaceStream:
-    def __init__(self, app, lease=5):
+    def __init__(self, app, lease=5, discovery=DISCOVERY):
         self.app, self.lease, self.session = app, lease, None
+        self.discovery = discovery
         self.base = self.token = None
 
     def _find(self):
-        info = json.loads(DISCOVERY.read_text())   # rewritten each time AI Face starts
+        info = json.loads(self.discovery.read_text())   # rewritten each time AI Face starts
         self.base = f"http://127.0.0.1:{info['port']}"   # not "localhost": the Host must match
         self.token = info['token']
 
@@ -82,12 +83,20 @@ class AIFaceStream:
 
     def frame(self, rgb565le):
         """Send one whole picture; returns False when the stream ended (swipe, timeout, ...)."""
-        return bool(self._call('POST', '/stream/frame', rgb565le).get('streaming'))
+        return bool(self.send_frame(rgb565le).get('streaming'))
 
     def jpeg(self, data):
         """Send one whole JPEG (baseline, 240x240, 4:2:0, at most JPEG_MAX bytes) when the
         board takes them ("jpeg" in formats); returns False when the stream ended."""
-        return bool(self._call('POST', '/stream/frame', data, 'image/jpeg').get('streaming'))
+        return bool(self.send_frame(data, 'image/jpeg').get('streaming'))
+
+    def send_frame(self, data, content_type='application/octet-stream'):
+        """Send a picture and return the full reply, including USB bytes and transfer loss."""
+        return self._call('POST', '/stream/frame', data, content_type)
+
+    def stats(self):
+        """Read the active stream's JPEG counters and board timings."""
+        return self._call('POST', '/stream/stats', b'')
 
     def keepalive(self):
         return bool(self._call('POST', '/stream/keepalive', b'').get('streaming'))
