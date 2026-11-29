@@ -91,9 +91,14 @@ Firmware stays `FACE8` (HELLO unchanged). New board commands, all inside the exi
 - Errors in detail (stage 3): a `STREAM:J` line that does not parse (or `seq` > 65535) →
   `ERR COMMAND` after draining, like v2; `n` = 0 or > 32768 → `ERR DATA` after draining;
   `STREAM:J` before the first `STREAM:ON` since boot (no buffer yet) → `ERR STREAM` after
-  draining. A frame the decoder refuses at the header (size, format, sampling) draws nothing;
-  one that fails partway leaves the strips drawn so far (the checksum already rules out
-  transfer errors, so only a broken encoder can cause this).
+  draining; on a stream screen whose `STREAM:ON` found no room for the JPEG buffers →
+  `ERR MEMORY` after draining (`STREAM:ON` still says `OK STREAM` when the tile buffers fit;
+  the Mac goes on with v2 tiles; every later `STREAM:ON` tries again). A frame the decoder
+  refuses at the header (size, format, sampling) draws nothing, and so does one decoded in
+  8-row blocks (4:4:4, 4:2:2, gray: only 4:2:0 gives 16 rows); both count as skipped. One
+  that fails partway leaves the strips drawn so far (the checksum already rules out
+  transfer errors, so only a broken encoder can cause this; holding a whole decoded picture
+  means a 115 KB picture in PSRAM: +1.67 ms decode, +1.15 ms send per frame, stage 2).
 - Flow control is the `OK J` itself: the board reads the next frame only after it has drawn
   the current one, so at most one frame waits in the USB receive buffer while one is decoded.
   Dropping old frames (latest wins) is the sender's job: the server and clients send their
@@ -199,13 +204,16 @@ Mac app (Swift):
   sketch became `Usb.` (photo upload, all commands, `EVT` lines). It reads the ring through a
   256-byte local buffer for `available()`/`read()` and straight into the caller's buffer for
   `readBytes()` (1 s timeout per piece, like `Stream`). When the Mac stops reading, one write
-  waits 100 ms and later ones are dropped until the Mac sends again. Decoder logs are off
+  waits 100 ms and later ones are dropped until the Mac sends again. If the install task
+  cannot be created the driver is installed from `setup()` (core 1); if the driver itself
+  fails, the shim calls `Serial.begin()` and passes everything to Arduino's HWCDC with the
+  same buffer sizes, so the board still answers (slower, v2-like). Decoder logs are off
   (`esp_log_level_set("JPEG_DEC", ESP_LOG_NONE)`). The 32 KB JPEG buffer goes to internal RAM
   when at least 64 KB of it is free at the first `STREAM:ON`, else to PSRAM; the 7.5 KB strip
   is always internal, 16-byte aligned. adler32 now reduces once per 5552 bytes (same result,
   v2 tiles benefit too). Build (arduino-cli, the flasher's FQBN, `--warnings all`, no
-  warnings): flash 539,810 bytes (16%, was 461,610: the decoder and driver are now linked
-  in), static RAM 57,628 bytes (17%, was 56,740). Free heap with streaming on: to be read
+  warnings): flash 540,114 bytes (16%, was 461,610: the decoder and driver are now linked
+  in), static RAM 57,636 bytes (17%, was 56,740). Free heap with streaming on: to be read
   with `MEM` in stage 6.
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that

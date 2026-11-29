@@ -16,9 +16,10 @@ std::string header(int x,int y,int w,int h,int enc,const std::string&data){
     +std::to_string(enc)+":"+std::to_string(data.size())+":"+std::to_string(adler32((const uint8_t*)data.data(),data.size()))+"\n";
 }
 std::string raw(int n,uint16_t c){std::string s; for(int i=0;i<n;i++){s+=(char)(c&255); s+=(char)(c>>8);} return s;}
-// A fake JPEG for the stub decoder (stub.h): one color, 16-row strips, padded to n bytes.
-std::string jpeg(uint16_t color,size_t n=64,int w=240,int h=240,int fail=255){
-  std::string s="\xFF\xD8S"; for(int v:{w,h,(int)color}){s+=(char)(v&255); s+=(char)(v>>8);} s+=(char)fail;
+// A fake JPEG for the stub decoder (stub.h): one color, 16-row strips (8 with rows8, like
+// 4:4:4), padded to n bytes.
+std::string jpeg(uint16_t color,size_t n=64,int w=240,int h=240,int fail=255,bool rows8=false){
+  std::string s=rows8 ? "\xFF\xD8""E" : "\xFF\xD8S"; for(int v:{w,h,(int)color}){s+=(char)(v&255); s+=(char)(v>>8);} s+=(char)fail;
   while(s.size()<n) s+=(char)(s.size()%3 ? s.size() : '\n');   // newlines inside on purpose
   return s;
 }
@@ -105,8 +106,11 @@ int main(){
   { std::string d=jpeg(0xF800,400,120,120); CHECK(frame(12,d)=="OK J:12"); CHECK(filled(0,240,0x001F)); }
   { std::string d=jpeg(0xF800,400,240,240,3); CHECK(frame(13,d)=="OK J:13");   // breaks after 3 strips
     CHECK(filled(0,48,0xF800) && filled(48,240,0x001F)); CHECK(tft.writing==0 && jpegOpen==0); }
+  // 8-row blocks (4:4:4 and the like) would lose their chroma: refused before drawing.
+  { int before=jpegDecoded; std::string d=jpeg(0x07E0,400,240,240,255,true); CHECK(frame(18,d)=="OK J:18");
+    CHECK(filled(0,48,0xF800) && filled(48,240,0x001F) && jpegDecoded==before && jpegOpen==0); }
   CHECK(active==STREAM_SCREEN);
-  { auto v=stats(); CHECK(v.size()==5 && v[0]==2 && v[1]==3); }
+  { auto v=stats(); CHECK(v.size()==5 && v[0]==2 && v[1]==4); }
   { std::string d=jpeg(0xFFE0); CHECK(frame(14,d)=="OK J:14"); CHECK(filled(0,240,0xFFE0)); }
   // Mixed with v2 rectangles on the same screen.
   { std::string d=raw(4*2,0x1234); CHECK(send(header(10,20,4,2,0,d)+d)=="OK STREAM");
@@ -120,7 +124,7 @@ int main(){
   CHECK(active==STREAM_SCREEN);
   // More than 32 pictures: averages over the last 32, counts go on.
   for(int i=0;i<40;i++){ std::string d=jpeg(0x4444,100+i); frame(i,d); }
-  { auto v=stats(); CHECK(v.size()==5 && v[0]==50 && v[1]==3); }
+  { auto v=stats(); CHECK(v.size()==5 && v[0]==50 && v[1]==4); }
   // STREAM:ON starts the counts again.
   CHECK(cmd("STREAM:ON")=="OK STREAM"); CHECK(cmd("STREAM:STATS")=="OK STREAM:STATS:0:0:0:0:0");
   // Not on the stream screen: read, refused, nothing drawn; a bad checksum is still ERR DATA.
@@ -132,6 +136,18 @@ int main(){
   free(streamJpeg); streamJpeg=nullptr; fakeInternalFree=40000;
   CHECK(cmd("STREAM:ON")=="OK STREAM"); CHECK((lastJpegCaps&MALLOC_CAP_SPIRAM) && !(lastJpegCaps&MALLOC_CAP_INTERNAL));
   { std::string d=jpeg(0x6666); CHECK(frame(32,d)=="OK J:32"); CHECK(filled(0,240,0x6666)); }
+  // No room for the JPEG buffers at all: tiles still stream, STREAM:J says ERR MEMORY (drained).
+  CHECK(cmd("STREAM:OFF")=="OK STREAM");
+  free(streamJpeg); streamJpeg=nullptr; free(streamStrip); streamStrip=nullptr; fakeNoHeapCaps=true;
+  CHECK(cmd("STREAM:ON")=="OK STREAM"); CHECK(active==STREAM_SCREEN);
+  { std::string d=jpeg(0x6666); CHECK(frame(34,d)=="ERR MEMORY"); CHECK(cmd("HELLO")=="OK FACE8"); }
+  { std::string d=raw(4*2,0x4321); CHECK(send(header(0,0,4,2,0,d)+d)=="OK STREAM"); CHECK(screen[0]==0x4321); }
+  CHECK(cmd("STREAM:OFF")=="OK STREAM");
+  { std::string d=jpeg(0x6666); CHECK(frame(35,d)=="ERR STREAM"); }
+  // Room again: the next STREAM:ON gets them.
+  fakeNoHeapCaps=false;
+  CHECK(cmd("STREAM:ON")=="OK STREAM");
+  { std::string d=jpeg(0x6666); CHECK(frame(36,d)=="OK J:36"); CHECK(filled(0,240,0x6666)); }
   // Photo upload still works after streaming (payload read inside the command, newlines in it).
   CHECK(cmd("STREAM:OFF")=="OK STREAM");
   { std::string r=sendPhoto(3,5); if(r!="OK PHOTO") printf("photo: [%s]\n",r.c_str()); CHECK(r=="OK PHOTO"); }

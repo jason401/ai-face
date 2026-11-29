@@ -503,8 +503,9 @@ bool streamDecode(int enc,const uint8_t *in,uint32_t n,uint16_t *px,uint32_t cou
 }
 // Decodes streamJpeg in strips of 16 rows (one 4:2:0 MCU row), each written to the LCD right
 // after it is decoded, in the LCD's own byte order (RGB565 big-endian). A picture the header
-// refuses (not 240x240, not baseline, unsupported sampling) draws nothing; one that breaks
-// partway keeps the old picture below the last strip.
+// refuses (not 240x240, not baseline, unsupported sampling) draws nothing. So does one with
+// 8-row blocks (4:4:4, 4:2:2, gray): the decoder would draw 1x1 4:4:4 with 3/4 of its chroma
+// gone (stage 2). One that breaks partway keeps the old picture below the last strip.
 bool streamJpegDraw(uint32_t n,uint32_t &decUs,uint32_t &lcdUs) {
   decUs=lcdUs=0;
   uint32_t t=micros();
@@ -518,13 +519,13 @@ bool streamJpegDraw(uint32_t n,uint32_t &decUs,uint32_t &lcdUs) {
   int count=0, len=0, y=0;
   bool ok=jpeg_dec_parse_header(dec,&io,&info)==JPEG_ERR_OK && info.width==240 && info.height==240
     && jpeg_dec_get_process_count(dec,&count)==JPEG_ERR_OK && jpeg_dec_get_outbuf_len(dec,&len)==JPEG_ERR_OK
-    && count>0 && len>0 && len<=(int)(240*STREAM_ROWS*2);
+    && count==(int)(240/STREAM_ROWS) && len==(int)(240*STREAM_ROWS*2);
   io.outbuf=streamStrip;
   bool writing=ok;
   if(writing) tft.startWrite();
   for(int i=0;ok && i<count;i++) {
     int rows=0;
-    ok=jpeg_dec_process(dec,&io)==JPEG_ERR_OK && (rows=io.out_size/480)>0 && y+rows<=240;
+    ok=jpeg_dec_process(dec,&io)==JPEG_ERR_OK && (rows=io.out_size/480)==(int)STREAM_ROWS && y+rows<=240;
     uint32_t w=micros(); decUs+=w-t;
     if(!ok) { t=w; break; }
     tft.setAddrWindow(0,y,240,rows);
@@ -546,7 +547,7 @@ bool enterStream() {
     streamJpeg=(uint8_t*)heap_caps_malloc(STREAM_JPEG_MAX,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
   if(!streamJpeg) streamJpeg=(uint8_t*)heap_caps_malloc(STREAM_JPEG_MAX,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
   if(!streamStrip) streamStrip=(uint8_t*)heap_caps_aligned_alloc(16,240*STREAM_ROWS*2,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-  if(!streamIn || !streamPx || !streamJpeg || !streamStrip) return false;
+  if(!streamIn || !streamPx) return false;   // no JPEG buffers: tiles only, STREAM:J says ERR MEMORY
   jpegFrames=jpegDropped=0;
   if(active!=STREAM_SCREEN) {
     // The saver waits while the Mac streams; it goes on counting from where it was.
@@ -577,23 +578,25 @@ void updateStream(uint32_t now) {
   screenEvent(active==FIRE_SCREEN ? "fire" : active==CLOCK_SCREEN ? "clock" : active==PHOTO_SCREEN ? "photo" : "face");
 }
 // STREAM:J:<seq>:<n>:<adler32> + n bytes. Times: rx from the header line to the last byte.
+// No JPEG buffers: ERR STREAM before the first STREAM:ON, ERR MEMORY on a stream screen that
+// could not get them (the Mac goes on with tiles).
 void streamJpegCommand(char *line) {
   unsigned long seq,n,sum; int used=0;
   if(sscanf(line,"STREAM:J:%lu:%lu:%lu%n",&seq,&n,&sum,&used)!=3 || line[used] || seq>65535) {
     drainSerial(); lineLength=0; overflow=false;   // the bytes after the line are not commands
     Usb.println("ERR COMMAND"); return;
   }
-  if(n<1 || n>STREAM_JPEG_MAX || !streamJpeg) {
+  if(n<1 || n>STREAM_JPEG_MAX || !streamJpeg || !streamStrip) {
     drainSerial(); lineLength=0; overflow=false;
-    Usb.println(n>=1 && n<=STREAM_JPEG_MAX ? "ERR STREAM" : "ERR DATA"); return;   // no buffer: never streamed
+    Usb.println(n<1 || n>STREAM_JPEG_MAX ? "ERR DATA" : active==STREAM_SCREEN ? "ERR MEMORY" : "ERR STREAM"); return;
   }
   uint32_t t=micros();
   uint32_t got=Usb.readBytes((char*)streamJpeg,n);
+  uint32_t rx=micros()-t;
   if(got!=n || adler32(streamJpeg,n)!=sum) {
     drainSerial(); lineLength=0; overflow=false;
     Usb.println("ERR DATA"); return;
   }
-  uint32_t rx=micros()-t;
   if(active!=STREAM_SCREEN) { Usb.println("ERR STREAM"); return; }
   Usb.printf("OK J:%lu\r\n",seq);
   streamLast=millis();
@@ -1462,7 +1465,8 @@ void command(char *line) {
 }
 void setup() {
   // USB has no flow control, so the receive buffer holds a whole photo chunk or one waiting
-  // stream picture (STREAM_RX) while the loop draws. Installed once here, never switched.
+  // stream picture (STREAM_RX) while the loop draws. Installed once here, never switched
+  // (if the driver cannot be installed, usb_port.h carries on with Arduino's HWCDC).
   Usb.begin(STREAM_RX,4096);SPI.begin(TFT_SCK,-1,TFT_MOSI,TFT_CS);
   esp_log_level_set("JPEG_DEC",ESP_LOG_NONE);   // its error lines would land between replies
   ledcAttach(TFT_BL,5000,8);   // backlight PWM (updateLight sets the level)
