@@ -41,11 +41,12 @@ func stamp() -> String { String(format: "%6.2f s", Date().timeIntervalSince(t0))
 video.onStateChange = { state in
     print("\(stamp())  \(state)")
     if case .finished = state {
-        // The stats line comes with the stop's control step; give it a moment, then end.
-        let until = Date().addingTimeInterval(3)
+        // The stats line comes with the stop's control step: end once the board answered the stop
+        // too, so it is back on its own screen, and fail unless the counts were read.
+        let until = Date().addingTimeInterval(5)
         func wait() {
-            if let line = video.lastStats { print(line); exit(0) }
-            if Date() > until { print("no stats line (no JPEG session?)"); exit(1) }
+            if let line = video.lastStats, video.controlIdle { print(line); exit(video.lastStatsRead ? 0 : 1) }
+            if Date() > until { print(video.lastStats ?? "no stats line (no JPEG session?)"); print("stop not answered"); exit(1) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: wait)
         }
         wait()

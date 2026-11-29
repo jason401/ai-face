@@ -449,13 +449,18 @@ panel only calls `play`/`pause`/`resume`/`stop` on the same controller):
 ```sh
 xcrun swiftc -O -o /tmp/video_bench app/macos/{API,StreamEncoder,VideoPlayer,VideoStream}.swift \
     tools/stream_bench/video_bench/main.swift
-HOME=<test home> /tmp/video_bench mandel.mp4 --seconds 64                          # continuous
-HOME=<test home> /tmp/video_bench mandel.mp4 --seconds 64 --pause-at 15 --pause-for 35
+ffmpeg -f lavfi -i mandelbrot=s=1280x720:rate=30 -t 62 -c:v libx264 -pix_fmt yuv420p /tmp/mandel.mp4
+# with the test copy running under HOME=/tmp/aiface-video-qa/home:
+HOME=/tmp/aiface-video-qa/home /tmp/video_bench /tmp/mandel.mp4 --seconds 64       # continuous
+HOME=/tmp/aiface-video-qa/home /tmp/video_bench /tmp/mandel.mp4 --seconds 64 --pause-at 15 --pause-for 35
 ```
 
+The bench exits 0 only when the board answered `/stream/stats` with its counts and then the
+stop (so the board is back on its own screen).
+
 The menu bar app logs the same line at Stop or the end of the file when started with
-`AIFACE_VIDEO_STATS=1`. Source: `ffmpeg -f lavfi -i mandelbrot=s=1280x720:rate=30 -t 62
--c:v libx264 -pix_fmt yuv420p` (SDR, 1860 frames, every frame changes). Fit mode.
+`AIFACE_VIDEO_STATS=1`. Source: the `ffmpeg` line above (SDR, 1860 frames, every frame
+changes). Fit mode.
 
 Three counts, kept apart: **board frames** = JPEG frames the board decoded and finished
 writing to the LCD (`/stream/stats` `frames`, read just before the stop); **acked** = HTTP

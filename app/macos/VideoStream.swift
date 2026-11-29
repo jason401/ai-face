@@ -114,8 +114,10 @@ final class VideoStreamController {
     private(set) var message: String?
     /// Board measurement (AIFACE_VIDEO_STATS=1, docs/STREAMING_V3.md): at Stop or the end of the
     /// file the board's JPEG counters (/stream/stats) are read before the stop and logged with
-    /// this playback's own counts. The last line, also for the checks.
+    /// this playback's own counts. The last line, also for the checks; `lastStatsRead` only when
+    /// the board answered with its frames and dropped counts.
     private(set) var lastStats: String?
+    private(set) var lastStatsRead = false
 
     private let transport: VideoStreamTransport
     private let makeSource: () -> VideoFrameSource
@@ -331,9 +333,11 @@ final class VideoStreamController {
             let n = { (key: String) in (reply[key] as? Int).map(String.init) ?? "?" }
             var line = "AI Face Video stats: board frames=\(n("frames")) dropped=\(n("dropped")) " +
                 "rx/dec/lcd=\(n("rx_us"))/\(n("dec_us"))/\(n("lcd_us")) us; \(counts)"
-            if !ok { line += "; stats failed: \(reply["message"] as? String ?? "?")" }
+            let read = ok && reply["frames"] is Int && reply["dropped"] is Int
+            if !read { line += "; stats failed: \(reply["message"] as? String ?? "?")" }
             NSLog("%@", line)
             self?.lastStats = line
+            self?.lastStatsRead = read
             self?.sendStop(session)
             self?.controlDone()
         }
@@ -349,6 +353,9 @@ final class VideoStreamController {
             String(format: "played=%.2f s ack_gap_max=%.0f ms gaps_over_100ms=%d", played, maxAckGap * 1000, longAckGaps.count) +
             (at.isEmpty ? "" : " at \(at) s")
     }
+
+    /// No start or stop waiting for its reply (the bench ends only after the board took the stop).
+    var controlIdle: Bool { controlInFlight == 0 }
 
     private func whenControlIdle(_ next: @escaping () -> Void) {
         if controlInFlight == 0 { next() } else { afterControl = next }

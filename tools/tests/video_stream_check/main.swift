@@ -446,10 +446,24 @@ do {
     check(rig.transport.log.map(\.path).suffix(3) == ["stream/stats", "stream/stop", "stream/start"], "order: \(rig.transport.log.map(\.path))")
     check(rig.controller.lastStats?.contains("board frames=1 dropped=0 rx/dec/lcd=10/20/30 us; acked=1 jpeg=1 ") == true,
           "stats line: \(rig.controller.lastStats ?? "none")")
+    check(rig.controller.lastStatsRead, "the counts were read")
     rig.transport.hold = []
     rig.source.end(fileB)
     spin(until: { rig.controller.state == .finished(fileB, .ended) && rig.transport.requests("stream/stop").count == 2 }, "EOF")
     check(rig.transport.requests("stream/stats").map(\.session) == ["S1", "S2"], "EOF did not read the stats")
+}
+// A failed stats read is no measurement: the stop still goes, the line says so.
+do {
+    let rig = Rig(logStats: true)
+    rig.transport.hold = ["stream/stats"]
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    rig.controller.stop()
+    spin(until: { rig.transport.requests("stream/stats").count == 1 }, "stats")
+    rig.transport.answer(rig.transport.requests("stream/stats")[0], (false, ["message": "no session"]))
+    spin(until: { rig.transport.requests("stream/stop").count == 1 && rig.controller.controlIdle }, "stop after a failed stats read")
+    check(!rig.controller.lastStatsRead, "a failed stats read counted as read")
+    check(rig.controller.lastStats?.contains("stats failed: no session") == true, "stats line: \(rig.controller.lastStats ?? "none")")
 }
 do {
     let rig = Rig()
