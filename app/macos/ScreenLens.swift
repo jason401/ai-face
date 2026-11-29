@@ -39,7 +39,7 @@ final class ScreenLensRingView: NSView {
 }
 
 /// The ring window and the capture of what is inside it. Frames arrive on a background queue;
-/// the window reads the newest one with `preview()` / `rgb565()` on the main thread.
+/// the window reads the newest one with `picture()` on the main thread.
 final class ScreenLens: NSObject, SCStreamOutput, SCStreamDelegate {
     static let n = 240
     static let sizes = 120...960                  // inside of the ring, in screen pixels
@@ -250,25 +250,18 @@ final class ScreenLens: NSObject, SCStreamOutput, SCStreamDelegate {
         fresh = true
     }
 
-    /// The newest picture for the pad (nil until the first one arrived).
-    func preview() -> CGImage? {
+    /// The newest picture (nil until the first one arrived), taken under one lock: as an image
+    /// for the pad and the JPEG encoder, and in the board's format (RGB565, little-endian).
+    func picture() -> (image: CGImage, rgb565: Data)? {
         lock.lock()
         defer { lock.unlock() }
         guard fresh else { return nil }
         let n = ScreenLens.n
-        guard let provider = CGDataProvider(data: Data(bgra) as CFData) else { return nil }
-        return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-
-    /// The newest picture in the board's format (RGB565, little-endian), nil until the first one.
-    func rgb565() -> Data? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard fresh else { return nil }
-        let n = ScreenLens.n
+        guard let provider = CGDataProvider(data: Data(bgra) as CFData),
+              let image = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         var out = [UInt8](repeating: 0, count: n * n * 2)
         for i in 0..<(n * n) {
             let b = UInt16(bgra[i * 4]) >> 3, g = UInt16(bgra[i * 4 + 1]) >> 2, r = UInt16(bgra[i * 4 + 2]) >> 3
@@ -276,6 +269,6 @@ final class ScreenLens: NSObject, SCStreamOutput, SCStreamDelegate {
             out[i * 2] = UInt8(v & 255)
             out[i * 2 + 1] = UInt8(v >> 8)
         }
-        return Data(out)
+        return (image, Data(out))
     }
 }

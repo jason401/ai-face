@@ -1,0 +1,133 @@
+// Checks of app/macos/StreamEncoder.swift without a board (tests/test_stream_app.py):
+//   check <out dir>   writes every JPEG it would send to <out dir> (the test reads them back
+//                     with the server's jpeg_info) and prints "stream encoder: OK".
+import CoreGraphics
+import Foundation
+
+let n = StreamEncoder.n
+let outDir = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? NSTemporaryDirectory(), isDirectory: true)
+var written = 0
+
+/// A picture as the window makes it: RGBA pixels drawn by `color`, as a CGImage and as RGB565.
+func picture(_ color: (Int, Int) -> (UInt8, UInt8, UInt8)) -> (image: CGImage, rgb565: Data) {
+    var rgba = [UInt8](repeating: 255, count: n * n * 4)
+    var out = [UInt8](repeating: 0, count: n * n * 2)
+    for y in 0..<n {
+        for x in 0..<n {
+            let (r, g, b) = color(x, y), i = y * n + x
+            rgba[i * 4] = r; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = b
+            let v = (UInt16(r) >> 3) << 11 | (UInt16(g) >> 2) << 5 | UInt16(b) >> 3
+            out[i * 2] = UInt8(v & 255); out[i * 2 + 1] = UInt8(v >> 8)
+        }
+    }
+    let ctx = CGContext(data: &rgba, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    return (ctx.makeImage()!, Data(out))
+}
+
+/// Moving rings (like a video: every tile changes), finer with `detail`.
+func moving(_ t: Int, detail: Int = 1) -> (image: CGImage, rgb565: Data) {
+    picture { x, y in
+        let d = (x - 120) * (x - 120) + (y - 120) * (y - 120)
+        return (UInt8((d * detail / 40 + t * 9) & 255), UInt8((x * detail + t * 5) & 255), UInt8((y * 2 + t * 3) & 255))
+    }
+}
+
+/// Color noise: the worst case for JPEG.
+func noise(_ seed: Int) -> (image: CGImage, rgb565: Data) {
+    var s = UInt32(truncatingIfNeeded: seed &* 2654435761 &+ 1)
+    return picture { _, _ in
+        s = s &* 1664525 &+ 1013904223
+        return (UInt8(s >> 24), UInt8((s >> 16) & 255), UInt8((s >> 8) & 255))
+    }
+}
+
+/// One picture through the encoder: "raw", "jpeg" or "none"; JPEGs are saved for the test.
+func send(_ e: StreamEncoder, _ p: (image: CGImage, rgb565: Data)) -> String {
+    guard let out = e.next(p.rgb565, image: { p.image }) else { return "none" }
+    if out.contentType == "image/jpeg" {
+        precondition(out.body.count <= StreamEncoder.jpegMax, "JPEG over the board's limit")
+        written += 1
+        try! out.body.write(to: outDir.appendingPathComponent(String(format: "%04d.jpg", written)))
+        return "jpeg"
+    }
+    precondition(out.contentType == "application/octet-stream" && out.body == p.rgb565, "raw is the picture itself")
+    return "raw"
+}
+
+// The visible tiles are the server's (stream.VISIBLE has 201).
+precondition(StreamEncoder.visible.count == 201, "visible tiles: \(StreamEncoder.visible.count)")
+let flat = picture { _, _ in (10, 20, 30) }
+precondition(StreamEncoder.changedShare(nil, flat.rgb565) == 1)
+precondition(StreamEncoder.changedShare(flat.rgb565, flat.rgb565) == 0)
+var dot = flat.rgb565
+dot[(120 * n + 120) * 2] ^= 0xFF                 // one pixel in the middle
+precondition(abs(StreamEncoder.changedShare(flat.rgb565, dot) - 1.0 / 201) < 1e-9)
+var corner = flat.rgb565
+corner[0] ^= 0xFF                                // (0, 0): off the round screen
+precondition(StreamEncoder.changedShare(flat.rgb565, corner) == 0)
+
+// Without JPEG on the board: always raw, however much changes.
+let e = StreamEncoder()
+e.reset(jpegAllowed: false)
+for t in 0..<10 { precondition(send(e, moving(t)) == "raw") }
+
+// With JPEG: the first picture (all new) does not count; two more with > 40% changed switch to JPEG.
+e.reset(jpegAllowed: true)
+precondition(send(e, moving(0)) == "raw" && !e.jpeg)
+precondition(send(e, moving(1)) == "raw" && !e.jpeg)
+precondition(send(e, moving(2)) == "jpeg" && e.jpeg)
+for t in 3..<20 { precondition(send(e, moving(t)) == "jpeg") }
+// Still: nothing to send in JPEG mode; after 15 calm pictures raw again (sent whole by the server).
+for k in 1..<15 { precondition(send(e, moving(19)) == "none" && e.jpeg, "calm \(k)") }
+precondition(send(e, moving(19)) == "raw" && !e.jpeg)
+// A small change (< 40%) stays raw.
+var small = moving(19).rgb565
+small[(100 * n + 100) * 2] ^= 0xFF
+for _ in 0..<5 { precondition(send(e, (moving(19).image, small)) == "raw") }
+
+// One busy picture between still ones does not switch.
+e.reset(jpegAllowed: true)
+precondition(send(e, flat) == "raw")
+precondition(send(e, moving(3)) == "raw")
+precondition(send(e, moving(3)) == "raw" && !e.jpeg)
+
+// Rate control: fine detail pushes the quality down step by step, never below 0.3; flat
+// pictures push it back up to 0.85 at most. Every JPEG stays within the board's limit.
+e.reset(jpegAllowed: true)
+precondition(e.quality == 50)
+var qualities: [Int] = []
+for t in 0..<20 {
+    _ = send(e, moving(t, detail: 7))
+    qualities.append(e.quality)
+}
+precondition(qualities.last! < 50 && qualities.last! >= StreamEncoder.qualities.lowerBound, "down: \(qualities)")
+precondition(zip(qualities, qualities.dropFirst()).allSatisfy { abs($0 - $1) <= StreamEncoder.step }, "steps: \(qualities)")
+for t in 0..<40 {   // gentle pictures that still change everywhere: the quality climbs
+    _ = send(e, picture { x, y in (UInt8((x + t) & 255), UInt8((y + t) & 255), 128) })
+}
+precondition(e.jpeg && e.quality == StreamEncoder.qualities.upperBound, "up: \(e.quality)")
+
+// Color noise: over 32768 bytes at 0.5, so those pictures go raw while the quality drops; it
+// fits lower down (stage 2: gray noise 29 KB at 0.4) and ends at the floor.
+e.reset(jpegAllowed: true)
+var kinds: [String] = []
+for t in 0..<14 { kinds.append(send(e, noise(t))) }
+precondition(e.jpeg && e.quality == StreamEncoder.qualities.lowerBound, "noise quality \(e.quality)")
+precondition(kinds[2] == "raw" && kinds.last == "jpeg", "noise: \(kinds)")
+
+// The board refused a JPEG: raw until the next stream.
+e.reset(jpegAllowed: true)
+_ = send(e, moving(0))
+_ = send(e, moving(1))
+precondition(send(e, moving(2)) == "jpeg")
+e.refuseJPEG()
+for t in 3..<6 { precondition(send(e, moving(t)) == "raw" && !e.jpeg) }
+
+// Every quality in the range gives the layout the board draws (the test checks the files).
+for q in stride(from: StreamEncoder.qualities.lowerBound, through: StreamEncoder.qualities.upperBound, by: StreamEncoder.step) {
+    let data = StreamEncoder.jpeg(moving(q).image, quality: Double(q) / 100)!
+    written += 1
+    try! data.write(to: outDir.appendingPathComponent(String(format: "%04d.jpg", written)))
+}
+print("stream encoder: OK (\(written) JPEGs)")

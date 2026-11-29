@@ -6,6 +6,15 @@ Python standard library only; copy the AIFaceStream class into your own app.
   python3 tools/stream_example.py --hold 30            # one picture, kept for 30 s by the lease
   ffmpeg -re -i movie.mp4 -vf "scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \\
          -pix_fmt rgb565le -f rawvideo - | python3 tools/stream_example.py --raw
+  ffmpeg -re -i movie.mp4 -vf "fps=30,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \\
+         -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
+
+--mjpeg (board firmware with JPEG, API version 2) is much faster for video: ~10 KB per picture
+instead of 115200 bytes. A YouTube video, with yt-dlp (its use is a gray area under YouTube's
+terms of service: only for videos you may watch this way):
+  ffmpeg -re -i "$(yt-dlp -g -f 'best[height<=480]' 'https://www.youtube.com/watch?v=…')" \\
+         -vf "fps=30,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \\
+         -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
 """
 import argparse
 import json
@@ -19,6 +28,8 @@ from pathlib import Path
 
 DISCOVERY = Path.home() / 'Library' / 'Application Support' / 'AI Face' / 'controller.json'
 SIZE, FRAME_BYTES = 240, 240 * 240 * 2
+JPEG_MAX = 32768   # largest JPEG the board takes (jpeg_max_bytes in /stream/info)
+SOI, EOI = b'\xff\xd8', b'\xff\xd9'
 
 
 class Busy(Exception):
@@ -39,10 +50,10 @@ class AIFaceStream:
         self.base = f"http://127.0.0.1:{info['port']}"   # not "localhost": the Host must match
         self.token = info['token']
 
-    def _call(self, method, path, body=None):
+    def _call(self, method, path, body=None, content_type='application/octet-stream'):
         if self.base is None:
             self._find()
-        headers = {'X-ESP-Token': self.token, 'Content-Type': 'application/octet-stream'}
+        headers = {'X-ESP-Token': self.token, 'Content-Type': content_type}
         if self.session:
             headers['X-Stream-Session'] = self.session
         req = urllib.request.Request(self.base + path, data=body, method=method, headers=headers)
@@ -72,6 +83,11 @@ class AIFaceStream:
     def frame(self, rgb565le):
         """Send one whole picture; returns False when the stream ended (swipe, timeout, ...)."""
         return bool(self._call('POST', '/stream/frame', rgb565le).get('streaming'))
+
+    def jpeg(self, data):
+        """Send one whole JPEG (baseline, 240x240, 4:2:0, at most JPEG_MAX bytes) when the
+        board takes them ("jpeg" in formats); returns False when the stream ended."""
+        return bool(self._call('POST', '/stream/frame', data, 'image/jpeg').get('streaming'))
 
     def keepalive(self):
         return bool(self._call('POST', '/stream/keepalive', b'').get('streaming'))
@@ -112,11 +128,61 @@ def latest_from_stdin(box, done):
     done.set()
 
 
+def jpegs(pipe):
+    """Whole JPEG pictures, SOI to EOI, from a byte stream of them one after the other (ffmpeg's
+    `-c:v mjpeg -f image2pipe` output). Cuts at the first EOI after each SOI: right for ffmpeg's
+    pictures, which carry no embedded thumbnail. Bytes outside a picture are skipped."""
+    buf = b''
+    while True:
+        chunk = pipe.read1(65536)   # what has arrived, without waiting for a full 64 KB
+        if not chunk:
+            return
+        buf += chunk
+        while True:
+            start = buf.find(SOI)
+            if start < 0:
+                buf = buf[-1:]   # might be the first byte of the next SOI
+                break
+            end = buf.find(EOI, start + 2)
+            if end < 0:
+                buf = buf[start:]
+                break
+            yield buf[start:end + 2]
+            buf = buf[end + 2:]
+
+
+def latest_jpeg_from_stdin(box, done):
+    """Like latest_from_stdin, for a stream of JPEG pictures."""
+    for picture in jpegs(sys.stdin.buffer):
+        box[0] = picture
+    done.set()
+
+
+def play(face, box, done, send):
+    """Send the newest picture in box[0] each time the last one was taken, until the input
+    ends (done) or the stream does. Nothing new: renew the lease now and then."""
+    sent, last = None, time.monotonic()
+    while not done.is_set() or box[0] is not sent:
+        frame = box[0]
+        if frame is None or frame is sent:
+            time.sleep(0.005)
+            if time.monotonic() - last > 1:
+                if not face.keepalive():
+                    return
+                last = time.monotonic()
+            continue
+        sent, last = frame, time.monotonic()
+        if not send(frame):
+            return
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--app', default='Stream example')
     parser.add_argument('--hold', type=float, help='show one picture for this many seconds')
     parser.add_argument('--raw', action='store_true', help='240x240 rgb565le frames from stdin')
+    parser.add_argument('--mjpeg', '--jpeg', action='store_true',
+                        help='240x240 baseline 4:2:0 JPEG pictures one after another from stdin (ffmpeg image2pipe)')
     parser.add_argument('--seconds', type=float, default=20, help='how long the demo runs')
     args = parser.parse_args()
 
@@ -125,9 +191,12 @@ def main():
     if not info['board'] or info['supported'] is False:
         sys.exit('No board, or its firmware is too old for streaming.')
     try:
-        face.start()
+        started = face.start()
     except Busy as busy:
         sys.exit(f'{busy.app} is streaming now; try again later.')
+    if args.mjpeg and 'jpeg' not in started.get('formats', []):
+        face.stop()
+        sys.exit('This board does not take JPEG pictures (firmware too old, or no memory for them): use --raw.')
     try:
         if args.hold:
             face.frame(ball_frame(0))
@@ -135,19 +204,22 @@ def main():
         if args.raw:
             box, done = [None], threading.Event()
             threading.Thread(target=latest_from_stdin, args=(box, done), daemon=True).start()
-            sent, last = None, time.monotonic()
-            while not done.is_set() or box[0] is not sent:
-                frame = box[0]
-                if frame is None or frame is sent:   # nothing new: renew the lease now and then
-                    time.sleep(0.005)
-                    if time.monotonic() - last > 1:
-                        if not face.keepalive():
-                            break
-                        last = time.monotonic()
-                    continue
-                sent, last = frame, time.monotonic()
-                if not face.frame(frame):
-                    break
+            play(face, box, done, face.frame)
+            face.stop()
+            return
+        if args.mjpeg:
+            box, done = [None], threading.Event()
+            threading.Thread(target=latest_jpeg_from_stdin, args=(box, done), daemon=True).start()
+            warned = [False]
+
+            def send(picture):
+                if len(picture) > JPEG_MAX:   # the board cannot take it: skip it, say so once
+                    if not warned[0]:
+                        print(f'Skipping pictures over {JPEG_MAX} bytes: raise ffmpeg -q:v.', file=sys.stderr)
+                        warned[0] = True
+                    return True
+                return face.jpeg(picture)
+            play(face, box, done, send)
             face.stop()
             return
         start = time.monotonic()

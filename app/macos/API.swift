@@ -98,8 +98,9 @@ final class API {
         }.resume()
     }
 
-    /// POST raw bytes (e.g. "stream/frame": one picture); `done(ok, reply)` on the main thread.
-    func postBytes(_ path: String, _ data: Data, timeout: TimeInterval = 10,
+    /// POST raw bytes (e.g. "stream/frame": one picture, "image/jpeg" for a JPEG); `done(ok, reply)`
+    /// on the main thread.
+    func postBytes(_ path: String, _ data: Data, contentType: String = "application/octet-stream", timeout: TimeInterval = 10,
                    done: @escaping (Bool, [String: Any]) -> Void) {
         guard ready, let u = url(path) else {
             done(false, ["message": L("AI Face is still starting. Try again in a moment.")])
@@ -108,7 +109,7 @@ final class API {
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue(token, forHTTPHeaderField: "X-ESP-Token")
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         req.httpBody = data
         URLSession.shared.dataTask(with: req) { body, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0

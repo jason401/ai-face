@@ -110,12 +110,25 @@ You may mix both in one stream, picture by picture.
   the screen.
 - A broken picture (one that passes the header check but cannot be decoded) is not drawn,
   or only its top part, and the stream goes on.
-- ffmpeg writes such JPEGs one after another to a pipe (the `--jpeg` client follows in
-  `tools/stream_example.py`):
-  `ffmpeg -re -i in.mp4 -vf "scale=240:240:force_original_aspect_ratio=increase,crop=240:240" -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe -`
-  Each picture starts with `FF D8` and ends with `FF D9`. `-pix_fmt yuvj420p` matters: for
-  RGB input (pictures, screen captures) ffmpeg otherwise writes 4:4:4. Raise `-q:v` (lower
-  quality) when pictures come out larger than 32768 bytes.
+- ffmpeg writes such JPEGs one after another to a pipe, and `tools/stream_example.py --mjpeg`
+  cuts them apart (each picture starts with `FF D8` and ends with `FF D9`) and sends the
+  newest one each time the board has taken the last:
+  ```
+  ffmpeg -re -i in.mp4 -vf "fps=30,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \
+         -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
+  ```
+  `-pix_fmt yuvj420p` matters: for RGB input (pictures, screen captures) ffmpeg otherwise
+  writes 4:4:4. Raise `-q:v` (lower quality) when pictures come out larger than 32768 bytes
+  (the example skips those and says so once).
+- A YouTube video, with [yt-dlp](https://github.com/yt-dlp/yt-dlp) giving ffmpeg the video's
+  address (`-f 'best[height<=480]'`: one file with picture and sound, so `-g` prints one
+  address). Downloading this way is a gray area under YouTube's terms of service: use it only
+  for videos you may watch like this.
+  ```
+  ffmpeg -re -i "$(yt-dlp -g -f 'best[height<=480]' 'https://www.youtube.com/watch?v=…')" \
+         -vf "fps=30,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \
+         -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
+  ```
 
 ## Who gets the board
 

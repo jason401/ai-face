@@ -424,6 +424,8 @@
 "Erase" = "지우기";
 "Streaming to the board" = "보드로 스트리밍 중";
 "Connecting to the board…" = "보드에 연결하는 중…";
+"raw tiles" = "raw 타일";
+"raw tiles · no JPEG" = "raw 타일 · JPEG 안 됨";
 "Draw" = "그리기";
 "Screen" = "화면";
 "Follow the mouse" = "마우스 따라가기";

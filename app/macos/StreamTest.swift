@@ -13,6 +13,7 @@ final class StreamCanvas {
     var cursor: CGPoint?               // board coordinates: top-left origin, 0-240
     var trail: [(CGPoint, CFTimeInterval)] = []
     var stats = ""
+    var format = ""                    // how pictures go now ("JPEG q0.55", "raw tiles")
     private var hue: CGFloat = 0
 
     init() {
@@ -43,7 +44,7 @@ final class StreamCanvas {
         let n = StreamCanvas.n, size = CGFloat(n), center = CGPoint(x: size / 2, y: size / 2)
         let paintImage = paint?.makeImage()
         trail.removeAll { t - $0.1 > 0.6 }
-        let trail = self.trail, cursor = self.cursor, stats = self.stats
+        let trail = self.trail, cursor = self.cursor, stats = self.stats, format = self.format
         return rgba.withUnsafeMutableBytes { buffer -> CGImage? in
             guard let ctx = CGContext(data: buffer.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
@@ -77,6 +78,9 @@ final class StreamCanvas {
             let small: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                                                         .foregroundColor: NSColor(white: 0.85, alpha: 1), .paragraphStyle: style]
             (stats as NSString).draw(in: CGRect(x: 30, y: 186, width: 180, height: 18), withAttributes: small)
+            let note: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+                                                       .foregroundColor: NSColor(white: 0.55, alpha: 1), .paragraphStyle: style]
+            (format as NSString).draw(in: CGRect(x: 50, y: 204, width: 140, height: 14), withAttributes: note)
             NSGraphicsContext.restoreGraphicsState()
             if let c = cursor {
                 // The classic arrow, tip at the mouse.
@@ -176,6 +180,7 @@ final class StreamPadView: NSView {
 
 /// The window: the pad, Start/Stop and Clear. Pictures go out one at a time: the next one
 /// only after the board took the last one, so the speed shown is what the board really shows.
+/// Each goes as raw tiles or as a JPEG, whichever suits how much changed (StreamEncoder).
 final class StreamTestWindow: NSObject, NSWindowDelegate {
     static let shared = StreamTestWindow()
     private var window: NSWindow?
@@ -191,6 +196,7 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
     private var sizeSlider: NSSlider?
     private var sizeValue: NSTextField?
     private let lens = ScreenLens()
+    private let encoder = StreamEncoder()
     private var screenMode: Bool { mode?.selectedSegment == 1 }
     private var timer: Timer?
     private var streaming = false, waiting = false
@@ -327,33 +333,48 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
             bytes = 0
             since = now
         }
-        let frame: Data?
+        canvas.format = streaming ? formatText : ""
+        let picture: (image: CGImage?, rgb565: Data)?
         if screenMode {
             lens.update()
-            if let image = lens.preview() { pad?.image = image }
-            frame = lens.rgb565()
-            if streaming, !canvas.stats.isEmpty { status?.stringValue = L("Streaming to the board") + " · " + canvas.stats }
+            let p = lens.picture()
+            if let p { pad?.image = p.image }
+            picture = p.map { ($0.image, $0.rgb565) }
         } else {
-            pad?.image = canvas.render(now)
-            frame = canvas.rgb565()
+            let image = canvas.render(now)
+            pad?.image = image
+            picture = (image, canvas.rgb565())
         }
-        guard streaming, !waiting, let frame else { return }
+        if streaming, canvas.stats != "…" { status?.stringValue = canvas.stats + " · " + formatText }
+        guard streaming, !waiting, let picture,
+              let send = encoder.next(picture.rgb565, image: { picture.image }) else { return }
         waiting = true
-        API.shared.postBytes("stream/frame", frame) { [weak self] ok, reply in
+        let jpeg = send.contentType == "image/jpeg"
+        API.shared.postBytes("stream/frame", send.body, contentType: send.contentType) { [weak self] ok, reply in
             guard let self else { return }
             self.waiting = false
             guard self.streaming else { return }
             if ok && (reply["streaming"] as? Bool) != false {
                 self.frames += 1
                 self.bytes += reply["bytes"] as? Int ?? 0
+            } else if !ok && jpeg && (reply["streaming"] as? Bool) == true {
+                self.encoder.refuseJPEG()   // no memory on the board for JPEG this stream: tiles from now on
             } else {
                 self.setStreaming(false, reply["message"] as? String)
             }
         }
     }
 
-    private func setStreaming(_ on: Bool, _ message: String? = nil) {
+    /// How pictures go now: "JPEG q0.55", "raw tiles", or "raw tiles · no JPEG" when the board
+    /// does not take JPEG (older firmware, or no memory for it this stream).
+    private var formatText: String {
+        if encoder.jpeg { return String(format: "JPEG q%.2f", Double(encoder.quality) / 100) }
+        return encoder.jpegAllowed ? L("raw tiles") : L("raw tiles · no JPEG")
+    }
+
+    private func setStreaming(_ on: Bool, _ message: String? = nil, jpeg: Bool = false) {
         streaming = on
+        encoder.reset(jpegAllowed: on && jpeg)
         button?.title = on ? L("Stop streaming") : L("Start streaming")
         status?.stringValue = message.flatMap { $0.isEmpty ? nil : $0 }
             ?? (on ? L("Streaming to the board") : L("Preview only: not streaming"))
@@ -373,7 +394,9 @@ final class StreamTestWindow: NSObject, NSWindowDelegate {
         status?.stringValue = L("Connecting to the board…")
         API.shared.postBytes("stream/start", Data()) { [weak self] ok, reply in
             self?.button?.isEnabled = true
-            self?.setStreaming(ok, ok ? nil : (reply["message"] as? String ?? L("Could not reach the AI Face server.")))
+            let formats = reply["formats"] as? [String] ?? []
+            self?.setStreaming(ok, ok ? nil : (reply["message"] as? String ?? L("Could not reach the AI Face server.")),
+                               jpeg: formats.contains("jpeg"))
         }
     }
 

@@ -134,7 +134,7 @@ Mac app (Swift):
 3. Firmware: `STREAM:CAPS`, `STREAM:J`, `STREAM:STATS`, receive path chosen in stage 1,
    strip decode + draw. Simulator tests.
 4. Server: JPEG frames, capability probe, API v2 doc, Python tests.
-5. App and tools: Swift JPEG + hybrid rule; `tools/stream_example.py --jpeg` with ffmpeg
+5. App and tools: Swift JPEG + hybrid rule; `tools/stream_example.py --mjpeg` with ffmpeg
    MJPEG input and latest-wins.
 6. On the board: flash, run the benchmarks, tune, record fps.
 7. 60 fps: decode and LCD write overlapped with `esp_lcd` DMA (stream screen only).
@@ -215,6 +215,20 @@ Mac app (Swift):
   warnings): flash 540,114 bytes (16%, was 461,610: the decoder and driver are now linked
   in), static RAM 57,636 bytes (17%, was 56,740). Free heap with streaming on: to be read
   with `MEM` in stage 6.
+- **Stage 5 app (2026-11-29).** `app/macos/StreamEncoder.swift`, used by the Streaming test
+  window in both modes. The changed share is counted like the server: visible 16×16 tiles
+  (201) whose RGB565 rows differ (`memcmp`) from the last picture *sent* (its RGB565, not the
+  JPEG's decode). JPEG after 2 pictures in a row > 40%, raw after 15 in a row < 10% (start
+  values above). JPEG only when `formats` of the `/stream/start` reply has `"jpeg"`; a 400 on
+  a JPEG while the stream goes on (`ERR MEMORY`, a picture the server refuses) turns JPEG off
+  until the next start. Quality in steps of 0.05 between 0.3 and 0.85, starting at 0.5 (the
+  contract's value; the TODO said 0.6, which stage 2 measured at 15 KB): down when a picture
+  is over 12 KB, up when it is under 9.6 KB (a 20% band so it does not swing every picture).
+  Checked on this Mac: ImageIO writes baseline 4:2:0 with DRI up to quality 0.9 and 4:4:4 at
+  1.0, with no ICC profile (~140 bytes of APP1/APP13 metadata). A JPEG over 32768 bytes goes
+  as raw that picture. In JPEG mode a picture with no changed tile is not sent. The window's
+  status line shows e.g. `24 fps · 280 KB/s · JPEG q0.55` or `raw tiles · no JPEG`. Capture
+  and timer stay at 30 fps (60 fps is stage 7).
 - One loop task keeps decoding and drawing; "background receive" is the USB interrupt
   filling a receive buffer (≥ 40 KB, enough for one waiting frame). No second task that
   parses commands (photo upload commands read their payload inside the command handler).
