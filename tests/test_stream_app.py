@@ -25,7 +25,8 @@ from aiface import moods as face_modes  # noqa: E402
 from aiface import server, stream  # noqa: E402
 from aiface.board import Device  # noqa: E402
 import stream_example  # noqa: E402
-from test_stream import FakeBoard  # noqa: E402
+import test_stream  # noqa: E402
+from test_stream import FakeBoard, jpeg, picture  # noqa: E402
 
 ARCH = os.uname().machine
 
@@ -89,6 +90,111 @@ class VideoPlayerChecks(unittest.TestCase):
                 with self.subTest(f.name):
                     self.assertLessEqual(len(data), stream.JPEG_MAX)
                     self.assertEqual(stream.jpeg_info(data)['sampling'], '4:2:0')
+
+
+@unittest.skipUnless(shutil.which('xcrun'), 'needs Xcode command line tools')
+class VideoStreamChecks(unittest.TestCase):
+    def test_swift_video_stream_controller(self):
+        """app/macos/VideoStream.swift against a fake server and player (tools/tests/video_stream_check)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'video_stream_check'
+            built = subprocess.run([
+                'xcrun', 'swiftc', '-swift-version', '5', '-Onone', '-target', f'{ARCH}-apple-macos13.0',
+                '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
+                '-framework', 'CoreImage', '-framework', 'CoreGraphics', '-o', str(binary),
+                *(str(ROOT / 'app/macos' / name) for name in ('API.swift', 'StreamEncoder.swift', 'VideoPlayer.swift',
+                                                               'VideoStream.swift')),
+                str(ROOT / 'tools/tests/video_stream_check/main.swift'),
+            ], capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('video stream: OK', run.stdout)
+
+
+class VideoSessionServerTests(unittest.TestCase):
+    """The requests VideoStream.swift makes, against the real server and a fake board: its own
+    session next to the Streaming test window's session-less requests."""
+    setUp, tearDown = test_stream.StreamDeviceTests.setUp, test_stream.StreamDeviceTests.tearDown
+    APP = 'AI Face Video'   # VideoStreamController.app
+
+    def request(self, path, body=b'', session=None, kind=None):
+        headers = {'Content-Length': str(len(body))}
+        if session:
+            headers['X-Stream-Session'] = session
+        if kind:
+            headers['Content-Type'] = kind
+        return server.stream_request(self.device, path, headers, io.BytesIO(body).read)
+
+    def start(self, app=APP):
+        body = b'{}' if app is None else ('{"app": "%s", "lease": 5}' % app).encode()
+        return self.request('/stream/start', body)
+
+    def test_old_session_requests_never_touch_a_newer_stream(self):
+        board = FakeBoard(self.master)
+        status, first = self.start()
+        self.assertEqual((status, first['formats']), (200, ['rgb565le', 'jpeg']))
+        s1 = first['session']
+        self.assertEqual(self.request('/stream/frame', jpeg(), s1, 'image/jpeg')[0], 200)
+        # A new file: stop(S1), then a new start, as the controller orders them.
+        self.assertEqual(self.request('/stream/stop', session=s1)[0], 200)
+        self.assertFalse(board.on)
+        s2 = self.start()[1]['session']
+        self.assertNotEqual(s1, s2)
+        # S1's late frame, keepalive and stop: refused, and the board keeps S2's stream.
+        for path, body, kind in (('/stream/frame', jpeg(), 'image/jpeg'), ('/stream/frame', picture(0x07E0), None),
+                                 ('/stream/keepalive', b'', None), ('/stream/stop', b'', None)):
+            status, r = self.request(path, body, s1, kind)
+            self.assertEqual((status, r['busy_by']), (409, self.APP), path)
+        self.assertTrue(self.device.streaming and board.on and self.device.stream_session == s2)
+        self.assertEqual(self.request('/stream/keepalive', session=s2), (200, {'streaming': True, 'message': self.device.message}))
+
+    def test_streaming_test_window_takes_over_and_video_comes_back(self):
+        board = FakeBoard(self.master)
+        s1 = self.start()[1]['session']
+        self.assertEqual(self.start(None)[0], 200)                 # the window: no app, no session
+        status, r = self.request('/stream/keepalive', session=s1)  # the paused video's next keepalive
+        self.assertEqual((status, r['busy_by'], r['streaming']), (409, 'AI Face', False))
+        status, r = self.request('/stream/stop', session=s1)       # a late stop cannot end the window
+        self.assertEqual(status, 409)
+        self.assertTrue(self.device.streaming and self.device.stream_app == 'AI Face' and board.on)
+        status, r = self.start()                                   # the user presses Play meanwhile
+        self.assertEqual((status, r['busy_by']), (409, 'AI Face'))
+        self.assertEqual(self.request('/stream/stop')[0], 200)     # the window stops (no session)
+        status, r = self.start()                                   # a new session when the user starts
+        self.assertEqual(status, 200)
+        self.assertNotEqual(r['session'], s1)
+        self.assertEqual(self.request('/stream/stop')[0], 409)     # the window's stop leaves the video alone
+        self.assertTrue(self.device.streaming)
+
+    def test_swipe_ends_the_session_and_stop_lets_another_app_start(self):
+        board = FakeBoard(self.master)
+        s1 = self.start()[1]['session']
+        self.device.stream_left()                                  # the board left the stream screen
+        status, r = self.request('/stream/frame', jpeg(), s1, 'image/jpeg')
+        self.assertEqual((status, r['streaming']), (200, False))
+        s2 = self.start()[1]['session']
+        self.assertEqual(self.request('/stream/stop', session=s2)[0], 200)
+        status, r = self.start('Cats in Menubar')                  # Stop: another stream may start
+        self.assertEqual((status, r['app']), (200, 'Cats in Menubar'))
+        status, r = self.start()                                   # and the video now gets busy_by
+        self.assertEqual((status, r['busy_by']), (409, 'Cats in Menubar'))
+        self.assertTrue(board.on)
+
+    def test_pause_longer_than_the_lease_is_held_by_keepalives(self):
+        board = FakeBoard(self.master)
+        s = self.start()[1]['session']
+        self.assertEqual(self.request('/stream/frame', jpeg(), s, 'image/jpeg')[0], 200)
+        now = time.monotonic()
+        for k in range(1, 9):   # 12 s of pause, a keepalive each 1.5 s, lease 5 s
+            with patch('aiface.board.time.monotonic', return_value=now + 1.5 * k):
+                self.assertEqual(self.request('/stream/keepalive', session=s)[1]['streaming'], True)
+                self.device.stream_tick()
+        self.assertTrue(self.device.streaming and board.on)
+        self.assertEqual(board.jpegs, [jpeg()])   # nothing new drawn: the board keeps the last frame
+        with patch('aiface.board.time.monotonic', return_value=now + 1.5 * 8 + 5.1):
+            self.device.stream_tick()             # without keepalives the lease ends it
+        self.assertFalse(self.device.streaming)
 
 
 class Trickle(io.RawIOBase):

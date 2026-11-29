@@ -1,0 +1,396 @@
+// Headless checks of app/macos/VideoStream.swift (tests/test_stream_app.py), without a server,
+// board or video file: a fake transport that answers like core/aiface/board.py (sessions, 409
+// busy_by, streaming: false after a swipe) and can hold any reply back, and a fake player.
+// Checks that late replies, frames and stops of an earlier playback never reach a newer one,
+// that only the newest frame goes and one at a time, that a long pause is held by keepalives
+// with Fit/Fill sent once, and the recovery rules for lost, bad_jpeg and jpeg_off.
+import CoreGraphics
+import Foundation
+
+func fail(_ message: String) -> Never {
+    fputs("FAIL: \(message)\n", stderr)
+    exit(1)
+}
+
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if !condition() { fail(message) }
+}
+
+/// Turns the main run loop until `condition` holds (or fails after `timeout`).
+func spin(until condition: () -> Bool, timeout: TimeInterval = 3, _ what: String) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+        if Date() > deadline { fail("timed out waiting for \(what)") }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+    }
+}
+
+func spin(for seconds: TimeInterval) {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+}
+
+// MARK: - Fakes
+
+final class FakeTransport: VideoStreamTransport {
+    final class Request {
+        let path: String, session: String?, body: Data, contentType: String
+        let done: (Bool, [String: Any]) -> Void
+        var answered = false
+        init(_ path: String, _ session: String?, _ body: Data, _ contentType: String, _ done: @escaping (Bool, [String: Any]) -> Void) {
+            self.path = path; self.session = session; self.body = body; self.contentType = contentType; self.done = done
+        }
+    }
+    var log: [Request] = []
+    var hold: Set<String> = []                       // paths whose replies wait for answer()
+    var frameScript: [(Bool, [String: Any])] = []     // replies for the next frames, before the server's
+    var formats = ["rgb565le", "jpeg"]
+    var owner: (app: String, session: String?)?       // who streams on the "server"
+    var stoppedNow: [String] = []
+    private var sessions = 0
+
+    func start(app: String, lease: Double, done: @escaping (Bool, [String: Any]) -> Void) {
+        record(Request("stream/start", nil, Data(), "application/json", done))
+    }
+
+    func send(_ path: String, session: String, body: Data, contentType: String, done: @escaping (Bool, [String: Any]) -> Void) {
+        record(Request(path, session, body, contentType, done))
+    }
+
+    func stopNow(session: String, timeout: TimeInterval) { stoppedNow.append(session) }
+
+    private func record(_ r: Request) {
+        log.append(r)
+        if !hold.contains(r.path) { answer(r) }
+    }
+
+    /// The reply board.py would give now (or the next scripted frame reply), delivered later on main.
+    func answer(_ r: Request, _ forced: (Bool, [String: Any])? = nil) {
+        check(!r.answered, "a request answered twice")
+        r.answered = true
+        let reply = forced ?? serve(r)
+        DispatchQueue.main.async { r.done(reply.0, reply.1) }
+    }
+
+    private func serve(_ r: Request) -> (Bool, [String: Any]) {
+        switch r.path {
+        case "stream/start":
+            if let o = owner, o.app != VideoStreamController.app {
+                return (false, ["streaming": false, "busy_by": o.app, "message": "\(o.app) is streaming to the board."])
+            }
+            sessions += 1
+            let s = "S\(sessions)"
+            owner = (VideoStreamController.app, s)
+            return (true, ["streaming": true, "session": s, "formats": formats])
+        case "stream/stop":
+            guard let o = owner else { return (true, ["streaming": false]) }
+            if o.session != r.session { return (false, ["streaming": false, "busy_by": o.app]) }
+            owner = nil
+            return (true, ["streaming": false])
+        default:
+            if r.path == "stream/frame" && !frameScript.isEmpty { return frameScript.removeFirst() }
+            guard let o = owner else { return (true, ["streaming": false]) }
+            if o.session != r.session { return (false, ["streaming": false, "busy_by": o.app]) }
+            return (true, ["streaming": true, "bytes": r.body.count])
+        }
+    }
+
+    var waiting: [Request] { log.filter { !$0.answered } }
+    func requests(_ path: String) -> [Request] { log.filter { $0.path == path } }
+}
+
+final class FakeSource: VideoFrameSource {
+    var onFrame: ((VideoFrame) -> Void)?
+    var onEnd: ((URL) -> Void)?
+    var onError: ((VideoPlayerError) -> Void)?
+    var opened: (URL, Bool)?
+    var paused = false, stopped = false, resumed = 0
+    var lastFrame: VideoFrame?
+    private let queue = DispatchQueue(label: "fake player")
+    var scaleMode: VideoScaleMode = .fit {
+        didSet {   // as LocalVideoPlayer: a paused player renders its held frame once in the new mode
+            if paused && oldValue != scaleMode, let f = lastFrame { emit(frame(f.sequence + 100, mode: scaleMode)) }
+        }
+    }
+
+    func open(_ url: URL, autoPlay: Bool) { opened = (url, autoPlay); paused = !autoPlay }
+    func pause() { paused = true }
+    func resume() { paused = false; resumed += 1 }
+    func stop() { stopped = true }
+
+    /// A frame from the player's queue, as LocalVideoPlayer delivers them.
+    func emit(_ f: VideoFrame) {
+        lastFrame = f
+        let callback = onFrame
+        queue.async { callback?(f) }
+    }
+    func end(_ url: URL) { let cb = onEnd; queue.async { cb?(url) } }
+}
+
+/// A 240x240 frame of one color (noise-free; `seq` sets the color so each one differs).
+func frame(_ seq: UInt64, mode: VideoScaleMode = .fit) -> VideoFrame {
+    let n = StreamEncoder.n
+    let r = UInt8(truncatingIfNeeded: seq &* 53), g = UInt8(truncatingIfNeeded: seq &* 97), b = UInt8(truncatingIfNeeded: seq &* 31)
+    let ctx = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.setFillColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: n, height: n))
+    let v = (UInt16(r) >> 3) << 11 | (UInt16(g) >> 2) << 5 | UInt16(b) >> 3
+    var rgb = Data(count: n * n * 2)
+    rgb.withUnsafeMutableBytes { p in
+        for i in 0..<(n * n) { p[i * 2] = UInt8(v & 255); p[i * 2 + 1] = UInt8(v >> 8) }
+    }
+    return VideoFrame(image: ctx.makeImage()!, rgb565: rgb, presentationTime: .zero, scaleMode: mode, sequence: seq)
+}
+
+let fileA = URL(fileURLWithPath: "/tmp/a.mp4"), fileB = URL(fileURLWithPath: "/tmp/b.mp4")
+
+struct Rig {
+    let transport = FakeTransport()
+    var sources: [FakeSource] { box.sources }
+    let box = SourceBox()
+    let controller: VideoStreamController
+    init(keepaliveAfter: TimeInterval = 10, tick: TimeInterval = 0.02) {
+        let box = self.box
+        controller = VideoStreamController(transport: transport, makeSource: { box.make() },
+                                           keepaliveAfter: keepaliveAfter, tick: tick)
+    }
+    var source: FakeSource { sources.last! }
+    func playing(_ url: URL) -> Bool { controller.state == .playing(url) }
+}
+
+final class SourceBox {
+    var sources: [FakeSource] = []
+    func make() -> VideoFrameSource { let s = FakeSource(); sources.append(s); return s }
+}
+
+// MARK: - Checks
+
+// Only the newest frame goes, one at a time, while a frame's reply is slow.
+do {
+    let rig = Rig()
+    rig.transport.formats = ["rgb565le"]   // raw: each body is the frame itself
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    check(rig.transport.requests("stream/start").count == 1, "one start")
+    check(rig.source.opened?.0 == fileA && rig.source.opened?.1 == true, "player opened, playing")
+    check(!rig.controller.fullRateTarget, "a raw-only board is not a 30 fps target")
+    rig.transport.hold = ["stream/frame"]
+    rig.source.emit(frame(1))
+    spin(until: { rig.transport.requests("stream/frame").count == 1 }, "first frame")
+    for k in 2...5 { rig.source.emit(frame(UInt64(k))) }
+    spin(for: 0.1)
+    check(rig.transport.requests("stream/frame").count == 1, "a second frame went while one was out")
+    check(rig.transport.requests("stream/frame")[0].session == "S1", "frame without its session")
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { rig.transport.requests("stream/frame").count == 2 }, "next frame")
+    check(rig.transport.requests("stream/frame")[1].body == frame(5).rgb565, "not the newest frame after the slow one")
+    check(rig.controller.framesDropped == 3, "dropped \(rig.controller.framesDropped), wanted 3")
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { rig.controller.framesSent == 2 }, "both counted")
+    rig.controller.stop()
+}
+
+// A slow frame reply, player frame and stop of the first playback do not reach the second.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start A")
+    let first = rig.source
+    rig.transport.hold = ["stream/frame", "stream/stop"]
+    first.emit(frame(1))
+    spin(until: { rig.transport.requests("stream/frame").count == 1 }, "frame of A")
+    let slowFrame = rig.transport.waiting[0]
+    rig.controller.play(fileB)   // a new file: stop(S1), then start, in this order
+    check(first.stopped && first.onFrame == nil, "the first player was not stopped")
+    check(rig.transport.requests("stream/stop").map(\.session) == ["S1"], "stop of A")
+    spin(for: 0.05)
+    check(rig.transport.requests("stream/start").count == 1, "the new start went before the old stop was answered")
+    rig.transport.hold = ["stream/frame"]
+    rig.transport.answer(rig.transport.requests("stream/stop")[0])
+    spin(until: { rig.playing(fileB) }, "start B")
+    let order = rig.transport.log.map(\.path)
+    check(order.lastIndex(of: "stream/stop")! < order.lastIndex(of: "stream/start")!, "start before the old stop")
+    check(rig.sources.count == 2 && rig.source !== first, "a new player per playback")
+    rig.transport.answer(slowFrame, (true, ["streaming": false, "bytes": 0]))   // A's frame answers at last
+    first.emit(frame(9))                                                       // and A's player had one more
+    spin(for: 0.1)
+    check(rig.playing(fileB), "a late reply of A ended B: \(rig.controller.state)")
+    check(rig.transport.requests("stream/frame").count == 1, "A's late frame went in B's session")
+    rig.source.emit(frame(2))
+    spin(until: { rig.transport.requests("stream/frame").count == 2 }, "frame of B")
+    check(rig.transport.requests("stream/frame")[1].session == "S2", "B's frame without B's session")
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { rig.controller.framesSent == 1 }, "B's frame counted (A's never)")
+    rig.controller.stop()
+    spin(until: { rig.transport.owner == nil }, "board back after Stop")
+}
+
+// Stopping while the start is out: the session that comes back is stopped, no player opens.
+do {
+    let rig = Rig()
+    rig.transport.hold = ["stream/start"]
+    rig.controller.play(fileA)
+    rig.controller.stop()
+    check(rig.controller.state == .finished(fileA, .stopped), "not stopped")
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { rig.transport.requests("stream/stop").count == 1 }, "stop of the late session")
+    check(rig.transport.requests("stream/stop")[0].session == "S1", "late session not stopped")
+    check(rig.sources.isEmpty, "a player opened after Stop")
+    spin(until: { rig.transport.owner == nil }, "board back")
+}
+
+// A swipe (or unplugging) ends the playback without a stop; the next one starts a new session.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    rig.transport.owner = nil   // the board left the stream screen
+    rig.source.emit(frame(1))
+    spin(until: { rig.controller.state == .finished(fileA, .boardLeft) }, "board left")
+    check(rig.source.stopped, "player still running after a swipe")
+    let count = rig.transport.log.count
+    rig.source.emit(frame(2))
+    spin(for: 0.1)
+    check(rig.transport.log.count == count, "requests after the playback ended")
+    check(rig.transport.requests("stream/stop").isEmpty, "a stop for a stream the board ended")
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start again")
+    check(rig.transport.requests("stream/start").count == 2 && rig.transport.owner?.session == "S2", "new session")
+    rig.controller.stop()
+}
+
+// The Streaming test window takes over during a pause: the playback ends on the next keepalive
+// (409 busy_by) without a stop, which could not stop the window anyway.
+do {
+    let rig = Rig(keepaliveAfter: 0.05)
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    rig.controller.pause()
+    rig.transport.owner = ("AI Face", nil)
+    spin(until: { rig.controller.state == .finished(fileA, .takenOver("AI Face")) }, "taken over")
+    check(rig.transport.requests("stream/stop").isEmpty, "a stop after the window took over")
+    check(rig.source.stopped, "player still running")
+    rig.controller.play(fileB)
+    spin(until: { rig.controller.state == .finished(fileB, .busy("AI Face")) }, "busy while the window streams")
+    check(rig.controller.message == "AI Face is streaming to the board.", "busy_by message: \(rig.controller.message ?? "nil")")
+    check(rig.sources.count == 1, "a player opened while busy")
+    rig.transport.owner = nil   // the window stopped
+    rig.controller.play(fileB)
+    spin(until: { rig.playing(fileB) }, "start after the window stopped")
+    rig.controller.stop()
+}
+
+// A pause longer than the lease: keepalives only, Fit/Fill sends the held frame once, Resume
+// goes on with the same player.
+do {
+    let rig = Rig(keepaliveAfter: 0.05)
+    rig.transport.formats = ["rgb565le"]
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    let player = rig.source
+    player.emit(frame(1))
+    spin(until: { rig.controller.framesSent == 1 }, "a frame")
+    rig.controller.pause()
+    check(player.paused && rig.controller.state == .paused(fileA), "not paused")
+    let frames = rig.transport.requests("stream/frame").count
+    spin(for: 0.6)   // the fake's lease would be long over without keepalives
+    let keepalives = rig.transport.requests("stream/keepalive")
+    check(keepalives.count >= 5, "only \(keepalives.count) keepalives in a long pause")
+    check(keepalives.allSatisfy { $0.session == "S1" }, "keepalive without its session")
+    check(rig.transport.requests("stream/frame").count == frames, "frames went while paused")
+    rig.controller.setScaleMode(.fill)
+    spin(until: { rig.transport.requests("stream/frame").count == frames + 1 }, "the held frame in Fill")
+    spin(for: 0.2)
+    check(rig.transport.requests("stream/frame").count == frames + 1, "Fill sent more than once")
+    check(rig.controller.state == .paused(fileA), "Fill ended the pause")
+    rig.controller.resume()
+    check(player.resumed == 1 && rig.sources.count == 1 && rig.playing(fileA), "resume did not go on with the same player")
+    // A held frame lost on the line while paused goes again, whole.
+    rig.controller.pause()
+    rig.transport.frameScript = [(true, ["streaming": true, "bytes": 0, "lost": true])]
+    rig.controller.setScaleMode(.fit)
+    spin(until: { rig.transport.requests("stream/frame").count == frames + 3 }, "the lost held frame again")
+    let last2 = rig.transport.requests("stream/frame").suffix(2).map(\.body)
+    check(last2[0] == last2[1], "the resend was not the held frame")
+    rig.controller.stop()
+    check(rig.transport.requests("stream/stop").last?.session == "S1", "stop with its session")
+    let after = rig.transport.log.count
+    spin(for: 0.2)
+    check(rig.transport.log.count == after, "keepalives after Stop")
+}
+
+// JPEG: bad_jpeg once goes on, jpeg_off goes raw, lost goes on; the encoder runs off the main thread.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    check(rig.controller.fullRateTarget, "a JPEG board is a 30 fps target")
+    var k: UInt64 = 1
+    func next() {
+        let before = rig.transport.requests("stream/frame").count
+        rig.source.emit(frame(k)); k += 1
+        spin(until: { rig.transport.requests("stream/frame").count == before + 1 && rig.transport.waiting.isEmpty }, "frame \(k)")
+        spin(for: 0.02)
+    }
+    for _ in 0..<3 { next() }
+    check(rig.transport.requests("stream/frame").last?.contentType == "image/jpeg", "no JPEG while everything changes")
+    rig.transport.frameScript = [(false, ["streaming": true, "reason": "bad_jpeg", "message": "bad"])]
+    next()
+    next()
+    check(rig.playing(fileA) && rig.controller.jpeg, "one bad_jpeg ended JPEG or the playback")
+    check(rig.transport.requests("stream/frame").last?.contentType == "image/jpeg", "JPEG stopped after one bad_jpeg")
+    rig.transport.frameScript = [(true, ["streaming": true, "bytes": 0, "lost": true])]
+    next()
+    check(rig.playing(fileA), "a lost frame ended the playback")
+    rig.transport.frameScript = [(false, ["streaming": true, "reason": "jpeg_off", "message": "no JPEG"])]
+    next()
+    spin(until: { !rig.controller.jpeg }, "jpeg_off seen")
+    next()
+    check(rig.transport.requests("stream/frame").last?.contentType == "application/octet-stream", "JPEG after jpeg_off")
+    check(rig.playing(fileA) && !rig.controller.fullRateTarget, "jpeg_off: raw, playing, not a 30 fps target")
+    rig.controller.stop()
+}
+
+// Three bad_jpeg in a row: raw from then on (StreamEncoder.maxRefused), the playback goes on.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    var k: UInt64 = 1, refusals = 0
+    for _ in 0..<12 {
+        let before = rig.transport.requests("stream/frame").count
+        if rig.transport.requests("stream/frame").last?.contentType == "image/jpeg" && refusals < 3 {
+            rig.transport.frameScript = [(false, ["streaming": true, "reason": "bad_jpeg"])]   // the next one is JPEG too
+            refusals += 1
+        }
+        rig.source.emit(frame(k)); k += 1
+        spin(until: { rig.transport.requests("stream/frame").count == before + 1 && rig.transport.waiting.isEmpty }, "frame (3 bad_jpeg loop)")
+        spin(for: 0.02)
+    }
+    check(!rig.controller.jpeg && rig.playing(fileA), "three bad_jpeg did not go raw")
+    rig.controller.stop()
+}
+
+// End of file and errors give the board back; a failed request too.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start")
+    rig.source.end(fileA)
+    spin(until: { rig.controller.state == .finished(fileA, .ended) }, "EOF")
+    check(rig.transport.requests("stream/stop").map(\.session) == ["S1"], "EOF did not stop the session")
+    rig.controller.play(fileB)
+    spin(until: { rig.playing(fileB) }, "start B")
+    rig.transport.frameScript = [(false, ["message": "Could not connect to the server."])]
+    rig.source.emit(frame(1))
+    spin(until: { rig.controller.state == .finished(fileB, .failed("Could not connect to the server.")) }, "network error")
+    check(rig.transport.requests("stream/stop").last?.session == "S2", "error did not stop the session")
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start C")
+    rig.controller.shutdown()   // the app quits
+    check(rig.transport.stoppedNow == ["S3"] && rig.controller.state == .finished(fileA, .stopped), "quit did not stop at once")
+    check(rig.transport.requests("stream/stop").last?.session != "S3", "quit stopped twice")
+}
+
+print("video stream: OK")

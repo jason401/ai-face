@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        VideoStreamController.shared.shutdown()   // the board back before the server goes
         if let task = server, task.isRunning {
             task.terminationHandler = nil
             task.terminate()

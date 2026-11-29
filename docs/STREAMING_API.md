@@ -145,6 +145,10 @@ You may mix both in one stream, picture by picture.
 - The same app name starting again takes over its own stream (e.g. after it restarted).
 - AI Face's own Streaming test window is the user's and always takes over. Nobody takes the
   board from it.
+- AI Face's own video player streams like any other app, as `"AI Face Video"` with a session
+  (`app/macos/VideoStream.swift`): a paused video keeps its last frame on the board with
+  `/stream/keepalive`, Stop gives the board back, and the Streaming test window takes over
+  from it like from any app (the video then ends; Play starts a new session).
 - Faces an AI sets while an app streams show in the menu bar at once and on the board when
   it is back on the face screen.
 - AI Face does not install an update while an app streams.

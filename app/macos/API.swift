@@ -76,7 +76,8 @@ final class API {
     }
 
     /// POST a JSON body to another route (e.g. "folders"); `done(ok, reply)` on the main thread.
-    func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60,
+    /// `headers`: more request headers (e.g. X-Stream-Session).
+    func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60, headers: [String: String] = [:],
               done: @escaping (Bool, [String: Any]) -> Void) {
         guard ready, let u = url(path) else {
             done(false, ["message": L("AI Face is still starting. Try again in a moment.")])
@@ -86,6 +87,7 @@ final class API {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(token, forHTTPHeaderField: "X-ESP-Token")
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
         URLSession.shared.dataTask(with: req) { data, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -99,9 +101,9 @@ final class API {
     }
 
     /// POST raw bytes (e.g. "stream/frame": one picture, "image/jpeg" for a JPEG); `done(ok, reply)`
-    /// on the main thread.
+    /// on the main thread. `headers`: more request headers (e.g. X-Stream-Session).
     func postBytes(_ path: String, _ data: Data, contentType: String = "application/octet-stream", timeout: TimeInterval = 10,
-                   done: @escaping (Bool, [String: Any]) -> Void) {
+                   headers: [String: String] = [:], done: @escaping (Bool, [String: Any]) -> Void) {
         guard ready, let u = url(path) else {
             done(false, ["message": L("AI Face is still starting. Try again in a moment.")])
             return
@@ -110,6 +112,7 @@ final class API {
         req.httpMethod = "POST"
         req.setValue(token, forHTTPHeaderField: "X-ESP-Token")
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         req.httpBody = data
         URLSession.shared.dataTask(with: req) { body, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -120,6 +123,26 @@ final class API {
             if code == 0 { reply["message"] = err?.localizedDescription ?? L("Could not reach the AI Face server.") }
             DispatchQueue.main.async { done(code == 200, reply) }
         }.resume()
+    }
+
+    /// POST an empty body and wait at most `timeout` for the reply, off the main queue's run loop
+    /// (for the app quitting, when `done` blocks would never run). Whether it answered 200.
+    @discardableResult
+    func postWaiting(_ path: String, timeout: TimeInterval, headers: [String: String] = [:]) -> Bool {
+        guard ready, let u = url(path) else { return false }
+        var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue(token, forHTTPHeaderField: "X-ESP-Token")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        req.httpBody = Data()
+        let answered = DispatchSemaphore(value: 0)
+        var ok = false
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            ok = (resp as? HTTPURLResponse)?.statusCode == 200
+            answered.signal()
+        }.resume()
+        return answered.wait(timeout: .now() + timeout) == .success && ok
     }
 
     /// Adds an original picture to the photo library (POST /library).
