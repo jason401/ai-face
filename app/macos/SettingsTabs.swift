@@ -330,6 +330,14 @@ struct AITab: View {
         return (String(format: L("%d of %d on"), shown, store.mailAccounts.count), shown > 0)
     }
 
+    private var messagesSummary: (String, Bool) {
+        if store.messagesAccess != "allowed" { return (store.messagesAccessText, false) }
+        if !store.messagesOn { return (L("Off"), false) }
+        if store.messagesChats.isEmpty { return (L("Allowed"), true) }
+        let shown = store.messagesChats.filter { $0.shown }.count
+        return (String(format: L("%d of %d chats"), shown, store.messagesChats.count), shown > 0)
+    }
+
     private var awakeSummary: (String, Bool) {
         if !store.awakeReady { return (L("Not set up"), false) }
         if !store.awakeAIOn { return (L("Off"), false) }
@@ -355,6 +363,7 @@ struct AITab: View {
         let foldersInfo = foldersSummary
         let calInfo = calendarSummary
         let mailInfo = mailSummary
+        let messagesInfo = messagesSummary
         let awakeInfo = awakeSummary
         let transcribeInfo = transcribeSummary
 
@@ -409,6 +418,16 @@ struct AITab: View {
                     switchHelp: L("Off: no AI can read mail. Your choices below are kept for when you turn it back on."),
                     active: store.activeAIDetail == .mail
                 ) { store.openAIDetail?(.mail) }
+                Divider()
+                AIFeatureRow(
+                    title: L("Messages"),
+                    subtitle: messagesInfo.0,
+                    ok: messagesInfo.1,
+                    switchTitle: L("Messages") + " · " + L("AI access"),
+                    isOn: Binding(get: { store.messagesOn }, set: { store.setMessages(["on": $0]) }),
+                    switchHelp: L("Off: no AI can read messages. Your choices below are kept for when you turn it back on."),
+                    active: store.activeAIDetail == .messages
+                ) { store.openAIDetail?(.messages) }
                 if store.awakeSupported {
                     Divider()
                     AIFeatureRow(
@@ -454,7 +473,7 @@ struct AITab: View {
                     .textSelection(.enabled)
             }
         }
-        .onAppear { store.loadCalendar(); store.loadMail(); store.loadFolders(); store.loadTranscripts() }
+        .onAppear { store.loadCalendar(); store.loadMail(); store.loadMessages(); store.loadFolders(); store.loadTranscripts() }
     }
 }
 
@@ -703,6 +722,7 @@ struct AIDetailWindowView: View {
             case .sharedFolders: SharedFoldersDetailView(store: store)
             case .calendar: CalendarDetailView(store: store)
             case .mail: MailDetailView(store: store)
+            case .messages: MessagesDetailView(store: store)
             case .keepAwake: KeepAwakeDetailView(store: store)
             case .transcribe: TranscribeDetailView(store: store)
             }
@@ -963,6 +983,97 @@ struct MailDetailView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+struct MessagesDetailView: View {
+    @ObservedObject var store: SettingsStore
+
+    private var contactsButton: String? {
+        switch store.messagesContacts {
+        case "not_determined": return L("Allow…")
+        case "denied": return L("Open System Settings")
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        SettingsPage {
+            SettingsCard(title: L("AI access")) {
+                accessStatusRow(store.messagesAccessText, ok: store.messagesAccess == "allowed",
+                                button: store.messagesAccess == "allowed" || store.messagesAccess == "missing" ? nil : L("Open System Settings"),
+                                title: L("Full Disk Access")) { store.openFullDiskAccess() }
+                    .help(L("macOS lets only you give Full Disk Access: System Settings → Privacy & Security → Full Disk Access → AI Face. AI Face checks again when you come back."))
+                Divider()
+                accessStatusRow(store.messagesContactsText, ok: store.messagesContacts == "allowed", busy: store.messagesAsking,
+                                button: contactsButton, title: L("Contacts")) { store.requestMessagesContacts() }
+                SettingsNote(text: L("Contacts only turn numbers into names. Phone numbers and email addresses never reach the AIs."), lines: 2)
+                Divider()
+                SettingsRow(title: L("AI access")) {
+                    SettingsSwitch(title: L("AI access"), isOn: Binding(get: { store.messagesOn }, set: { store.setMessages(["on": $0]) }))
+                        .help(L("Off: no AI can read messages. Your choices below are kept for when you turn it back on."))
+                }
+                if store.messagesOn {
+                    Divider()
+                    SettingsRow(title: L("Can read")) {
+                        perAICheckboxes(store, store.messagesClaude, store.messagesGPT, store.messagesIlluminati) { ai, on in
+                            store.setMessages(["apps": [ai: on]])
+                        }
+                    }
+                    Divider()
+                    SettingsRow(title: L("Codes")) {
+                        Toggle(L("Hide codes and links"), isOn: Binding(get: { store.messagesHideCodes }, set: { store.setMessages(["hide_codes": $0]) }))
+                            .toggleStyle(.checkbox)
+                            .help(L("Sign-in codes and passwords are left out, a link shows only its site, and texts from short-code senders (banks, sign-in codes) are skipped."))
+                    }
+                    Divider()
+                    SettingsRow(title: L("Group chats")) {
+                        Toggle(L("Include group chats"), isOn: Binding(get: { store.messagesGroups }, set: { store.setMessages(["show_groups": $0]) }))
+                            .toggleStyle(.checkbox)
+                    }
+                    if !store.messagesLast.isEmpty {
+                        Divider()
+                        SettingsRow(title: L("Last read")) {
+                            Text(store.messagesLast).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                SettingsNote(text: L("Full Disk Access applies to AI Face and everything it runs. Read only: never sends, deletes or marks messages read."), lines: 3)
+                    .help(L("Only the AIs you allow can read the chats you leave on, as names, never numbers. AI Face reads the Messages history on this Mac and never sends, deletes or marks messages as read. After a change, quit that AI app (⌘Q) and open it again."))
+            }
+
+            if store.messagesOn && store.messagesAccess == "allowed" {
+                SettingsCard(title: L("Recent chats")) {
+                    if store.messagesChats.isEmpty {
+                        SettingsNote(text: L("No chats in the last 60 days."), lines: 2).padding(.top, 8)
+                    } else {
+                        HStack(spacing: 0) {
+                            Spacer()
+                            Text(L("Read")).frame(width: 48)
+                        }
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
+                        Divider()
+                        ForEach(store.messagesChats) { chat in
+                            let off = chat.group && !store.messagesGroups
+                            HStack(spacing: 0) {
+                                nameLabel(chat.name, chat.group ? L("Group chat") : "")
+                                Toggle(L("Read"), isOn: Binding(get: { chat.shown }, set: { store.setMessagesShown(chat, $0) }))
+                                    .labelsHidden().toggleStyle(.checkbox).frame(width: 48)
+                                    .disabled(off)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .help(off ? L("Group chats are off above.") : chat.name)
+                            if chat.id != store.messagesChats.last?.id { Divider() }
+                        }
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.loadMessages()
         }
     }
 }

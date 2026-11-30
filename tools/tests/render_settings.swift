@@ -1,7 +1,7 @@
 import Cocoa
 import SwiftUI
 
-// Render settings tabs with fixture data to PNGs. No server, board, Calendar or Mail access.
+// Render settings tabs with fixture data to PNGs. No server, board, Calendar, Mail or Messages access.
 @main struct SettingsPreview {
     static func main() throws {
         precondition(API.preview, "Render only with AIFACE_PREVIEW=1")
@@ -50,6 +50,13 @@ import SwiftUI
                             CalendarChange(n: 2, text: "Moved “Dentist” to Nov 2 15:00", undone: true)]
         store.mailAccess = "allowed"
         store.mailAccounts = [MailAccount(name: "iCloud", shown: true), MailAccount(name: "Gmail", shown: false)]
+        store.messagesAccess = "allowed"; store.messagesContacts = "not_determined"; store.messagesGroups = false
+        store.messagesChats = [MessagesChat(id: "c12", name: "Min Kim", group: false, shown: true),
+                               MessagesChat(id: "c7", name: "Unknown number (…1234)", group: false, shown: false),
+                               MessagesChat(id: "c31", name: "Lab group, Min Kim, Alex Park and 3 more", group: true, shown: false),
+                               MessagesChat(id: "c5", name: "Mom", group: false, shown: true)]
+        store.messagesHidden = [7]
+        store.messagesLast = "Read by Claude · 3 min ago"
         store.folders = [SharedFolder(id: "f1", name: "Papers", path: "/Users/example/Documents/Papers", last: "Read by Claude · 5 min ago"),
                          SharedFolder(id: "f2", name: "Lab data", path: "/Users/example/Documents/Lab data", on: false),
                          SharedFolder(id: "f3", name: "Old notes", path: "/Volumes/Backup/Old notes", missing: true)]
@@ -113,7 +120,18 @@ import SwiftUI
         let noAwakeStore = SettingsStore()
         noAwakeStore.awakeSupported = true
         noAwakeStore.awakeAIOn = false
-        noAwakeStore.calOn = false; noAwakeStore.mailOn = false; noAwakeStore.folderOn = false; noAwakeStore.transcriptOn = false
+        noAwakeStore.calOn = false; noAwakeStore.mailOn = false; noAwakeStore.messagesOn = false; noAwakeStore.folderOn = false; noAwakeStore.transcriptOn = false
+        let noFDAStore = SettingsStore()
+        noFDAStore.messagesAccess = "denied"; noFDAStore.messagesContacts = "denied"; noFDAStore.messagesOn = false
+        // A chat's Read checkbox keeps hidden chats that are no longer among the recent ones.
+        let hiddenProbe = SettingsStore()
+        hiddenProbe.messagesHidden = [7, 99]
+        hiddenProbe.messagesChats = [MessagesChat(id: "c12", name: "A", group: false, shown: true),
+                                     MessagesChat(id: "c7", name: "B", group: false, shown: false)]
+        hiddenProbe.setMessagesShown(hiddenProbe.messagesChats[0], false)
+        hiddenProbe.setMessagesShown(hiddenProbe.messagesChats[1], true)
+        precondition(hiddenProbe.messagesHidden == [99, 12] && hiddenProbe.messagesChats.map { $0.shown } == [false, true],
+                     "Read checkboxes must edit the hidden ROWID list")
         func aiDetail(_ section: AIDetailSection) -> AnyView {
             store.activeAIDetail = section
             return AnyView(AIDetailWindowView(store: store))
@@ -128,6 +146,8 @@ import SwiftUI
             ("2detail-folders", { aiDetail(.sharedFolders) }),
             ("2detail-calendar", { aiDetail(.calendar) }),
             ("2detail-mail", { aiDetail(.mail) }),
+            ("2detail-messages", { aiDetail(.messages) }),
+            ("2detail-messages-nofda", { noFDAStore.activeAIDetail = .messages; return AnyView(AIDetailWindowView(store: noFDAStore)) }),
             ("2detail-awake", { aiDetail(.keepAwake) }),
             ("2detail-transcribe", { aiDetail(.transcribe) }),
             ("3board", { AnyView(BoardDetails(store: store)) }),

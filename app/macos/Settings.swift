@@ -112,6 +112,14 @@ struct MailAccount: Identifiable, Hashable {
     var id: String { return name }
 }
 
+struct MessagesChat: Identifiable, Hashable {
+    let id: String      // "c<chat ROWID>"
+    let name: String
+    let group: Bool
+    var shown: Bool
+    var rowid: Int? { return Int(id.dropFirst()) }
+}
+
 struct LibraryItem: Identifiable, Hashable {
     let name: String
     let mtime: Int
@@ -122,6 +130,7 @@ enum AIDetailSection: String, Equatable {
     case sharedFolders
     case calendar
     case mail
+    case messages
     case keepAwake
     case transcribe
 
@@ -130,6 +139,7 @@ enum AIDetailSection: String, Equatable {
         case .sharedFolders: return L("Shared folders")
         case .calendar: return L("Calendar")
         case .mail: return L("Mail")
+        case .messages: return L("Messages")
         case .keepAwake: return L("Keep awake")
         case .transcribe: return L("Transcribe")
         }
@@ -273,6 +283,19 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var mailIlluminati = false
     @Published var mailHideLinks = true
     @Published var mailAsking = false
+    // Messages (read only): Full Disk Access and Contacts, which AIs may read, which chats, codes and groups
+    @Published var messagesAccess = ""
+    @Published var messagesContacts = ""
+    @Published var messagesOn = true
+    @Published var messagesClaude = true
+    @Published var messagesGPT = false
+    @Published var messagesIlluminati = false
+    @Published var messagesHideCodes = true
+    @Published var messagesGroups = true
+    @Published var messagesChats: [MessagesChat] = []
+    @Published var messagesHidden: [Int] = []
+    @Published var messagesLast = ""
+    @Published var messagesAsking = false
     // Shared folders (read only): which folders, which AIs may read them
     @Published var folders: [SharedFolder] = []
     @Published var folderOn = true
@@ -924,6 +947,94 @@ final class SettingsStore: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Messages (read only)
+
+    func loadMessages() {
+        API.shared.getJSON("messages/status") { [weak self] json in
+            guard let self = self, let s = json as? [String: Any] else { return }
+            self.messagesAccess = (s["access"] as? String) ?? ""
+            self.messagesContacts = (s["contacts"] as? String) ?? ""
+            self.messagesOn = (s["on"] as? Bool) ?? true
+            let apps = (s["apps"] as? [String: Any]) ?? [:]
+            self.messagesClaude = (apps["claude"] as? Bool) ?? true
+            self.messagesGPT = (apps["gpt"] as? Bool) ?? false
+            self.messagesIlluminati = (apps["illuminati"] as? Bool) ?? false
+            self.messagesHideCodes = (s["hide_codes"] as? Bool) ?? true
+            self.messagesGroups = (s["show_groups"] as? Bool) ?? true
+            self.messagesHidden = ((s["hidden"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+            self.messagesLast = (s["last"] as? String) ?? ""
+            self.messagesChats = ((s["chats"] as? [[String: Any]]) ?? []).compactMap { c in
+                guard let id = c["id"] as? String, let name = c["name"] as? String else { return nil }
+                return MessagesChat(id: id, name: name, group: (c["group"] as? Bool) ?? false, shown: (c["shown"] as? Bool) ?? true)
+            }
+        }
+    }
+
+    func setMessages(_ changes: [String: Any]) {
+        if let on = changes["on"] as? Bool { messagesOn = on }
+        if let apps = changes["apps"] as? [String: Bool] {
+            if let v = apps["claude"] { messagesClaude = v }
+            if let v = apps["gpt"] { messagesGPT = v }
+            if let v = apps["illuminati"] { messagesIlluminati = v }
+        }
+        if let v = changes["hide_codes"] as? Bool { messagesHideCodes = v }
+        if let v = changes["show_groups"] as? Bool { messagesGroups = v }
+        API.shared.call("messages_settings", ["changes": changes]) { [weak self] ok, reply in
+            if !ok { self?.aiNotice = (reply["message"] as? String) ?? "" }
+            else { self?.aiNotice = L("Saved. Quit that AI app (⌘Q) and open it again for the change to apply.") }
+            self?.loadMessages()
+        }
+    }
+
+    /// Hidden chats are kept by ROWID, including ones no longer among the recent chats shown here.
+    func setMessagesShown(_ chat: MessagesChat, _ on: Bool) {
+        guard let rowid = chat.rowid else { return }
+        var hidden = messagesHidden.filter { $0 != rowid }
+        if !on { hidden.append(rowid) }
+        messagesHidden = hidden
+        if let i = messagesChats.firstIndex(where: { $0.id == chat.id }) { messagesChats[i].shown = on }
+        setMessages(["hidden": hidden])
+    }
+
+    /// Full Disk Access cannot be asked for: open its pane; the status is read again when AI Face is active again.
+    func openFullDiskAccess() {
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(u)
+        }
+    }
+
+    func requestMessagesContacts() {
+        if messagesContacts == "denied" {
+            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") {
+                NSWorkspace.shared.open(u)
+            }
+            return
+        }
+        messagesAsking = true
+        MessagesAccess.requestContacts { [weak self] _ in
+            self?.messagesAsking = false
+            self?.loadMessages()
+        }
+    }
+
+    var messagesAccessText: String {
+        switch messagesAccess {
+        case "allowed": return L("Allowed")
+        case "denied": return L("Full Disk Access needed")
+        case "missing": return L("No Messages history")
+        default: return L("Unavailable")
+        }
+    }
+
+    var messagesContactsText: String {
+        switch messagesContacts {
+        case "allowed": return L("Allowed")
+        case "not_determined": return L("Not allowed yet")
+        case "denied": return L("Denied in System Settings")
+        default: return L("Unavailable")
+        }
+    }
+
     // MARK: Shared folders
 
     func applyFolders(_ s: [String: Any]) {
@@ -1429,6 +1540,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case .sharedFolders: store.loadFolders()
         case .calendar: store.loadCalendar()
         case .mail: store.loadMail()
+        case .messages: store.loadMessages()
         case .keepAwake: store.refresh(); store.refreshAI()
         case .transcribe: store.loadTranscripts()
         }

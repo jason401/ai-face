@@ -554,3 +554,17 @@ class MessagesAccessTests(unittest.TestCase):
         self.set_access('denied')
         status = messages.status()
         self.assertEqual((status['access'], status['chats']), ('denied', []))
+
+    def test_settings_window_changes_reach_settings_json(self):
+        # The same change shapes SettingsStore.setMessages sends in action messages_settings.
+        for change in ({'on': False}, {'apps': {'gpt': True, 'claude': False}}, {'hide_codes': False},
+                       {'show_groups': False}, {'hidden': [104, 7]}, {'on': True}):
+            messages.save(json.loads(json.dumps(change)))
+        saved = json.loads(self.settings_file.read_text())['messages']
+        self.assertEqual(saved, dict(on=True, apps=dict(claude=False, gpt=True, illuminati=False), hidden=[104, 7],
+                                     hide_codes=False, show_groups=False))
+        status = messages.status()
+        self.assertEqual(status['hidden'], [104, 7])                # 7 is not a recent chat and is kept
+        self.assertEqual([c['shown'] for c in status['chats']], [True, False, False])
+        messages.save({'hidden': [7]})
+        self.assertTrue(messages.status()['chats'][2]['shown'])

@@ -10,8 +10,10 @@ for SOURCE in app/macos/*.swift; do
   [[ "$SOURCE" == app/macos/main.swift ]] && continue
   SOURCES+=("$SOURCE")
 done
+xcrun clang -target "$(uname -m)-apple-macos13.0" -fobjc-arc -c app/macos/MessagesArchive.m -o "$WORK/MessagesArchive.o"
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -module-cache-path "$WORK/cache" \
-  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia \
+  -import-objc-header app/macos/MessagesArchive.h "$WORK/MessagesArchive.o" \
+  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage \
   -o "$WORK/render" "${SOURCES[@]}" tools/tests/render_settings.swift
 # Localizable.strings next to the binary, so L() finds them as in the app bundle.
 cp -R app/macos/Resources/*.lproj "$WORK/"
