@@ -177,6 +177,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--calendar") {
 if let i = CommandLine.arguments.firstIndex(of: "--mail") {
     exit(MailCLI.run(Array(CommandLine.arguments[(i + 1)...])))
 }
+// `AIFace --messages status`: check read access to Messages and exit.
+if let i = CommandLine.arguments.firstIndex(of: "--messages") {
+    exit(MessagesCLI.run(Array(CommandLine.arguments[(i + 1)...])))
+}
 // `AIFace --pdf FILE FIRST LAST`: a PDF's page text for the shared folders (Folders.swift).
 if let i = CommandLine.arguments.firstIndex(of: "--pdf") {
     exit(FolderCLI.run(Array(CommandLine.arguments[(i + 1)...])))
