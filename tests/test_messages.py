@@ -85,6 +85,63 @@ class MessagesCLITests(unittest.TestCase):
         self.assertEqual(self.run_cli('status'), {'error': 'db_error', 'contacts': 'not_determined'})
         self.assertEqual(self.run_cli('status', 'extra'), {'error': 'usage'})
 
+    def test_phone_numbers_are_hidden_but_dates_and_amounts_are_not(self):
+        cases = {
+            '010-1234-5678': '[전화번호]', '01012345678': '[전화번호]', '02-123-4567': '[전화번호]',
+            '1588-1234': '[전화번호]', '555-0123 줘': '[전화번호] 줘', '+1 (650) 555-0123': '[전화번호]',
+            '(650) 555-0123': '[전화번호]', '650.555.0123': '[전화번호]', '6505550123': '[전화번호]',
+            '5550123': '[전화번호]', '주문번호 12345678': '주문번호 [전화번호]',
+            '2026-12-05에 만나': '2026-12-05에 만나', '2026.12.05(금)': '2026.12.05(금)',
+            '2026. 12. 5. 14시': '2026. 12. 5. 14시', '12/05/2026': '12/05/2026', '05.12.2026': '05.12.2026',
+            '20261205': '20261205', '10.30-11.30': '10.30-11.30', '2025-2026 시즌': '2025-2026 시즌',
+            '1500000원': '1500000원', '$1500000': '$1500000', '12500000 KRW': '12500000 KRW',
+            '2026-12-05 010-1234-5678': '2026-12-05 [전화번호]',
+        }
+        run = subprocess.run([self.binary, '--fixture-redact'], input=json.dumps(list(cases)), check=True,
+                             capture_output=True, text=True, timeout=10)
+        self.assertEqual(dict(zip(cases, json.loads(run.stdout))), cases)
+
+    def test_a_killed_reader_leaves_no_copy(self):
+        with sqlite3.connect(self.db) as db:   # a cleanly closed WAL database: read through a copy
+            db.execute('CREATE TABLE message (text)')
+        with sqlite3.connect(self.db) as db:
+            db.execute('PRAGMA journal_mode=wal')
+        db.close()
+        live = self.temp / f'aiface-messages.{os.getpid()}.AAAAAA'
+        for left in (self.temp / 'aiface-messages.999999999.BBBBBB', self.temp / 'aiface-messages.CCCCCC', live):
+            left.mkdir()
+            (left / self.db.name).write_bytes(b'left by a killed reader')
+        other = self.temp / 'other-app'
+        other.mkdir()
+        result = subprocess.run([self.binary, '--messages', 'status'], input='', check=True, capture_output=True,
+                                text=True, timeout=10, env={**os.environ, 'AIFACE_MESSAGES_DB': str(self.db),
+                                                            'AIFACE_MESSAGES_CONTACTS': '', 'TMPDIR': str(self.temp)})
+        self.assertEqual(json.loads(result.stdout)['opened'], 'copy')
+        self.assertEqual(sorted(p.name for p in self.temp.iterdir()), sorted([live.name, other.name]))
+
+    def test_a_stopped_reader_removes_its_copy(self):
+        with sqlite3.connect(self.db) as db:   # a cleanly closed WAL database: read through a copy
+            db.execute('CREATE TABLE message (text)')
+        with sqlite3.connect(self.db) as db:
+            db.execute('PRAGMA journal_mode=wal')
+        db.close()
+        reader = subprocess.Popen(
+            [self.binary, '--messages', 'status'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+            env={**os.environ, 'AIFACE_MESSAGES_DB': str(self.db), 'AIFACE_MESSAGES_CONTACTS': '',
+                 'TMPDIR': str(self.temp), 'AIFACE_MESSAGES_HOLD_COPY': '1'})
+        self.addCleanup(reader.kill)
+        self.assertEqual(reader.stderr.readline(), 'copied\n')
+        (copy,) = self.temp.iterdir()
+        (copied,) = copy.iterdir()                 # the database alone: this one has no -wal left
+        self.assertEqual(copy.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(copied.stat().st_mode & 0o777, 0o600)
+        reader.terminate()
+        self.assertEqual(reader.wait(10), 128 + 15)
+        reader.stdout.close()
+        reader.stderr.close()
+        self.assertEqual(list(self.temp.iterdir()), [])
+
     def test_chats(self):
         root = self.root / 'chats'
         root.mkdir()
@@ -166,6 +223,12 @@ with open(here + '.log', 'a') as log:
     log.write(json.dumps([sys.argv[1], args, stdin]) + '\n')
 access = open(here + '.access').read().strip()
 now = time.time()
+if access == 'slow':   # a read that takes too long: note how it was asked to stop
+    import signal
+    def stopped(number, frame):
+        open(here + '.stopped', 'w').write(signal.Signals(number).name); sys.exit(1)
+    signal.signal(signal.SIGTERM, stopped)
+    time.sleep(30); sys.exit()
 if args == ['status']:
     if access == 'broken':
         print(json.dumps({'error': 'db_error', 'contacts': 'denied'})); sys.exit()
@@ -470,9 +533,11 @@ class MessagesAccessTests(unittest.TestCase):
         listing = messages.chats('claude')
         lines = listing.splitlines()
         self.assertEqual(lines[0], 'Messages chats, last 7 days: 3 chat(s)')
-        self.assertRegex(lines[1], r'^- #c101 \d\d-\d\d \w{3} \d\d:\d\d \[unread 2\] 김민수 \[p11\] · iMessage · 1:1: '
+        self.assertEqual(lines[1], messages.DATA_START)           # names and previews are other people's text
+        self.assertRegex(lines[2], r'^- #c101 \d\d-\d\d \w{3} \d\d:\d\d \[unread 2\] 김민수 \[p11\] · iMessage · 1:1: '
                                    r'내일 3시에 봐요 example.org link$')
-        self.assertRegex(lines[2], r'^- #c102 .* 실험 그룹 · iMessage · group \(김민수 \[p11\], 이영희 \[p12\]\): ')
+        self.assertRegex(lines[3], r'^- #c102 .* 실험 그룹 · iMessage · group \(김민수 \[p11\], 이영희 \[p12\]\): ')
+        self.assertEqual(lines[5], messages.DATA_END)
         unread = messages.chats('claude', unread=True, limit=5)
         self.assertEqual(self.last_options()['limit'], 300)       # unread is filtered here, after the binary
         self.assertIn('1 chat(s)', unread)
@@ -498,7 +563,7 @@ class MessagesAccessTests(unittest.TestCase):
         self.assertEqual(args, ['search', '10'])                    # the query never in argv
         self.assertEqual((options['q'], options['person']), ('김치', 'p11'))
         lines = found.splitlines()
-        self.assertEqual(lines[0], 'Messages matching "김치" from p11, last 10 days: 2 result(s) '
+        self.assertEqual(lines[0], 'Messages matching "김치" with p11, last 10 days: 2 result(s) '
                                    '(more not shown: narrow the search)')
         self.assertEqual(lines[1], messages.DATA_START)
         self.assertRegex(lines[2], r'^- #c101 .* 김민수 \[p11\] in 김민수: 저녁 메뉴는 김치찌개$')
@@ -531,6 +596,13 @@ class MessagesAccessTests(unittest.TestCase):
         with patch.object(messages, 'binary', return_value=self.tmp / 'nothing'), self.assertRaises(ValueError):
             messages.chats('claude')
 
+    def test_a_slow_read_is_asked_to_stop_first(self):
+        # SIGTERM, not SIGKILL: the binary then removes its temporary copy of the history.
+        self.set_access('slow')
+        with self.assertRaises(ValueError) as caught:
+            messages._run('chats', '7', timeout=1)
+        self.assertEqual(Path(f'{self.exe}.stopped').read_text(), 'SIGTERM')
+
     def test_log_keeps_no_content(self):
         messages.chats('claude', query='김민수')
         messages.read('claude', 'c101')
@@ -554,10 +626,10 @@ class MessagesAccessTests(unittest.TestCase):
         messages.save({'hidden': ['c104'], 'show_groups': False})
         status = messages.status()
         self.assertEqual((status['access'], status['contacts']), ('allowed', 'allowed'))
-        self.assertEqual(status['chats'], [dict(id='c101', name='김민수', group=False, shown=True),
-                                           dict(id='c102', name='실험 그룹', group=True, shown=False),
-                                           dict(id='c104', name='이영희', group=False, shown=False)])
-        self.assertEqual(self.last_options(), dict(hidden=[], hide_short=True, groups=True, limit=30))
+        # Any AI with the token can ask for the status, whatever the switch: no chats, no names.
+        self.assertNotIn('chats', status)
+        self.assertEqual([c[1] for c in self.calls()], [['status']])
+        self.assertEqual((status['hidden'], status['show_groups']), ([104], False))
         self.assertEqual((status['last'], status['last_access']), ('', None))
         self.assertEqual(self.access_log(), [])                    # the user's window is not an AI read
         messages.read('claude', 'c101')
@@ -565,8 +637,7 @@ class MessagesAccessTests(unittest.TestCase):
         self.assertEqual(status['last_access']['ai'], 'claude')
         self.assertIn('Claude', status['last'])
         self.set_access('denied')
-        status = messages.status()
-        self.assertEqual((status['access'], status['chats']), ('denied', []))
+        self.assertEqual(messages.status()['access'], 'denied')
 
     def test_settings_window_changes_reach_settings_json(self):
         # The same change shapes SettingsStore.setMessages sends in action messages_settings.
@@ -578,6 +649,5 @@ class MessagesAccessTests(unittest.TestCase):
                                      hide_codes=False, show_groups=False))
         status = messages.status()
         self.assertEqual(status['hidden'], [104, 7])                # 7 is not a recent chat and is kept
-        self.assertEqual([c['shown'] for c in status['chats']], [True, False, False])
         messages.save({'hidden': [7]})
-        self.assertTrue(messages.status()['chats'][2]['shown'])
+        self.assertEqual(messages.status()['hidden'], [7])

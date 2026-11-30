@@ -328,7 +328,8 @@ MESSAGES_TOOLS = [
     {'name': 'messages_search', 'title': 'Search Messages',
      'description': ("Find messages whose text contains query (2-200 characters), newest first, with the chat id "
                      "and a short snippet; days 1-60 (default 30); limit up to 30. person (an id like p12 from "
-                     "an earlier answer) limits it to what that person sent. " + MESSAGES_DATA),
+                     "an earlier answer, or a name) limits it to what that person sent and the chats they are in, "
+                     "the user's own replies there included. " + MESSAGES_DATA),
      'inputSchema': {'type': 'object', 'properties': {
          'query': {'type': 'string'},
          'days': {'type': 'integer', 'minimum': 1, 'maximum': 60},

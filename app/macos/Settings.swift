@@ -956,8 +956,8 @@ final class SettingsStore: NSObject, ObservableObject {
     func loadMessages() {
         messagesGen += 1
         let gen = messagesGen
-        // The server checks Full Disk Access and then lists the chats (up to 10 s + 20 s).
-        API.shared.getJSON("messages/status", timeout: 35) { [weak self] json in
+        // The server checks Full Disk Access (up to 10 s); the chats are read here, below.
+        API.shared.getJSON("messages/status", timeout: 15) { [weak self] json in
             guard let self = self, gen == self.messagesGen, self.messagesWrites == 0,
                   let s = json as? [String: Any] else { return }
             self.messagesAccess = (s["access"] as? String) ?? ""
@@ -971,9 +971,44 @@ final class SettingsStore: NSObject, ObservableObject {
             self.messagesGroups = (s["show_groups"] as? Bool) ?? true
             self.messagesHidden = ((s["hidden"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue }
             self.messagesLast = (s["last"] as? String) ?? ""
-            self.messagesChats = ((s["chats"] as? [[String: Any]]) ?? []).compactMap { c in
-                guard let id = c["id"] as? String, let name = c["name"] as? String else { return nil }
-                return MessagesChat(id: id, name: name, group: (c["group"] as? Bool) ?? false, shown: (c["shown"] as? Bool) ?? true)
+            if self.messagesAccess == "allowed" { self.loadMessagesChats(gen) } else { self.messagesChats = [] }
+        }
+    }
+
+    /// The recent chats for the hide checkboxes, read by this app itself (`AIFace --messages chats`,
+    /// as the server would): the server, which any AI with the token can ask, never lists them.
+    private func loadMessagesChats(_ gen: Int) {
+        guard let exe = Bundle.main.executablePath else { return }
+        let options: [String: Any] = ["hidden": [Int](), "hide_short": messagesHideCodes, "groups": true, "limit": 30]
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [[String: Any]] = []
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: exe)
+            task.arguments = ["--messages", "chats", "60"]
+            let input = Pipe(), output = Pipe()
+            task.standardInput = input
+            task.standardOutput = output
+            task.standardError = FileHandle.nullDevice
+            if (try? task.run()) != nil {
+                // SIGTERM lets a slow read remove its temporary copy of the history.
+                let timer = DispatchWorkItem { if task.isRunning { task.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
+                input.fileHandleForWriting.write((try? JSONSerialization.data(withJSONObject: options)) ?? Data())
+                try? input.fileHandleForWriting.close()
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                task.waitUntilExit()
+                timer.cancel()
+                found = ((try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]) ?? []
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, gen == self.messagesGen, self.messagesWrites == 0 else { return }
+                self.messagesChats = found.compactMap { c in
+                    guard let rowid = (c["chat"] as? NSNumber)?.intValue, let name = c["name"] as? String else { return nil }
+                    let group = (c["group"] as? Bool) ?? false
+                    let line = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return MessagesChat(id: "c\(rowid)", name: String(line.prefix(80)), group: group,
+                                        shown: !self.messagesHidden.contains(rowid) && (self.messagesGroups || !group))
+                }
             }
         }
     }

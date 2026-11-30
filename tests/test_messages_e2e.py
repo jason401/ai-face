@@ -121,14 +121,14 @@ class MessagesEndToEndTests(unittest.TestCase):
 
     def test_full_disk_access_before_and_after(self):
         self.db.chmod(0)
-        status = self.http('/messages/status')
-        self.assertEqual((status['access'], status['chats']), ('denied', []))
+        self.assertEqual(self.http('/messages/status')['access'], 'denied')
         _, (text,) = self.mcp('claude', ('messages_chats', {}))
         self.assertIn('Full Disk Access', text)
         self.db.chmod(0o644)
         status = self.http('/messages/status')
         self.assertEqual(status['access'], 'allowed')
-        self.assertIn('c101', [c['id'] for c in status['chats']])
+        self.assertNotIn('chats', status)           # the token alone never lists who the chats are with
+        self.assertNotIn(CONTACT, json.dumps(status, ensure_ascii=False))
 
     def test_contacts_before_and_after(self):
         _, (before,) = self.mcp('claude', ('messages_chats', {}))
@@ -171,7 +171,7 @@ class MessagesEndToEndTests(unittest.TestCase):
         self.assertIn('#c101', found)
 
         self.post({'action': 'messages_settings', 'changes': {'hidden': ['c101']}})
-        self.assertFalse(next(c for c in self.http('/messages/status')['chats'] if c['id'] == 'c101')['shown'])
+        self.assertEqual(self.http('/messages/status')['hidden'], [101])
         _, (listing, page, found) = self.mcp('claude', ('messages_chats', {}), ('messages_read', {'id': 'c101'}),
                                              ('messages_search', {'query': QUERY}))
         self.assertNotIn('#c101', listing)

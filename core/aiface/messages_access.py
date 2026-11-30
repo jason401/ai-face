@@ -28,7 +28,7 @@ from .i18n import T
 DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], hide_codes=True,
                 show_groups=True)
 MAX_DAYS = 60          # the Swift search allows no more
-STATUS_CHATS = 30      # recent chats in the settings window
+STOP_WAIT = 3          # seconds a stopped binary gets to remove its copy
 LOG = paths.DATA / 'messages-access.jsonl'
 LOG_KEEP = 1000
 TIMEOUT = 20
@@ -66,9 +66,21 @@ def _run(*args, data=None, timeout=TIMEOUT):
     if exe is None or not exe.exists():
         raise ValueError(T('AI Face 앱을 찾지 못했습니다.', 'The AI Face app was not found.'))
     try:
-        p = subprocess.run([str(exe), '--messages', *args], input=json.dumps(data) if data is not None else '',
-                           capture_output=True, text=True, timeout=timeout)
-        result = json.loads(p.stdout)
+        p = subprocess.Popen([str(exe), '--messages', *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            out, _ = p.communicate(json.dumps(data) if data is not None else '', timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # SIGTERM first: the binary then removes its temporary copy of the history, which
+            # is outside the folder macOS protects. SIGKILL only if it does not stop.
+            p.terminate()
+            try:
+                p.communicate(timeout=STOP_WAIT)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+            raise
+        result = json.loads(out)
     except subprocess.TimeoutExpired:
         raise ValueError(T('메시지 기록이 제시간에 읽히지 않았습니다.', 'Reading the Messages history took too long.'))
     except (OSError, ValueError):
@@ -295,8 +307,9 @@ def _last_access():
 
 
 def status():
-    """For the settings window: Full Disk Access and Contacts, the recent chats (with shown flags),
-    the choices and the last read. Never logged: this is the user, not an AI."""
+    """For the settings window: Full Disk Access and Contacts, the choices and the last read. No
+    chats or names: any AI with the token can ask this, whatever the switch says; the window reads
+    the chats itself. Never logged: this is the user, not an AI."""
     conf = settings()
     exe = binary()
     try:
@@ -307,23 +320,11 @@ def status():
         probe = dict(access='error')
     access = probe.get('access') if isinstance(probe.get('access'), str) else 'error'
     contacts = probe.get('contacts') if isinstance(probe.get('contacts'), str) else 'unknown'
-    chats = []
-    if access == 'allowed':
-        try:
-            found = _run('chats', str(MAX_DAYS), data=dict(hidden=[], hide_short=conf['hide_codes'], groups=True,
-                                                           limit=STATUS_CHATS))
-        except (ValueError, PermissionError):
-            found = []
-        for c in found if isinstance(found, list) else []:
-            if isinstance(c, dict) and isinstance(c.get('chat'), int):
-                group = c.get('group') is True
-                chats.append(dict(id=f"c{c['chat']}", name=_one_line(c.get('name'), 80), group=group,
-                                  shown=c['chat'] not in conf['hidden'] and (conf['show_groups'] or not group)))
     last, last_str = _last_access(), ''
     if last:
         who = paths.AGENT_NAMES.get(last['ai'], last['ai'])
         last_str = T(f'{who} · {ago(last["time"])} 읽음', f'Read by {who} · {ago(last["time"])}')
-    return dict(access=access, contacts=contacts, chats=chats, last=last_str, last_access=last, **conf)
+    return dict(access=access, contacts=contacts, last=last_str, last_access=last, **conf)
 
 
 def chats(agent, days=7, query=None, unread=False, limit=20):
@@ -366,7 +367,9 @@ def chats(agent, days=7, query=None, unread=False, limit=20):
         preview = clean(' '.join(preview.split()), conf['hide_codes'], cut_end=len(preview) >= BODY_MAX)[:120]
         lines.append(f"- #c{c['chat']} {_when(c.get('last'))} {mark}{name} · {c.get('service') or '?'} · {kind}: "
                      f"{preview or '(no text)'}")
-    if not shown:
+    if shown:   # chat names and previews are written by other people too
+        lines[1:] = [DATA_START, *lines[1:], DATA_END]
+    else:
         lines.append('No chats.')
     if conf['hide_codes']:
         lines.append('(Codes and links are hidden, and short-code senders left out, by the user\'s AI Face settings.)')
@@ -462,7 +465,7 @@ def search(agent, query, days=30, limit=30, person=None):
     # Only what is kept counts: the binary's own "more" may be dropped matches in hidden codes.
     more = len(found) > limit
     found = found[:limit]
-    head = (f'Messages matching "{q}"' + (f' from {person}' if person else '') + f', last {days} days: '
+    head = (f'Messages matching "{q}"' + (f' with {person}' if person else '') + f', last {days} days: '
             f'{len(found)} result(s)' + (' (more not shown: narrow the search)' if more else ''))
     lines = [head, DATA_START]
     for r, snippet in found:

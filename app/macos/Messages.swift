@@ -74,7 +74,7 @@ enum MessagesAccess {
         guard before[0] != nil else { throw CopyFailure.changed }
 
         let fm = FileManager.default
-        let template = fm.temporaryDirectory.appendingPathComponent("aiface-messages.XXXXXX")
+        let template = temporaryFolder.appendingPathComponent("\(copyPrefix)\(getpid()).XXXXXX")
         var path = template.path.utf8CString
         let folder = try path.withUnsafeMutableBufferPointer { buffer -> URL in
             guard let created = mkdtemp(buffer.baseAddress!) else {
@@ -82,9 +82,19 @@ enum MessagesAccess {
             }
             return URL(fileURLWithPath: String(cString: created), isDirectory: true)
         }
-        defer { try? fm.removeItem(at: folder) }
+        // The copy is outside the folder macOS protects, and SQLite refuses to read a file removed
+        // while open (SQLITE_IOERR_VNODE). So it goes when the read ends, also when the app server
+        // stops a read that takes too long (SIGTERM first), and a reader killed outright leaves a
+        // folder the next run removes.
+        let stop = removingOnSignal(folder)
+        defer {
+            try? fm.removeItem(at: folder)
+            stop()
+        }
 
-        let flags = copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
+        // An APFS clone takes no time and no space whatever the size of the history; copyfile
+        // falls back to copying the bytes where cloning is not possible.
+        let flags = copyfile_flags_t(COPYFILE_CLONE | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
         for (source, metadata) in zip(files, before) where metadata != nil {
             let destination = folder.appendingPathComponent(source.lastPathComponent)
             if copyfile(source.path, destination.path, nil, flags) != 0 {
@@ -92,15 +102,70 @@ enum MessagesAccess {
                 if code == ENOENT || code == ENOTDIR { throw CopyFailure.changed }
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
             }
-            guard try stamp(destination) != nil else { throw CopyFailure.changed }
+            guard try stamp(destination) != nil, chmod(destination.path, 0o600) == 0 else {
+                throw CopyFailure.changed
+            }
         }
         guard try files.map(stamp) == before else { throw CopyFailure.changed }
+        #if AIFACE_TESTS
+        if ProcessInfo.processInfo.environment["AIFACE_MESSAGES_HOLD_COPY"] == "1" {
+            FileHandle.standardError.write(Data("copied\n".utf8))
+            Thread.sleep(forTimeInterval: 30)
+        }
+        #endif
         return try withConnection(to: folder.appendingPathComponent(database.lastPathComponent),
                                   copied: true, read)
     }
 
+    /// Until the returned function is called, SIGTERM, SIGINT and SIGHUP remove folder and exit.
+    private static func removingOnSignal(_ folder: URL) -> () -> Void {
+        let sources = [SIGTERM, SIGINT, SIGHUP].map { number -> DispatchSourceSignal in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler {
+                try? FileManager.default.removeItem(at: folder)
+                _exit(128 + number)
+            }
+            source.resume()
+            return source
+        }
+        return {
+            for (number, source) in zip([SIGTERM, SIGINT, SIGHUP], sources) {
+                source.cancel()
+                signal(number, SIG_DFL)
+            }
+        }
+    }
+
+    private static let copyPrefix = "aiface-messages."
+
+    private static var temporaryFolder: URL {
+        #if AIFACE_TESTS
+        // Foundation ignores TMPDIR; the tests keep their copies in a folder they watch.
+        if let path = ProcessInfo.processInfo.environment["TMPDIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.temporaryDirectory
+    }
+
+    /// Copy folders left by a reader that was killed outright. A folder is named after the process
+    /// reading it, so the folder of a live one is kept.
+    private static func removeLeftoverCopies() {
+        let fm = FileManager.default
+        let temporary = temporaryFolder
+        guard let names = try? fm.contentsOfDirectory(atPath: temporary.path) else { return }
+        for name in names where name.hasPrefix(copyPrefix) {
+            let parts = name.dropFirst(copyPrefix.count).split(separator: ".")
+            if parts.count == 2, let pid = pid_t(parts[0]),
+               pid == getpid() || kill(pid, 0) == 0 || errno == EPERM { continue }
+            try? fm.removeItem(at: temporary.appendingPathComponent(name))
+        }
+    }
+
     private static func readDatabase<T>(_ read: (OpaquePointer?) throws -> T) throws -> (T, String) {
         guard let source = database else { throw SQLiteFailure(code: SQLITE_ERROR) }
+        removeLeftoverCopies()
         guard try stamp(source) != nil else { throw SourceFailure.missing }
         do {
             return (try withConnection(to: source, copied: false, read), "direct")
@@ -521,6 +586,8 @@ enum MessagesAccess {
         var stream = Typedstream(data)
         return stream?.body()
     }
+
+    static func fixtureRedacted(_ value: String) -> String { redacted(value, guid: "") }
     #endif
 
     private struct MessageContent {
@@ -623,8 +690,65 @@ enum MessagesAccess {
             pattern: #"(?:"(?:[^"\\\r\n]|\\.){0,64}"|[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_\x60{|}~\-]{1,64})@"#
                 + #"(?:\[[^\]\s]+\]|[\p{L}\p{M}\p{N}](?:[\p{L}\p{M}\p{N}.\-]*[\p{L}\p{M}\p{N}])?)"#
         ), "[이메일]"),
-        (try! NSRegularExpression(pattern: #"(?:\+[\p{Zs}\t]*\(?|\()?\p{Nd}(?:[\p{Zs}\t().\p{Pd}]*\p{Nd}){6,}"#), "[전화번호]"),
     ]
+
+    private static let phoneNumber = try! NSRegularExpression(
+        pattern: #"(?:\+[\p{Zs}\t]*\(?|\()?\p{Nd}(?:[\p{Zs}\t().\p{Pd}]*\p{Nd}){6,}"#)
+    private static let digitGroup = try! NSRegularExpression(pattern: #"\p{Nd}+"#)
+
+    /// Phone numbers become [전화번호]; dates, times, year ranges and amounts that only look like
+    /// one (2026-12-05, 10.30-11.30, 2025-2026, 1500000원) stay readable.
+    private static func redactedPhones(_ value: String) -> String {
+        let text = value as NSString
+        var result = ""
+        var last = 0
+        for match in phoneNumber.matches(in: value, range: NSRange(location: 0, length: text.length)) {
+            let range = match.range
+            result += text.substring(with: NSRange(location: last, length: range.location - last))
+            let before = range.location > 0 ? text.substring(with: NSRange(location: range.location - 1, length: 1)) : ""
+            result += phoneOrKept(text.substring(with: range), before: before,
+                                  after: text.substring(from: NSMaxRange(range)))
+            last = NSMaxRange(range)
+        }
+        return result + text.substring(from: last)
+    }
+
+    private static func phoneOrKept(_ candidate: String, before: String, after: String) -> String {
+        let text = candidate as NSString
+        let ranges = digitGroup.matches(in: candidate, range: NSRange(location: 0, length: text.length)).map(\.range)
+        let groups = ranges.map { text.substring(with: $0) }
+        func number(_ digits: String) -> Int {
+            digits.reduce(0) { $0 * 10 + ($1.wholeNumberValue ?? 0) }
+        }
+        func year(_ digits: String) -> Bool { digits.count == 4 && (1900...2099).contains(number(digits)) }
+        func month(_ digits: String) -> Bool { digits.count <= 2 && (1...12).contains(number(digits)) }
+        func day(_ digits: String) -> Bool { digits.count <= 2 && (1...31).contains(number(digits)) }
+
+        guard candidate.first?.isNumber == true else { return "[전화번호]" }   // starts with + or (
+        if groups.count >= 3 {
+            let (a, b, c) = (groups[0], groups[1], groups[2])
+            if (year(a) && month(b) && day(c)) || (day(a) && day(b) && (month(a) || month(b)) && year(c)) {
+                // A date, maybe followed by something else in the same run: look at the rest again.
+                let cut = NSMaxRange(ranges[2])
+                return text.substring(to: cut) + redactedPhones(text.substring(from: cut))
+            }
+        }
+        if groups.count == 1 {
+            let digits = groups[0]
+            let compactDate = digits.count == 8 && year(String(digits.prefix(4)))
+                && month(String(digits.dropFirst(4).prefix(2))) && day(String(digits.suffix(2)))
+            let unit = after.drop(while: { $0 == " " }).lowercased()
+            let amount = ["$", "₩", "€", "£", "¥", "#"].contains(before)
+                || ["원", "만", "억", "달러", "won", "krw", "usd", "%", "개", "건", "명"].contains(where: unit.hasPrefix)
+            // A run of 7–8 digits stays hidden unless it reads as a date or an amount.
+            if digits.count <= 8 && (compactDate || amount) { return candidate }
+        } else if groups.allSatisfy({ $0.count <= 2 }) {
+            return candidate                                    // times and short dates: 10.30-11.30
+        } else if groups.count == 2 && year(groups[0]) && year(groups[1]) {
+            return candidate                                    // a year range: 2025-2026
+        }
+        return "[전화번호]"
+    }
 
     private static func redacted(_ value: String, guid: String, messageGUID: String = "") -> String {
         var result = value
@@ -634,7 +758,7 @@ enum MessagesAccess {
             result = pattern.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result),
                                                       withTemplate: replacement)
         }
-        return result
+        return redactedPhones(result)
     }
 
     private static func unknownPersonName(_ address: String) -> String {
