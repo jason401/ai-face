@@ -296,6 +296,10 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var messagesHidden: [Int] = []
     @Published var messagesLast = ""
     @Published var messagesAsking = false
+    /// Newest Messages status request, and settings writes not answered yet: an older or
+    /// in-between status reply would undo the checkboxes just changed.
+    private var messagesGen = 0
+    private var messagesWrites = 0
     // Shared folders (read only): which folders, which AIs may read them
     @Published var folders: [SharedFolder] = []
     @Published var folderOn = true
@@ -950,8 +954,12 @@ final class SettingsStore: NSObject, ObservableObject {
     // MARK: Messages (read only)
 
     func loadMessages() {
-        API.shared.getJSON("messages/status") { [weak self] json in
-            guard let self = self, let s = json as? [String: Any] else { return }
+        messagesGen += 1
+        let gen = messagesGen
+        // The server checks Full Disk Access and then lists the chats (up to 10 s + 20 s).
+        API.shared.getJSON("messages/status", timeout: 35) { [weak self] json in
+            guard let self = self, gen == self.messagesGen, self.messagesWrites == 0,
+                  let s = json as? [String: Any] else { return }
             self.messagesAccess = (s["access"] as? String) ?? ""
             self.messagesContacts = (s["contacts"] as? String) ?? ""
             self.messagesOn = (s["on"] as? Bool) ?? true
@@ -979,10 +987,14 @@ final class SettingsStore: NSObject, ObservableObject {
         }
         if let v = changes["hide_codes"] as? Bool { messagesHideCodes = v }
         if let v = changes["show_groups"] as? Bool { messagesGroups = v }
+        messagesGen += 1
+        messagesWrites += 1
         API.shared.call("messages_settings", ["changes": changes]) { [weak self] ok, reply in
-            if !ok { self?.aiNotice = (reply["message"] as? String) ?? "" }
-            else { self?.aiNotice = L("Saved. Quit that AI app (⌘Q) and open it again for the change to apply.") }
-            self?.loadMessages()
+            guard let self = self else { return }
+            self.messagesWrites -= 1
+            if !ok { self.aiNotice = (reply["message"] as? String) ?? "" }
+            else { self.aiNotice = L("Saved. Quit that AI app (⌘Q) and open it again for the change to apply.") }
+            if self.messagesWrites == 0 { self.loadMessages() }
         }
     }
 

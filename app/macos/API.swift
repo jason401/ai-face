@@ -40,8 +40,8 @@ final class API {
         }.resume()
     }
 
-    func getJSON(_ path: String, done: @escaping (Any?) -> Void) {
-        get(path) { data in
+    func getJSON(_ path: String, timeout: TimeInterval = 5, done: @escaping (Any?) -> Void) {
+        get(path, timeout: timeout) { data in
             guard let data = data else { done(nil); return }
             done(try? JSONSerialization.jsonObject(with: data, options: []))
         }

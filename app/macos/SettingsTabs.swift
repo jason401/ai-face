@@ -1002,7 +1002,7 @@ struct MessagesDetailView: View {
         SettingsPage {
             SettingsCard(title: L("AI access")) {
                 accessStatusRow(store.messagesAccessText, ok: store.messagesAccess == "allowed",
-                                button: store.messagesAccess == "allowed" || store.messagesAccess == "missing" ? nil : L("Open System Settings"),
+                                button: store.messagesAccess == "denied" ? L("Open System Settings") : nil,
                                 title: L("Full Disk Access")) { store.openFullDiskAccess() }
                     .help(L("macOS lets only you give Full Disk Access: System Settings → Privacy & Security → Full Disk Access → AI Face. AI Face checks again when you come back."))
                 Divider()
