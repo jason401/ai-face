@@ -173,6 +173,8 @@ if args[0] == 'chats':
         {'chat': 104, 'name': '이영희', 'group': False, 'service': 'SMS', 'last': now - 180, 'unread': 0,
          'people': [younghee], 'short': False, 'preview': '[Web발신] 인증번호 [778899]를 입력해 주세요'},
     ]
+    if os.path.exists(here + '.chats'):              # a test's own chats
+        out = json.load(open(here + '.chats'))
     if os.path.exists(here + '.ignore-options'):     # a binary that left nothing out: Python filters again
         options = {}
     out = [c for c in out if c['chat'] not in (options.get('hidden') or [])]
@@ -204,8 +206,13 @@ elif args[0] == 'search':
         {'chat': 104, 'chat_name': '이영희', 'id': 2015, 'time': now - 50, 'from': '나', 'person': None,
          'snippet': '김치 사 갈게'},
     ]
+    more = False
+    if os.path.exists(here + '.search'):             # a test's own results
+        results, more = json.load(open(here + '.search'))
     results = [r for r in results if r['chat'] not in (options.get('hidden') or [])]
-    print(json.dumps({'results': results[:options.get('limit', 200)], 'more': False, 'undecoded': 2}))
+    if options.get('groups') is False:
+        results = [r for r in results if r['chat'] != 102]
+    print(json.dumps({'results': results[:options.get('limit', 200)], 'more': more, 'undecoded': 2}))
 else:
     print(json.dumps({'error': 'usage'}))
 """
@@ -309,6 +316,30 @@ class MessagesAccessTests(unittest.TestCase):
         with patch.object(messages, '_run', side_effect=hide_meanwhile), self.assertRaises(ValueError):
             messages.read('claude', 'c101')
 
+        # What the binary leaves out itself (groups, short-code senders) changed meanwhile: asked again.
+        def change_once(changes):
+            done = []
+
+            def run(*args, **kwargs):
+                result = real(*args, **kwargs)
+                if not done:
+                    done.append(True)
+                    messages.save(changes)
+                return result
+            return run
+
+        Path(f'{self.exe}.ignore-options').unlink(missing_ok=True)
+        messages.save({'hidden': [], 'show_groups': True, 'hide_codes': False})
+        for call in (lambda: messages.chats('claude'), lambda: messages.read('claude', 'c101'),
+                     lambda: messages.search('claude', '김치')):
+            messages.save({'show_groups': True, 'hide_codes': False})
+            before = len(self.calls())
+            with patch.object(messages, '_run', side_effect=change_once({'show_groups': False, 'hide_codes': True})):
+                text = call()
+            options = [json.loads(c[2]) for c in self.calls()[before:]]
+            self.assertEqual([(o['groups'], o['hide_short']) for o in options], [(True, False), (False, True)])
+            self.assertNotIn('#c102', text)
+
     def test_hidden_chats_and_groups(self):
         saved = messages.save({'hidden': ['c104', 104, '#c102', 'iMessage;-;+15550100', -3, True, 'x']})
         self.assertEqual(saved['hidden'], [104, 102])
@@ -358,6 +389,55 @@ class MessagesAccessTests(unittest.TestCase):
             self.assertIn(shown, listing)
         self.assertIn('<#> 553311', read)
         self.assertIn('#c102', messages.search('claude', '13579'))
+
+    def test_codes_hidden_before_cutting(self):
+        code = '123456 is your verification code'
+        chat = {'chat': 101, 'name': '김민수', 'group': False, 'service': 'SMS', 'last': 0, 'unread': 0,
+                'people': [{'id': 'p11', 'name': '김민수'}], 'short': False}
+        # The code before the preview's end and its label after: hidden in the whole text, then cut.
+        Path(f'{self.exe}.chats').write_text(json.dumps([dict(chat, preview='가' * 110 + ' ' + code)]))
+        listing = messages.chats('claude')
+        self.assertNotIn('123456', listing)
+        self.assertIn('가' * 110 + ' [code hid', listing)      # cut at 120 after hiding
+        # Cut by Swift (8,000 characters): a number at the end may have lost its label.
+        Path(f'{self.exe}.chats').write_text(json.dumps([dict(chat, preview='가' * 7992 + ' 654321')]))
+        self.assertNotIn('654321', messages.chats('claude'))
+        with patch.object(messages, 'BODY_MAX', 20):
+            self.assertEqual(messages._body('x' * 10 + ' 778899 ab', True), 'x' * 10 + ' [code hidden] ab')
+            self.assertEqual(messages._body('see you at 3, room 2026', True), 'see you at 3, room [code hidden]')
+        self.assertEqual(messages._body('see you at 3, room 2026', True), 'see you at 3, room 2026')
+
+        def hit(snippet, chat_id=101):
+            return {'chat': chat_id, 'chat_name': '김민수', 'id': 1, 'time': 0, 'from': '김민수', 'person': 'p11',
+                    'snippet': snippet}
+
+        # Swift's window is wide; the snippet is cut here only after hiding.
+        Path(f'{self.exe}.search').write_text(json.dumps([[hit('김치 ' + '나' * 77 + ' ' + code)], False]))
+        found = messages.search('claude', '김치')
+        self.assertEqual(self.last_options()['width'], messages.WINDOW)
+        self.assertNotIn('123456', found)
+        self.assertRegex(found, r'김민수: 김치 나+ \[code hidden\]')
+        # Where Swift cut the window ("…"), a number at the cut may have lost its label.
+        Path(f'{self.exe}.search').write_text(json.dumps([[hit('…234567 ' + '다' * 150 + ' 김치 끝')], False]))
+        found = messages.search('claude', '김치')
+        self.assertNotIn('234567', found)
+        self.assertIn('…[code hidden] 다', found)
+        # A long query whose match does not fit the old 160-character snippet is still found.
+        long_query = '라' * 190
+        Path(f'{self.exe}.search').write_text(json.dumps([[hit('…앞 ' + long_query + ' 뒤…')], False]))
+        found = messages.search('claude', long_query)
+        self.assertIn('1 result(s)', found)
+        self.assertIn(long_query, found)
+
+    def test_more_counts_only_kept_results(self):
+        hits = [{'chat': 101, 'chat_name': '김민수', 'id': i, 'time': 0, 'from': '김민수', 'person': 'p11',
+                 'snippet': f'code {i:06d}'} for i in range(10)]
+        Path(f'{self.exe}.search').write_text(json.dumps([hits, True]))
+        found = messages.search('claude', '000', limit=3)
+        self.assertIn('0 result(s)', found)
+        self.assertNotIn('more not shown', found)                 # no hint that hidden matches exist
+        messages.save({'hide_codes': False})
+        self.assertIn('3 result(s) (more not shown', messages.search('claude', '000', limit=3))
 
     def test_sms_code_forms(self):
         for text, secret in (('G-123456 is your Google verification code.', '123456'),
@@ -454,7 +534,7 @@ class MessagesAccessTests(unittest.TestCase):
         with patch.object(messages, 'LOG_KEEP', 5):
             for _ in range(220):
                 messages._log('claude', 'chats', 0, None, 0)
-            self.assertLessEqual(len(self.access_log()), 5 + 200)
+            self.assertEqual(len(self.access_log()), 5)
         self.assertEqual(list(self.tmp.glob('*.json')), [])       # no settings, no messages on disk
 
     def test_status_for_the_settings_window(self):

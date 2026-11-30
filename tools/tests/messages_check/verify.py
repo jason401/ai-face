@@ -459,6 +459,12 @@ def verify_search(binary, root):
     assert [hit["snippet"] for hit in edited] == ["[edited] 수정 🧪 [전화번호] [이메일] [대화 ID] [메시지 ID]"], edited
     long = search("목표단어")["results"][0]["snippet"]
     assert long == "…" + "가" * 78 + "목표단어" + "나" * 78 + "…", long
+    # A wider window on request (Python hides codes in it before cutting), at most 2,000 characters.
+    wide = search("목표단어", width=300)["results"][0]["snippet"]
+    assert wide == "…" + "가" * 148 + "목표단어" + "나" * 148 + "…", wide
+    whole = search("목표단어", width=5000)["results"][0]["snippet"]
+    assert whole == "가" * 200 + "목표단어" + "나" * 200, whole
+    assert search("목표단어", width=10)["results"][0]["snippet"] == long
     assert ids(search("split word")) == [4009]  # the LIKE prefilter drops U+FFFC as the decoder does
     # A placeholder never matches, even when the hidden value contained the query.
     assert [hit["snippet"] for hit in search("이메일")["results"]] == ["보낸 [이메일] 다시 이메일로"]

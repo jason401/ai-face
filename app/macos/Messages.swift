@@ -966,9 +966,11 @@ enum MessagesAccess {
         var chat: Int64? = nil
         var person: String? = nil
         var limit: Int? = nil
+        // Snippet width; the Python side asks for more so it can hide codes before cutting.
+        var width: Int? = nil
 
         private enum CodingKeys: String, CodingKey {
-            case q, hidden, groups, chat, person, limit
+            case q, hidden, groups, chat, person, limit, width
             case hideShort = "hide_short"
         }
     }
@@ -1101,6 +1103,7 @@ enum MessagesAccess {
     static func search(days: Int, options: SearchOptions) throws -> SearchPage {
         let query = options.q.trimmingCharacters(in: .whitespacesAndNewlines)
         let limit = min(options.limit ?? 200, 200)
+        let width = max(160, min(options.width ?? 160, 2_000))
         if let chat = options.chat, options.hidden?.contains(chat) == true { throw ReadFailure.notFound }
         let (page, _) = try readDatabase { db -> SearchPage in
             try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
@@ -1208,7 +1211,7 @@ enum MessagesAccess {
                     results.append(SearchHit(
                         chat: chatID, chatName: info.name, id: sqlite3_column_int64(statement, 0),
                         time: unixTime(statement, seconds: 2, nanos: 3), from: sender?.name ?? "알 수 없는 발신자",
-                        person: fromMe ? nil : sender?.id, snippet: snippet(shown.text, around: match)
+                        person: fromMe ? nil : sender?.id, snippet: snippet(shown.text, around: match, width: width)
                     ))
                 }
                 return SearchPage(results: results, more: false, undecoded: undecoded)
