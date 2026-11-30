@@ -116,6 +116,19 @@ class MessagesCLITests(unittest.TestCase):
             db.commit()
             self.assert_status('allowed')
 
+    def test_wal_mode_after_a_clean_close(self):
+        # Messages closed the database: WAL mode, but no -wal or -shm left to open it read-only.
+        with sqlite3.connect(self.db) as db:
+            db.execute('CREATE TABLE message (text)')
+            db.execute("INSERT INTO message VALUES ('fixture')")
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode=wal').fetchone()[0], 'wal')
+        db.close()
+        original = self.db.read_bytes()
+        self.assert_status('allowed', 'copy')
+        self.assertEqual(self.db.read_bytes(), original)
+        self.assertEqual(sorted(p.name for p in self.db.parent.iterdir()), sorted(['tmp', self.db.name]))
+
     def test_wal_copy_without_usable_shm(self):
         subprocess.run([
             sys.executable, '-c',

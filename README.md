@@ -13,6 +13,7 @@
 - Manual expression picker, timer, clock, photo/slideshow and campfire screen savers.
 - Local expression history and statistics, with opt-in iCloud Drive sync across Macs; conversation text is not saved in that history.
 - Optional, separately controlled Calendar access and read-only Mail access for connected AIs.
+- Optional read-only Messages access (iMessage/SMS): the AIs you allow can list, read and search chats on this Mac by contact name, never by phone number; chats can be hidden and sign-in codes are masked. Needs Full Disk Access.
 - Optional read-only shared folders: pick folders once, then any connected chat on this Mac can list, search and read them (PDF, Word, PowerPoint and text).
 - Optional timed keep-awake support, with time, temperature, battery and app-exit safeguards.
 - Optional Seeed XIAO ESP32S3 + GC9A01 240×240 round LCD; firmware source included.

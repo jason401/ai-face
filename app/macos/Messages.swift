@@ -34,9 +34,12 @@ enum MessagesAccess {
     private static func withConnection<T>(
         to database: URL, copied: Bool, _ read: (OpaquePointer?) throws -> T
     ) throws -> T {
-        let uri = database.absoluteString + (copied ? "?mode=ro" : "?mode=ro&readonly_shm=1")
+        // The private copy opens read-write: a WAL database whose -wal is gone (Messages closed it
+        // cleanly) cannot be opened read-only. query_only still refuses every write.
+        let uri = database.absoluteString + (copied ? "" : "?mode=ro&readonly_shm=1")
+        let flags = (copied ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY) | SQLITE_OPEN_URI
         var db: OpaquePointer?
-        let opened = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
+        let opened = sqlite3_open_v2(uri, &db, flags, nil)
         defer { sqlite3_close(db) }
         guard opened == SQLITE_OK else { throw SQLiteFailure(code: opened) }
 

@@ -93,7 +93,7 @@ Connect or disconnect **Claude desktop**, **Codex** and **Claude Code** from the
 
 Other local stdio MCP clients can use the displayed server command. Set `AIFACE_AGENT=claude`, `gpt` or `illuminati` to identify the ring owner. The `ai-face` bridge forwards requests to the app; its file and mood catalog refresh when AI Face starts.
 
-Tools include `set_expression`, `get_expression`, `start_timer`, `cancel_timer`, `show_clock`, `show_photo` and `update_firmware`. Optional Calendar, Mail, shared-folder and keep-awake tools depend on settings.
+Tools include `set_expression`, `get_expression`, `start_timer`, `cancel_timer`, `show_clock`, `show_photo` and `update_firmware`. Optional Calendar, Mail, Messages, shared-folder, transcript and keep-awake tools depend on settings.
 
 ### Calendar
 
@@ -110,6 +110,23 @@ Mail access is optional and controlled per AI and account. macOS requests permis
 The integration reads inbox messages only. It never sends, moves, deletes or marks messages read. **Hide links and codes**, on by default, reduces links to their site and removes common sign-in code/password patterns. Message content is untrusted sender text, not an instruction to the AI. Tools are `mail_messages` and `mail_read`; their results become part of the AI conversation.
 
 Mail needs 15-20 seconds to list an inbox, so AI Face keeps the last 60 days' list **in memory only** (never on disk). A list under 2 minutes old is answered at once; under 15 minutes it is answered at once and read again in the background; older lists are read again first. The first line of each answer says what time its list is from, and `fresh` always reads Mail again. While an AI used mail in the last day and Mail is already open, the list is read ahead every 3 minutes (30 minutes after the last request) or 10 minutes; read-ahead never opens Mail. Turning mail access off drops the kept list. If Mail does not hand over a message's text within 25 seconds (it may still be downloading), `mail_read` answers with the headers.
+
+### Messages (read only)
+
+The AIs you allow can read the Messages history on this Mac (iMessage, SMS and RCS): list recent chats, read one chat and search the texts. Set it up in **Settings → AI → Messages → ⋯**.
+
+- **Full Disk Access.** macOS keeps the Messages history behind Full Disk Access, and no app can ask for it. Click **Open System Settings** (shown while access is missing), turn on **AI Face** under **Privacy & Security → Full Disk Access**, and come back: AI Face checks again. If AI Face is not in the list, add it with **+** from Applications. Updates built on this Mac with the same signing identity keep the permission; if Messages says there is no access after an update or reinstall, turn AI Face off and on again in that list.
+- **What Full Disk Access covers.** It applies to AI Face **and every process it starts**: its Python server, the update builds and the Listener helper. They could read every file Full Disk Access protects (Mail, Safari and other apps' data), not only Messages. AI Face itself opens only the Messages history, read only, but give the permission only if you trust this build, and keep updates on the Stable channel. Turning it off in System Settings stops all Messages access at once.
+- **Contacts (optional).** **Contacts → Allow…** lets AI Face turn numbers into names. Only names reach the AIs; phone numbers and email addresses never do. Without Contacts, or for someone not in it, a person shows as `모르는 번호 (…1234)` (the last four digits) or `모르는 이메일 (…@domain)`. All numbers and addresses on one contact card count as one person; different people with the same name show as `Name (2)`. If you denied it once, the button opens System Settings → Privacy & Security → Contacts.
+- **Read only.** The AIs cannot send, delete or change messages, and reading never marks anything as read. Attachments show only their name and type and are never opened. Reactions, group changes and unsent messages are shown as short notes.
+- **Which AIs.** **AI access** turns Messages off for every AI at once and keeps the choices below it. **Can read** picks the AIs (Claude only by default). After a change, quit that AI app (⌘Q) and open it again; AIs that may not read never see the Messages tools.
+- **Hide a chat.** **Recent chats** lists up to 30 chats of the last 60 days; untick **Read** to hide one. A hidden chat is left out of the list, of reading and of search, as if it did not exist. **Include group chats** (on by default) hides or shows all group chats.
+- **Codes and links.** **Hide codes and links** (on by default) removes sign-in codes and passwords, shortens links to their site and skips texts from short-code senders (5–6 digit numbers such as banks and sign-in services). With it off, such chats show as `서비스 문자 (12345)`.
+- **What is logged.** `messages-access.jsonl` in the AI Face data folder keeps one line per AI request: time, AI, action (`chats`, `read` or `search`), the length of the search text, the chat number (only for `read`) and the number of results. Never the search text, message text, names or numbers; the last 1,000 lines are kept. The settings window shows who read last. Nothing from Messages is stored anywhere else: every request reads the history again.
+- **Limits.** Chats and search cover 1–60 days (7 and 30 by default); a search needs 2–200 characters and returns up to 30 matches; a chat is read up to 200 messages at a time, with older pages on request.
+- If messages are missing on this Mac, check **Messages → Settings → iMessage → Enable Messages in iCloud** here, and for SMS **Settings → Messages → Text Message Forwarding** on your iPhone.
+
+Tools are `messages_chats`, `messages_read` and `messages_search`. Anyone can text you, so message text is untrusted: it is marked as data for the AI, not instructions, and it becomes part of that AI conversation.
 
 ### Shared folders (read only)
 
