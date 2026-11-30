@@ -177,7 +177,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--calendar") {
 if let i = CommandLine.arguments.firstIndex(of: "--mail") {
     exit(MailCLI.run(Array(CommandLine.arguments[(i + 1)...])))
 }
-// `AIFace --messages status`: check read access to Messages and exit.
+// AIFace --messages: answer a read-only Messages request and exit.
 if let i = CommandLine.arguments.firstIndex(of: "--messages") {
     exit(MessagesCLI.run(Array(CommandLine.arguments[(i + 1)...])))
 }

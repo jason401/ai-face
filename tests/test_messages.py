@@ -1,4 +1,4 @@
-"""Messages status uses synthetic databases and never touches the current user's Messages."""
+"""Messages CLI tests use synthetic databases in isolated temporary directories."""
 import json
 import os
 import shutil
@@ -12,25 +12,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.tests.messages_check.verify import build_cli, verify  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('xcrun'), 'needs macOS Swift')
-class MessagesStatusTests(unittest.TestCase):
+class MessagesCLITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
-        root = Path(work.name)
-        main = root / 'main.swift'
-        main.write_text('import Darwin\nexit(MessagesCLI.run(Array(CommandLine.arguments.dropFirst())))\n')
-        cls.binary = root / 'messages-check'
-        build = subprocess.run([
-            'xcrun', 'swiftc', '-swift-version', '5', '-D', 'AIFACE_TESTS',
-            '-o', str(cls.binary), str(ROOT / 'app/macos/Messages.swift'), str(main),
-        ], capture_output=True, text=True, timeout=120)
-        if build.returncode:
-            raise RuntimeError(build.stderr)
+        cls.binary = build_cli(Path(work.name))
 
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -41,8 +33,10 @@ class MessagesStatusTests(unittest.TestCase):
         self.db = self.root / 'chat #%? café.db'
 
     def run_cli(self, *args):
-        result = subprocess.run([self.binary, *args], check=True, capture_output=True, text=True, timeout=10,
-                                env={**os.environ, 'AIFACE_MESSAGES_DB': str(self.db), 'TMPDIR': str(self.temp)})
+        result = subprocess.run(
+            [self.binary, '--messages', *args], input='', check=True, capture_output=True, text=True, timeout=10,
+            env={**os.environ, 'AIFACE_MESSAGES_DB': str(self.db), 'TMPDIR': str(self.temp)},
+        )
         self.assertEqual(result.stderr, '')
         self.assertEqual(list(self.temp.iterdir()), [])
         return json.loads(result.stdout)
@@ -68,12 +62,24 @@ class MessagesStatusTests(unittest.TestCase):
             db.execute('CREATE TABLE message (text)')
         self.db.chmod(0)
         self.assert_status('denied')
+        self.assertEqual(self.run_cli('chats', '7'), {'error': 'no_access'})
 
     def test_schema_error_and_usage(self):
         with sqlite3.connect(self.db) as db:
             db.execute('CREATE TABLE other (text)')
         self.assertEqual(self.run_cli('status'), {'error': 'db_error'})
         self.assertEqual(self.run_cli('status', 'extra'), {'error': 'usage'})
+
+    def test_chats(self):
+        root = self.root / 'chats'
+        root.mkdir()
+        verify(self.binary, root)
+
+    def test_requires_fixture_path(self):
+        env = {**os.environ, 'AIFACE_MESSAGES_DB': ''}
+        result = subprocess.run([self.binary, '--messages', 'status'], check=True,
+                                capture_output=True, text=True, timeout=10, env=env)
+        self.assertEqual(json.loads(result.stdout), {'error': 'db_error'})
 
     def test_live_wal(self):
         with sqlite3.connect(self.db) as db:
