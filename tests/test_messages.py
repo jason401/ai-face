@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.tests.messages_check.verify import build_cli, verify, verify_read  # noqa: E402
+from tools.tests.messages_check.verify import build_cli, verify, verify_read, verify_search  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('xcrun'), 'needs macOS Swift')
@@ -89,6 +89,11 @@ class MessagesCLITests(unittest.TestCase):
         root = self.root / 'read'
         root.mkdir()
         verify_read(self.binary, root)
+
+    def test_search(self):
+        root = self.root / 'search'
+        root.mkdir()
+        verify_search(self.binary, root)
 
     def test_requires_fixture_path(self):
         env = {**os.environ, 'AIFACE_MESSAGES_DB': '', 'AIFACE_MESSAGES_CONTACTS': ''}

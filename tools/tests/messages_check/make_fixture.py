@@ -2,6 +2,7 @@
 import argparse
 import sqlite3
 import time
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -22,6 +23,7 @@ GUIDS = {
 ATTACHMENT_PATH = "/Users/synthetic/Library/Messages/Attachments/private/payload.jpg"
 EDIT_GUID = "opaque-private-message-key"
 FALLBACK_TEXT = "typedstream 대체 경로 👩‍🔬 " * 8
+LONG_SEARCH_TEXT = "가" * 200 + "목표단어" + "나" * 200
 
 
 def make_fixture(path, *, legacy=False, now=None):
@@ -161,6 +163,30 @@ def make_read_fixture(path, archive):
                        ((3000 + i, apple_now - 600 + i) for i in range(205)))
         db.executemany("INSERT INTO chat_message_join VALUES (202, ?)", ((3000 + i,) for i in range(205)))
     return now, fallback
+
+
+def make_search_fixture(path, archive):
+    """Add search rows on top of the read fixture and return its clock."""
+    now, _ = make_read_fixture(path, archive)
+    apple_now = now - APPLE_EPOCH
+    rows = [
+        # id, chat, age, text, archive, sender
+        (4001, 201, 15, None, archive(LONG_SEARCH_TEXT), 12),
+        (4002, 201, 14, unicodedata.normalize("NFD", "한글 검색 NFD 문장"), None, 11),
+        (4003, 201, 13, "경로 C:\\temp_100% 끝", None, 11),
+        (4004, 204, 12, "참여 없이 보낸 메시지", None, 14),  # chat 204 has no roster
+        (4005, 101, 2 * 86_400 - 60, "경계 안쪽", None, None),
+        (4006, 101, 2 * 86_400 + 60, "경계 바깥쪽", None, None),
+        (4007, 201, 11, None, archive("Mixed CASE Archive"), 12),
+        (4008, 201, 9, "Ascii Only\nText", b"ignored", 12),
+    ]
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executemany("""
+            INSERT INTO message (ROWID, date, text, attributedBody, handle_id, is_from_me)
+            VALUES (?, ?, ?, ?, ?, 0)
+        """, ((row, apple_now - age, text, body, sender) for row, _, age, text, body, sender in rows))
+        db.executemany("INSERT INTO chat_message_join VALUES (?, ?)", ((chat, row) for row, chat, *_ in rows))
+    return now
 
 
 if __name__ == "__main__":

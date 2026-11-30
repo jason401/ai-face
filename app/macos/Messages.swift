@@ -289,6 +289,12 @@ enum MessagesAccess {
         func handles(for personID: String) -> [Int64]? {
             handlesByID[personID]
         }
+
+        // Every person whose label contains the name, with the same matching as a chat query.
+        func handles(named name: String) -> [Int64] {
+            Set(byHandle.values.filter { $0.name.localizedCaseInsensitiveContains(name) }.map(\.id))
+                .flatMap { handlesByID[$0] ?? [] }.sorted()
+        }
     }
 
     private struct PhoneNumber {
@@ -577,6 +583,19 @@ enum MessagesAccess {
             return MessageContent(text: reactionText(kind), undecoded: false)
         }
 
+        let decoded = self.body(statement, at: start)
+        var body = decoded.text
+        if sqlite3_column_int64(statement, start + 5) != 0 {
+            body = body.isEmpty ? "[edited]" : "[edited] \(body)"
+        }
+        let metadata = try attachments()
+        let lines = body.isEmpty ? metadata : [body] + metadata
+        let sanitized = redacted(lines.joined(separator: "\n"), guid: guid, messageGUID: text(statement, start + 6))
+        return MessageContent(text: String(sanitized.prefix(8_000)), undecoded: decoded.undecoded)
+    }
+
+    // The stored body before markers, attachment lines and redaction.
+    private static func body(_ statement: OpaquePointer?, at start: Int32) -> MessageContent {
         var body = text(statement, start)
         var undecoded = false
         if body.isEmpty, sqlite3_column_type(statement, start + 1) != SQLITE_NULL {
@@ -591,14 +610,7 @@ enum MessagesAccess {
                 undecoded = true
             }
         }
-        body = body.replacingOccurrences(of: "\u{FFFC}", with: "")
-        if sqlite3_column_int64(statement, start + 5) != 0 {
-            body = body.isEmpty ? "[edited]" : "[edited] \(body)"
-        }
-        let metadata = try attachments()
-        let lines = body.isEmpty ? metadata : [body] + metadata
-        let sanitized = redacted(lines.joined(separator: "\n"), guid: guid, messageGUID: text(statement, start + 6))
-        return MessageContent(text: String(sanitized.prefix(8_000)), undecoded: undecoded)
+        return MessageContent(text: body.replacingOccurrences(of: "\u{FFFC}", with: ""), undecoded: undecoded)
     }
 
     private static let freeTextRedactions: [(NSRegularExpression, String)] = [
@@ -646,12 +658,15 @@ enum MessagesAccess {
         return "iMessage"
     }
 
+    private static func chatName(_ name: String, group: Bool, short: Bool, people: [Person]) -> String {
+        guard short || name.isEmpty else { return name }
+        let names = people.map(\.name).joined(separator: ", ")
+        return names.isEmpty ? (group ? "그룹 대화" : "이름 없는 대화") : names
+    }
+
     private static func matchingChat(_ chat: Chat, query: String) -> Chat? {
         var chat = chat
-        if chat.short || chat.name.isEmpty {
-            let names = chat.people.map(\.name).joined(separator: ", ")
-            chat.name = names.isEmpty ? (chat.group ? "그룹 대화" : "이름 없는 대화") : names
-        }
+        chat.name = chatName(chat.name, group: chat.group, short: chat.short, people: chat.people)
         if query.isEmpty || chat.name.localizedCaseInsensitiveContains(query)
             || chat.people.contains(where: { $0.name.localizedCaseInsensitiveContains(query) }) {
             return chat
@@ -936,6 +951,241 @@ enum MessagesAccess {
         return chats
     }
 
+    struct SearchOptions: Decodable {
+        var q: String
+        var hidden: [Int64]? = nil
+        var hideShort: Bool? = nil
+        var groups: Bool? = nil
+        var chat: Int64? = nil
+        var person: String? = nil
+        var limit: Int? = nil
+
+        private enum CodingKeys: String, CodingKey {
+            case q, hidden, groups, chat, person, limit
+            case hideShort = "hide_short"
+        }
+    }
+
+    struct SearchHit: Encodable {
+        let chat: Int64
+        let chatName: String
+        let id: Int64
+        let time: Double
+        let from: String
+        let person: String?
+        let snippet: String
+
+        private enum CodingKeys: String, CodingKey {
+            case chat, id, time, from, person, snippet
+            case chatName = "chat_name"
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var result = encoder.container(keyedBy: CodingKeys.self)
+            try result.encode(chat, forKey: .chat)
+            try result.encode(chatName, forKey: .chatName)
+            try result.encode(id, forKey: .id)
+            try result.encode(time, forKey: .time)
+            try result.encode(from, forKey: .from)
+            try result.encode(person, forKey: .person)
+            try result.encode(snippet, forKey: .snippet)
+        }
+    }
+
+    struct SearchPage: Encodable {
+        let results: [SearchHit]
+        let more: Bool
+        let undecoded: Int
+    }
+
+    private struct SearchChat {
+        let name: String
+        let guid: String
+        let shown: Bool
+        let shortHandle: Int64?
+    }
+
+    private static func searchChat(
+        _ db: OpaquePointer?, id: Int64, columns chat: Set<String>, people: People, options: SearchOptions
+    ) throws -> SearchChat {
+        let (guid, name, style) = try withStatement(db, """
+            SELECT \(field("guid", in: chat, alias: "c")), \(field("display_name", in: chat, alias: "c")),
+                \(field("style", in: chat, alias: "c"))
+            FROM chat AS c WHERE c.ROWID = ?
+            """) { statement -> (String, String, Int64?) in
+            try check(sqlite3_bind_int64(statement, 1, id))
+            guard try nextRow(statement) else { return ("", "", nil) }
+            let style = sqlite3_column_type(statement, 2) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 2)
+            return (text(statement, 0), text(statement, 1), style)
+        }
+        let roster = try withStatement(db, """
+            SELECT h.ROWID, h.id FROM chat_handle_join AS j JOIN handle AS h ON h.ROWID = j.handle_id
+            WHERE j.chat_id = ? ORDER BY h.ROWID
+            """) { statement -> [(Int64, String)] in
+            try check(sqlite3_bind_int64(statement, 1, id))
+            var roster: [(Int64, String)] = []
+            while try nextRow(statement) {
+                roster.append((sqlite3_column_int64(statement, 0), text(statement, 1)))
+            }
+            return roster
+        }
+        // The same classification as the chat list.
+        let group = style == 43 || (style != 45 && roster.count > 1)
+        let short = !group && roster.count == 1
+            && (5...6).contains(roster[0].1.utf8.count) && roster[0].1.utf8.allSatisfy { 48...57 ~= $0 }
+        var members: [Person] = []
+        for (handle, _) in roster {
+            if let person = people.person(handle: handle, showShort: short),
+               !members.contains(where: { $0.id == person.id }) {
+                members.append(person)
+            }
+        }
+        let title = redacted(name, guid: guid).trimmingCharacters(in: .whitespacesAndNewlines)
+        return SearchChat(name: chatName(title, group: group, short: short, people: members), guid: guid,
+                          shown: !(group && options.groups == false) && !(short && options.hideShort != false),
+                          shortHandle: short ? roster[0].0 : nil)
+    }
+
+    private static func matchRange(_ value: String, _ query: String) -> Range<String.Index>? {
+        // The same comparison as localizedCaseInsensitiveContains.
+        value.range(of: query, options: .caseInsensitive, locale: .current)
+    }
+
+    private static func snippet(_ value: String, around match: Range<String.Index>, width: Int = 160) -> String {
+        let matched = value.distance(from: match.lowerBound, to: match.upperBound)
+        var start = match.lowerBound
+        var end = match.upperBound
+        if matched >= width {
+            end = value.index(start, offsetBy: width)
+        } else {
+            let spare = width - matched
+            let before = value.distance(from: value.startIndex, to: start)
+            let after = value.distance(from: end, to: value.endIndex)
+            let takeBefore = min(before, max(spare / 2, spare - after))
+            start = value.index(start, offsetBy: -takeBefore)
+            end = value.index(end, offsetBy: min(after, spare - takeBefore))
+        }
+        let line = value[start..<end].components(separatedBy: .newlines).joined(separator: " ")
+        return (start > value.startIndex ? "…" : "") + line + (end < value.endIndex ? "…" : "")
+    }
+
+    static func search(days: Int, options: SearchOptions) throws -> SearchPage {
+        let query = options.q.trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = min(options.limit ?? 200, 200)
+        if let chat = options.chat, options.hidden?.contains(chat) == true { throw ReadFailure.notFound }
+        let (page, _) = try readDatabase { db -> SearchPage in
+            try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
+            let message = try columns(db, table: "message")
+            let chat = try columns(db, table: "chat")
+            guard message.contains("date"), !chat.isEmpty else { throw SQLiteFailure(code: SQLITE_ERROR) }
+            if let id = options.chat {
+                try withStatement(db, "SELECT 1 FROM chat WHERE ROWID = ?") { statement in
+                    try check(sqlite3_bind_int64(statement, 1, id))
+                    guard try nextRow(statement) else { throw ReadFailure.notFound }
+                }
+            }
+            let people = try self.people(in: db)
+
+            // A person is "me", an ID from an earlier answer, or a name resolved here so that
+            // names never have to be turned into handles outside Swift.
+            var fromMe = false
+            var handles: [Int64]?
+            if let person = options.person?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                if person == "me" {
+                    fromMe = true
+                } else if person.range(of: #"\Ap[0-9]+\z"#, options: .regularExpression) != nil {
+                    guard let found = people.handles(for: person) else { throw ReadFailure.notFound }
+                    handles = found
+                } else {
+                    let found = people.handles(named: person)
+                    guard !found.isEmpty else { throw ReadFailure.notFound }
+                    handles = found
+                }
+            }
+            guard limit > 0 else { return SearchPage(results: [], more: false, undecoded: 0) }
+
+            // SQLite's LIKE folds ASCII case only, so it can only narrow ASCII queries safely.
+            // Rows without a text value still need their attributedBody decoded.
+            let like = query.unicodeScalars.allSatisfy { $0.isASCII }
+                ? "%" + query.replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
+                : nil
+            let handle = field("handle_id", in: message, alias: "m")
+            let stored = field("text", in: message, alias: "m")
+            let sql = """
+                SELECT m.ROWID, j.chat_id, \(appleSeconds("m.date")) AS seconds, \(appleNanos("m.date")) AS nanos,
+                    \(field("is_from_me", in: message, alias: "m")), \(handle),
+                    \(contentFields(message, alias: "m"))
+                FROM message AS m JOIN chat_message_join AS j ON j.message_id = m.ROWID
+                WHERE ((m.date <= 1000000000000 AND m.date BETWEEN ?1 AND ?2)
+                    OR (m.date > 1000000000000 AND m.date BETWEEN ?3 AND ?4))
+                  AND j.chat_id NOT IN (SELECT value FROM json_each(?5))
+                  AND (?6 IS NULL OR j.chat_id = ?6)
+                  AND NOT \(isTapback(message, alias: "m"))
+                  AND COALESCE(\(field("item_type", in: message, alias: "m")), 0) = 0
+                  AND COALESCE(\(field("date_retracted", in: message, alias: "m")), 0) = 0
+                  AND (NOT ?7 OR \(field("is_from_me", in: message, alias: "m")) = 1)
+                  AND (?8 IS NULL OR \(handle) IN (SELECT value FROM json_each(?8))
+                      OR j.chat_id IN (SELECT chat_id FROM chat_handle_join
+                                       WHERE handle_id IN (SELECT value FROM json_each(?8))))
+                  AND (?9 IS NULL OR COALESCE(\(stored), '') = '' OR \(stored) LIKE ?9 ESCAPE '\\')
+                ORDER BY seconds DESC, nanos DESC, m.ROWID DESC, j.chat_id
+                """
+            let now = Date().timeIntervalSinceReferenceDate
+            let start = now - Double(days) * 86_400
+            let encoder = JSONEncoder()
+            let hidden = String(decoding: try encoder.encode(options.hidden ?? []), as: UTF8.self)
+            let personHandles = try handles.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            return try withStatement(db, sql) { statement in
+                try check(sqlite3_bind_double(statement, 1, start))
+                try check(sqlite3_bind_double(statement, 2, now))
+                try check(sqlite3_bind_double(statement, 3, start * 1_000_000_000))
+                try check(sqlite3_bind_double(statement, 4, now * 1_000_000_000))
+                try check(sqlite3_bind_text(statement, 5, hidden, -1, transient))
+                if let chat = options.chat { try check(sqlite3_bind_int64(statement, 6, chat)) }
+                try check(sqlite3_bind_int(statement, 7, fromMe ? 1 : 0))
+                if let personHandles { try check(sqlite3_bind_text(statement, 8, personHandles, -1, transient)) }
+                if let like { try check(sqlite3_bind_text(statement, 9, like, -1, transient)) }
+
+                var results: [SearchHit] = []
+                var chats: [Int64: SearchChat] = [:]
+                var undecoded = 0
+                while try nextRow(statement) {
+                    let chatID = sqlite3_column_int64(statement, 1)
+                    let info = try chats[chatID] ?? searchChat(db, id: chatID, columns: chat, people: people,
+                                                               options: options)
+                    chats[chatID] = info
+                    guard info.shown else { continue }
+                    let raw = self.body(statement, at: 6)
+                    if raw.undecoded {
+                        undecoded += 1
+                        continue
+                    }
+                    // Match the stored body first so most rows skip redaction, then match again
+                    // on the text that would be shown so a hidden number or address never matches.
+                    guard matchRange(raw.text, query) != nil else { continue }
+                    let shown = try content(statement, at: 6, guid: info.guid) { [] }
+                    guard let match = matchRange(shown.text, query) else { continue }
+                    if results.count == limit {
+                        return SearchPage(results: results, more: true, undecoded: undecoded)
+                    }
+                    let fromMe = sqlite3_column_int(statement, 4) != 0
+                    let handle = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 5)
+                    let sender = people.person(handle: handle, isFromMe: fromMe,
+                                               showShort: handle != nil && handle == info.shortHandle)
+                    results.append(SearchHit(
+                        chat: chatID, chatName: info.name, id: sqlite3_column_int64(statement, 0),
+                        time: unixTime(statement, seconds: 2, nanos: 3), from: sender?.name ?? "알 수 없는 발신자",
+                        person: fromMe ? nil : sender?.id, snippet: snippet(shown.text, around: match)
+                    ))
+                }
+                return SearchPage(results: results, more: false, undecoded: undecoded)
+            }
+        }
+        return page
+    }
+
     static func chatError(_ error: Error) -> [String: String] {
         if case ReadFailure.notFound = error { return ["error": "not_found"] }
         return ["error": errorName(error)]
@@ -946,6 +1196,7 @@ enum MessagesCLI {
     static func run(_ args: [String]) -> Int32 {
         if args == ["status"] { return output(MessagesAccess.status()) }
         if args.first == "read" { return read(Array(args.dropFirst())) }
+        if args.first == "search" { return search(Array(args.dropFirst())) }
         return chats(args)
     }
 
@@ -998,6 +1249,22 @@ enum MessagesCLI {
         do {
             return try output(MessagesAccess.read(chat: chat, before: before, limit: limit ?? 50,
                                                   includeTapbacks: tapbacks, options: options))
+        } catch {
+            return output(MessagesAccess.chatError(error))
+        }
+    }
+
+    // The query arrives only on stdin, never in argv where ps can see it.
+    private static func search(_ args: [String]) -> Int32 {
+        guard args.count == 1, let days = Int(args[0]), (1...60).contains(days) else { return output(usage) }
+        let input = FileHandle.standardInput.readDataToEndOfFile()
+        guard let options = try? JSONDecoder().decode(MessagesAccess.SearchOptions.self, from: input),
+              (2...200).contains(options.q.trimmingCharacters(in: .whitespacesAndNewlines).count),
+              (options.limit ?? 0) >= 0, (options.chat ?? 1) > 0,
+              options.person.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) != false
+        else { return output(usage) }
+        do {
+            return try output(MessagesAccess.search(days: days, options: options))
         } catch {
             return output(MessagesAccess.chatError(error))
         }

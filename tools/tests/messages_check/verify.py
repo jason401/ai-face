@@ -6,15 +6,16 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
 if __package__:
-    from .make_fixture import (ATTACHMENT_PATH, EDIT_GUID, EMAIL, FALLBACK_TEXT, GUIDS,
-                               OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture, make_read_fixture)
+    from .make_fixture import (ATTACHMENT_PATH, EDIT_GUID, EMAIL, FALLBACK_TEXT, GUIDS, OTHER_PHONE, PHONE,
+                               QUOTED_EMAIL, make_fixture, make_read_fixture, make_search_fixture)
 else:
-    from make_fixture import (ATTACHMENT_PATH, EDIT_GUID, EMAIL, FALLBACK_TEXT, GUIDS,
-                              OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture, make_read_fixture)
+    from make_fixture import (ATTACHMENT_PATH, EDIT_GUID, EMAIL, FALLBACK_TEXT, GUIDS, OTHER_PHONE, PHONE,
+                              QUOTED_EMAIL, make_fixture, make_read_fixture, make_search_fixture)
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTACTS = Path(__file__).with_name("contacts.json")
@@ -398,6 +399,139 @@ def verify_read(binary, root):
     assert db.read_bytes() == original
 
 
+def verify_search(binary, root):
+    db = root / "search.db"
+    tmp = root / "tmp"
+    tmp.mkdir()
+    env = {**os.environ, "AIFACE_MESSAGES_DB": str(db),
+           "AIFACE_MESSAGES_CONTACTS": str(CONTACTS), "TMPDIR": str(tmp)}
+
+    def invoke(args, raw=b"", overrides=None):
+        result = subprocess.run([binary, *args], input=raw, capture_output=True, check=True,
+                                env={**env, **(overrides or {})}, timeout=10)
+        assert result.stderr == b"", result.stderr
+        assert list(tmp.iterdir()) == [], list(tmp.iterdir())
+        return result.stdout
+
+    now = make_search_fixture(db, lambda body: invoke(["--fixture-archive"], body.encode("utf-8")))
+    original = db.read_bytes()
+    forbidden = [
+        PHONE, OTHER_PHONE, EMAIL, QUOTED_EMAIL, *GUIDS.values(), ATTACHMENT_PATH, EDIT_GUID,
+        "opaque-read-chat-key", "reaction quoted text", "private unsent content", "private group event",
+        "\ufffc", "12345", "234567",
+    ]
+
+    def search(query=None, days="7", *, raw=None, overrides=None, allow_short=False, **options):
+        if raw is None:
+            raw = json.dumps({**({} if query is None else {"q": query}), **options}).encode()
+        result = json.loads(invoke(["--messages", "search", days], raw, overrides))
+        text = json.dumps(result, ensure_ascii=False)
+        for private in forbidden[:-2] if allow_short else forbidden:
+            assert private not in text, (private, text)
+        return result
+
+    def ids(result):
+        return [hit["id"] for hit in result["results"]]
+
+    # A word that exists only in attributedBody, with the sender and chat labels resolved in Swift.
+    assert search("복구한") == {"results": [{
+        "chat": 201, "chat_name": "김민수", "id": 2013, "time": now - 60, "from": "알 수 없는 발신자",
+        "person": None, "snippet": "빈 text에서 복구한 본문",
+    }], "more": False, "undecoded": 1}
+    assert ids(search("TEXT에서")) == [2013]
+    assert ids(search("세상")) == [2018]  # U+FFFC removed before matching
+    assert ids(search("TYPEDSTREAM 대체")) == [2014]  # typedstream fallback decoder
+    assert ids(search("mixed case")) == [4007]  # ASCII query: the LIKE prefilter keeps rows without text
+    assert ids(search("ascii only")) == [4008]  # text wins over attributedBody
+    assert search("ascii only")["results"][0]["snippet"] == "Ascii Only Text"
+    assert ids(search(":\\temp_100%")) == [4003]  # LIKE wildcards and the escape character are literal
+    assert search("%%")["results"] == search("__")["results"] == []
+    nfd = search("검색 nfd")
+    assert ids(nfd) == [4002] and unicodedata.normalize("NFC", nfd["results"][0]["snippet"]) == "한글 검색 NFD 문장"
+    edited = search("수정 🧪")["results"]
+    assert [hit["snippet"] for hit in edited] == ["[edited] 수정 🧪 [전화번호] [이메일] [대화 ID] [메시지 ID]"], edited
+    long = search("목표단어")["results"][0]["snippet"]
+    assert long == "…" + "가" * 78 + "목표단어" + "나" * 78 + "…", long
+
+    # Reactions, unsent messages, group events, attachments and redacted values never match.
+    for query in ("quoted", "unsent", "private", "group event", "payload", "사진.jpg", "555", "example.test",
+                  "opaque", "SMS;-;"):
+        assert search(query)["results"] == [], query
+
+    # Hidden chats, chat filter, groups and short codes.
+    assert search("복구한", hidden=[201])["results"] == []
+    assert search("복구한", chat=201, hidden=[201]) == {"error": "not_found"}
+    assert search("복구한", chat=999) == {"error": "not_found"}
+    assert search("복구한", chat=202)["results"] == []
+    assert ids(search("복구한", chat=201)) == [2013]
+    assert search("복구한", groups=False)["results"] == []
+    assert ids(search("문자")) == [3, 4, 2]
+    assert ids(search("문자", groups=False)) == [3, 4, 2]
+    shown = search("문자", hide_short=False, allow_short=True)["results"]
+    assert [hit["id"] for hit in shown] == [6, 9, 3, 4, 2], shown
+    assert [(hit["chat_name"], hit["from"], hit["person"]) for hit in shown[:2]] == [
+        ("서비스 문자 (12345)", "서비스 문자 (12345)", "p13"), ("서비스 문자 (234567)", "서비스 문자 (234567)", "p15"),
+    ]
+    assert [(hit["chat_name"], hit["from"]) for hit in shown[2:]] == [
+        ("연락처 [전화번호]", "알 수 없는 발신자"), ("연락처 [전화번호]", "알 수 없는 발신자"), ("연락처 [전화번호]", "나"),
+    ]
+
+    # Period boundaries: the window ends now and starts exactly days * 24 h ago.
+    assert ids(search("경계", "2")) == [4005]
+    assert ids(search("경계", "3")) == [4005, 4006]
+    assert ids(search("기간 밖")) == []
+    assert ids(search("기간 밖", "10")) == [1, 8]
+    assert search("미래", "60")["results"] == []
+
+    # A person is an ID, a name resolved in Swift, or "me". Sent and joined chats both count.
+    for person in ("p11", "민수", " 김민수 "):
+        assert ids(search("문자", person=person)) == [3, 4, 2], person
+        assert ids(search("참여 없이", person=person)) == [4004], person
+        assert ids(search("단축", person=person)) == [10], person
+    assert ids(search("문자", person="me")) == [2]
+    assert ids(search("단축", person="p13")) == [10]
+    assert search("참여 없이", person="p13")["results"] == []
+    assert ids(search("참여 없이")) == [4004]
+    for person in ("엄마", "p12", "p999", "0123", "example"):
+        assert search("문자", person=person) == {"error": "not_found"}, person
+    no_contacts = {"AIFACE_MESSAGES_CONTACTS": ""}
+    assert search("문자", person="민수", overrides=no_contacts) == {"error": "not_found"}
+    assert ids(search("문자", person="p11", overrides=no_contacts)) == [3, 4, 2]
+    assert search("복구한", overrides=no_contacts)["results"][0]["chat_name"] == (
+        "모르는 번호 (…0123), 모르는 이메일 (…@example.test)")
+
+    # Limits.
+    bulk = search("BULK")
+    assert len(bulk["results"]) == 200 and bulk["more"] is True
+    assert ids(bulk) == list(range(3204, 3004, -1))
+    assert search("bulk", limit=300)["results"] == bulk["results"]
+    assert search("bulk", limit=5) == {**search("bulk", limit=5), "more": True}
+    assert ids(search("bulk", limit=5)) == [3204, 3203, 3202, 3201, 3200]
+    assert search("bulk", limit=0) == {"results": [], "more": False, "undecoded": 0}
+
+    # The query is never accepted from argv.
+    valid = json.dumps({"q": "복구한"}).encode()
+    for args, raw in ((["search", "7", "복구한"], valid), (["search"], valid), (["search", "0"], valid),
+                      (["search", "61"], valid), (["search", "seven"], valid), (["search", "7"], b""),
+                      (["search", "7"], b"{")):
+        assert json.loads(invoke(["--messages", *args], raw)) == {"error": "usage"}, args
+    for options in ({}, {"q": "복"}, {"q": "  복  "}, {"q": 12}, {"q": "가" * 201}, {"q": "문자", "limit": -1},
+                    {"q": "문자", "chat": 0}, {"q": "문자", "chat": "201"}, {"q": "문자", "person": "  "},
+                    {"q": "문자", "hidden": ["201"]}, {"q": "문자", "person": 11}):
+        assert search(raw=json.dumps(options).encode()) == {"error": "usage"}, options
+    assert ids(search(raw=json.dumps({"q": "문자", "chat": None, "person": None}).encode())) == [3, 4, 2]
+    longest = search("가" * 200, "60")["results"]
+    assert [(hit["id"], hit["snippet"]) for hit in longest] == [(4001, "가" * 160 + "…")], longest
+    assert ids(search("문자", "60")) == [3, 4, 2, 1]
+
+    legacy = root / "legacy.db"
+    make_fixture(legacy, legacy=True, now=now)
+    assert search("문자", overrides={"AIFACE_MESSAGES_DB": str(legacy)}) == {
+        "results": [], "more": False, "undecoded": 0}
+    assert search("문자", overrides={"AIFACE_MESSAGES_DB": str(root / "missing.db")}) == {"error": "missing"}
+    assert db.read_bytes() == original
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -406,3 +540,6 @@ if __name__ == "__main__":
         read_root = root / "read"
         read_root.mkdir()
         verify_read(binary, read_root)
+        search_root = root / "search"
+        search_root.mkdir()
+        verify_search(binary, search_root)
