@@ -1,0 +1,35 @@
+{
+  "status": "allowed",
+  "cards": [
+    {
+      "name": "김민수",
+      "phones": ["650-555-0123", "+1 (408) 555-0456", "00 61 2 5550 0200", "7777777", "001-1-650-555-5555"],
+      "emails": ["FIXTURE.PERSON@EXAMPLE.TEST"]
+    },
+    {
+      "name": "김민수",
+      "phones": ["+16505550123", "\u202a+82 1234567890\u202c"],
+      "emails": ["fixture.person@example.test"]
+    },
+    {
+      "name": "Lab visible.person@example.test +1 (650) 555-9999",
+      "phones": [],
+      "emails": ["private.name@name.test"]
+    },
+    {
+      "name": "단축번호에 연결하면 안 되는 연락처",
+      "phones": ["12345", "234567"],
+      "emails": []
+    },
+    {
+      "name": "김민수 (2)",
+      "phones": [],
+      "emails": ["literal.suffix@name.test"]
+    },
+    {
+      "name": " ",
+      "phones": [],
+      "emails": ["blank@name.test"]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import Contacts
 import Darwin
 import Foundation
 import SQLite3
@@ -155,11 +156,86 @@ enum MessagesAccess {
         }
     }
 
+    private enum ContactsStatus: String, Decodable {
+        case allowed, denied
+        case notDetermined = "not_determined"
+    }
+
+    private struct ContactCard: Decodable {
+        let name: String
+        let phones: [String]
+        let emails: [String]
+    }
+
+    #if AIFACE_TESTS
+    private struct ContactsFixture: Decodable {
+        let status: ContactsStatus
+        let cards: [ContactCard]?
+    }
+
+    private static let contactsFixture: ContactsFixture? = {
+        guard let path = ProcessInfo.processInfo.environment["AIFACE_MESSAGES_CONTACTS"],
+              !path.isEmpty, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+        return try? JSONDecoder().decode(ContactsFixture.self, from: data)
+    }()
+    #endif
+
+    private static var contactsStatus: ContactsStatus {
+        #if AIFACE_TESTS
+        return contactsFixture?.status ?? .notDetermined
+        #else
+        switch CNContactStore.authorizationStatus(for: .contacts) {
+        case .authorized: return .allowed
+        case .notDetermined: return .notDetermined
+        default: return .denied
+        }
+        #endif
+    }
+
+    static func requestContacts(_ done: @escaping (Bool) -> Void) {
+        #if AIFACE_TESTS
+        DispatchQueue.main.async { done(contactsStatus == .allowed) }
+        #else
+        let store = CNContactStore()
+        store.requestAccess(for: .contacts) { granted, _ in
+            DispatchQueue.main.async { done(granted) }
+        }
+        #endif
+    }
+
+    private static func contactCards() -> [ContactCard] {
+        guard contactsStatus == .allowed else { return [] }
+        #if AIFACE_TESTS
+        return contactsFixture?.cards ?? []
+        #else
+        let request = CNContactFetchRequest(keysToFetch: [
+            CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
+            CNContactPhoneNumbersKey as CNKeyDescriptor,
+            CNContactEmailAddressesKey as CNKeyDescriptor,
+        ])
+        request.sortOrder = .userDefault
+        let formatter = CNContactFormatter()
+        formatter.style = .fullName
+        var cards: [ContactCard] = []
+        do {
+            try CNContactStore().enumerateContacts(with: request) { contact, _ in
+                cards.append(ContactCard(name: formatter.string(from: contact) ?? "",
+                                         phones: contact.phoneNumbers.map { $0.value.stringValue },
+                                         emails: contact.emailAddresses.map { $0.value as String }))
+            }
+            return cards
+        } catch {
+            return []
+        }
+        #endif
+    }
+
     static func status() -> [String: String] {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let macos = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        let contacts = contactsStatus.rawValue
         func result(_ access: String, opened: String = "direct") -> [String: String] {
-            ["access": access, "macos": macos, "opened": opened]
+            ["access": access, "macos": macos, "opened": opened, "contacts": contacts]
         }
 
         do {
@@ -173,7 +249,7 @@ enum MessagesAccess {
             switch errorName(error) {
             case "missing": return result("missing")
             case "no_access": return result("denied")
-            case let name: return ["error": name]
+            case let name: return ["error": name, "contacts": contacts]
             }
         }
     }
@@ -183,9 +259,10 @@ enum MessagesAccess {
         var hideShort: Bool? = nil
         var groups: Bool? = nil
         var limit: Int? = nil
+        var query: String? = nil
 
         private enum CodingKeys: String, CodingKey {
-            case hidden, groups, limit
+            case hidden, groups, limit, query
             case hideShort = "hide_short"
         }
     }
@@ -194,6 +271,138 @@ enum MessagesAccess {
         let id: String
         let name: String
     }
+
+    struct People {
+        fileprivate let byHandle: [Int64: Person]
+        fileprivate let handlesByID: [String: [Int64]]
+        fileprivate let shortCodes: [Int64: String]
+
+        func person(handle: Int64?, isFromMe: Bool = false, showShort: Bool = false) -> Person? {
+            if isFromMe { return Person(id: "me", name: "나") }
+            guard let handle, let person = byHandle[handle] else { return nil }
+            if showShort, let code = shortCodes[handle] {
+                return Person(id: person.id, name: "서비스 문자 (\(code))")
+            }
+            return person
+        }
+
+        func handles(for personID: String) -> [Int64]? {
+            handlesByID[personID]
+        }
+    }
+
+    private struct PhoneNumber {
+        let digits: String
+        let hasCountryCode: Bool
+
+        var suffix: String { String(digits.suffix(10)) }
+
+        init?(_ address: String) {
+            let visible = address.unicodeScalars.filter { $0.properties.generalCategory != .format }
+            let address = String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !address.contains(where: \.isLetter), !address.contains("@") else { return nil }
+            let digits = address.compactMap { character -> String? in
+                guard let digit = character.wholeNumberValue, (0...9).contains(digit) else { return nil }
+                return String(digit)
+            }.joined()
+            guard !digits.isEmpty else { return nil }
+            // A separate 00 prefix is unambiguous. Digits such as the 001 carrier prefix are not.
+            let hasInternationalPrefix = address.hasPrefix("00") && address.dropFirst(2).first?.isWhitespace == true
+            self.hasCountryCode = address.hasPrefix("+") || hasInternationalPrefix
+            self.digits = hasInternationalPrefix ? String(digits.dropFirst(2)) : digits
+        }
+    }
+
+    private struct ContactMatches {
+        private var emails: [String: Int] = [:]
+        private var international: [String: Int] = [:]
+        private var internationalSuffix: [String: Int] = [:]
+        private var localSuffix: [String: Int] = [:]
+
+        init(_ cards: [ContactCard]) {
+            for (index, card) in cards.enumerated() {
+                for address in card.emails {
+                    let email = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    emails[email] = emails[email] ?? index
+                }
+                for address in card.phones {
+                    guard let phone = PhoneNumber(address) else { continue }
+                    if phone.hasCountryCode {
+                        international[phone.digits] = international[phone.digits] ?? index
+                        internationalSuffix[phone.suffix] = internationalSuffix[phone.suffix] ?? index
+                    } else {
+                        localSuffix[phone.suffix] = localSuffix[phone.suffix] ?? index
+                    }
+                }
+            }
+        }
+
+        func card(for address: String) -> Int? {
+            if address.contains("@") {
+                return emails[address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()]
+            }
+            guard let phone = PhoneNumber(address) else { return nil }
+            let first = phone.hasCountryCode ? international[phone.digits] : internationalSuffix[phone.suffix]
+            return [first, localSuffix[phone.suffix]].compactMap { $0 }.min()
+        }
+    }
+
+    static func people(in db: OpaquePointer?) throws -> People {
+        let handles: [(Int64, String)] = try withStatement(db, "SELECT ROWID, id FROM handle ORDER BY ROWID") { statement in
+            var handles: [(Int64, String)] = []
+            while try nextRow(statement) {
+                handles.append((sqlite3_column_int64(statement, 0), text(statement, 1)))
+            }
+            return handles
+        }
+        let cards = contactCards()
+        let matches = ContactMatches(cards)
+        var byHandle: [Int64: Person] = [:]
+        var handlesByID: [String: [Int64]] = [:]
+        var shortCodes: [Int64: String] = [:]
+        var cardHandles: [Int: [Int64]] = [:]
+        var cardOrder: [Int] = []
+
+        for (handle, address) in handles {
+            let short = (5...6).contains(address.utf8.count) && address.utf8.allSatisfy { 48...57 ~= $0 }
+            if short { shortCodes[handle] = address }
+            if !short, let card = matches.card(for: address) {
+                if cardHandles[card] == nil { cardOrder.append(card) }
+                cardHandles[card, default: []].append(handle)
+            } else {
+                let id = "p\(handle)"
+                byHandle[handle] = Person(id: id, name: unknownPersonName(address))
+                handlesByID[id] = [handle]
+            }
+        }
+
+        // Handles are visited in ROWID order. A card's first handle fixes its ID and name suffix
+        // across date ranges, hidden chats, and searches.
+        var nameCounts: [String: Int] = [:]
+        var usedNames = Set<String>()
+        for card in cardOrder {
+            guard let handles = cardHandles[card], let first = handles.first else { continue }
+            let formatted = redacted(cards[card].name, guid: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = formatted.isEmpty ? "이름 없는 연락처" : formatted
+            var number = nameCounts[name, default: 0] + 1
+            var label = number == 1 ? name : "\(name) (\(number))"
+            while !usedNames.insert(label).inserted {
+                number += 1
+                label = "\(name) (\(number))"
+            }
+            nameCounts[name] = number
+            let person = Person(id: "p\(first)", name: label)
+            for handle in handles { byHandle[handle] = person }
+            handlesByID[person.id] = handles
+        }
+        return People(byHandle: byHandle, handlesByID: handlesByID, shortCodes: shortCodes)
+    }
+
+    #if AIFACE_TESTS
+    static func fixturePeople() throws -> People {
+        try readDatabase(people(in:)).0
+    }
+    #endif
 
     struct Chat: Encodable {
         let chat: Int64
@@ -235,8 +444,7 @@ enum MessagesAccess {
         return result
     }
 
-    private static func personName(_ address: String, short: Bool) -> String {
-        if short { return "서비스 문자 (\(address))" }
+    private static func unknownPersonName(_ address: String) -> String {
         if let at = address.lastIndex(of: "@") {
             let domain = String(address[address.index(after: at)...])
             if address != "…@\(domain)",
@@ -261,13 +469,32 @@ enum MessagesAccess {
         return "iMessage"
     }
 
+    private static func matchingChat(_ chat: Chat, query: String) -> Chat? {
+        var chat = chat
+        if chat.short || chat.name.isEmpty {
+            let names = chat.people.map(\.name).joined(separator: ", ")
+            chat.name = names.isEmpty ? (chat.group ? "그룹 대화" : "이름 없는 대화") : names
+        }
+        if query.isEmpty || chat.name.localizedCaseInsensitiveContains(query)
+            || chat.people.contains(where: { $0.name.localizedCaseInsensitiveContains(query) }) {
+            return chat
+        }
+        return nil
+    }
+
     static func chats(days: Int, options: ChatOptions) throws -> [Chat] {
+        let query = (options.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = max(0, min(options.limit ?? 300, 300))
         let (chats, _) = try readDatabase { db in
+            // Keep both the handle index and the chat roster in the same read snapshot.
+            try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
             let message = try columns(db, table: "message")
             let chat = try columns(db, table: "chat")
             guard message.contains("date"), !chat.isEmpty else {
                 throw SQLiteFailure(code: SQLITE_ERROR)
             }
+            guard limit > 0 else { return [Chat]() }
+            let people = try self.people(in: db)
             let style = chat.contains("style") ? "c.style" : "NULL"
             let displayName = chat.contains("display_name") ? "c.display_name" : "NULL"
             let guid = chat.contains("guid") ? "c.guid" : "NULL"
@@ -301,7 +528,7 @@ enum MessagesAccess {
                     SELECT chat_id, message_id, seconds, nanos FROM ranked WHERE rank = 1
                 ),
                 roster AS (
-                    SELECT DISTINCT j.chat_id, h.ROWID AS person_id, h.id AS address
+                    SELECT DISTINCT j.chat_id, h.ROWID AS handle_id, h.id AS address
                     FROM latest AS l
                     JOIN chat_handle_join AS j ON j.chat_id = l.chat_id
                     JOIN handle AS h ON h.ROWID = j.handle_id
@@ -332,9 +559,9 @@ enum MessagesAccess {
                     JOIN message AS m ON m.ROWID = s.message_id
                 )
                 SELECT d.chat_id, d.name, d.is_group, d.chat_service, d.message_service, d.seconds,
-                    d.nanos, d.unread, d.is_short, d.preview, d.guid, r.person_id, r.address
+                    d.nanos, d.unread, d.is_short, d.preview, d.guid, r.handle_id
                 FROM details AS d LEFT JOIN roster AS r ON r.chat_id = d.chat_id
-                ORDER BY d.seconds DESC, d.nanos DESC, d.chat_id DESC, r.person_id
+                ORDER BY d.seconds DESC, d.nanos DESC, d.chat_id DESC, r.handle_id
                 """
             let now = Date().timeIntervalSinceReferenceDate
             let start = now - Double(days) * 86_400
@@ -347,35 +574,41 @@ enum MessagesAccess {
                 try check(sqlite3_bind_text(statement, 5, hidden, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)))
                 try check(sqlite3_bind_int(statement, 6, (options.groups ?? true) ? 1 : 0))
                 try check(sqlite3_bind_int(statement, 7, (options.hideShort ?? true) ? 1 : 0))
-                try check(sqlite3_bind_int(statement, 8, Int32(max(0, min(options.limit ?? 300, 300)))))
+                // A name can only be matched after resolving the roster in Swift.
+                try check(sqlite3_bind_int(statement, 8, query.isEmpty ? Int32(limit) : -1))
 
                 var chats: [Chat] = []
+                var current: Chat?
+                var seenPeople = Set<String>()
                 while try nextRow(statement) {
                     let id = sqlite3_column_int64(statement, 0)
                     let short = sqlite3_column_int(statement, 8) != 0
-                    if chats.last?.chat != id {
+                    if current?.chat != id {
+                        if let current, let match = matchingChat(current, query: query) {
+                            chats.append(match)
+                            if chats.count == limit { return chats }
+                        }
                         let guid = text(statement, 10)
                         let last = sqlite3_column_double(statement, 5) + 978_307_200
                             + sqlite3_column_double(statement, 6) / 1_000_000_000
-                        chats.append(Chat(
+                        current = Chat(
                             chat: id, name: redacted(text(statement, 1), guid: guid)
                                 .trimmingCharacters(in: .whitespacesAndNewlines),
                             group: sqlite3_column_int(statement, 2) != 0,
                             service: serviceName(text(statement, 4), text(statement, 3)), last: last,
                             unread: sqlite3_column_int64(statement, 7), people: [], short: short,
                             preview: String(redacted(text(statement, 9), guid: guid).prefix(8_000))
-                        ))
+                        )
+                        seenPeople.removeAll(keepingCapacity: true)
                     }
-                    if sqlite3_column_type(statement, 11) != SQLITE_NULL {
-                        let person = Person(id: "p\(sqlite3_column_int64(statement, 11))",
-                                            name: personName(text(statement, 12), short: short))
-                        chats[chats.count - 1].people.append(person)
+                    if sqlite3_column_type(statement, 11) != SQLITE_NULL,
+                       let person = people.person(handle: sqlite3_column_int64(statement, 11), showShort: short),
+                       seenPeople.insert(person.id).inserted {
+                        current?.people.append(person)
                     }
                 }
-                for index in chats.indices where chats[index].short || chats[index].name.isEmpty {
-                    let chat = chats[index]
-                    let names = chat.people.map(\.name).joined(separator: ", ")
-                    chats[index].name = names.isEmpty ? (chat.group ? "그룹 대화" : "이름 없는 대화") : names
+                if let current, let match = matchingChat(current, query: query) {
+                    chats.append(match)
                 }
                 return chats
             }

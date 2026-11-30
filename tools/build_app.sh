@@ -23,7 +23,7 @@ mkdir -p "$CANDIDATE/Contents/MacOS" "$CANDIDATE/Contents/Helpers" "$CANDIDATE/C
 ARCH="${AIFACE_BUILD_ARCH:-$(uname -m)}"
 case "$ARCH" in arm64|x86_64) ;; *) echo "Unsupported architecture: $ARCH" >&2; exit 2 ;; esac
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" \
-  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage \
+  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage \
   -o "$CANDIDATE/Contents/MacOS/AIFace" app/macos/*.swift >"$LOG" 2>&1
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" -framework Cocoa tools/install_bridge.swift \
   -o "$CANDIDATE/Contents/Helpers/InstallBridge" >>"$LOG" 2>&1
@@ -72,6 +72,7 @@ cat > "$CANDIDATE/Contents/Info.plist" <<'PLIST'
 <key>NSAppleEventsUsageDescription</key><string>AI Face reads your mail in the Mail app (read only) so the AI apps you allow (Settings → AI) can answer questions about it. It never sends, moves or deletes mail.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>AI Face reads your calendar so the AI apps you allow (Settings → AI) can answer questions about your schedule. It never changes events.</string>
 <key>NSCalendarsUsageDescription</key><string>AI Face reads your calendar so the AI apps you allow (Settings → AI) can answer questions about your schedule. It never changes events.</string>
+<key>NSContactsUsageDescription</key><string>AI Face reads contact names so it can display who sent a message. It keeps contact phone numbers and email addresses out of the results.</string>
 <!-- macOS may attribute a nested Listener's audio requests to the enclosing app bundle. -->
 <key>NSMicrophoneUsageDescription</key><string>AI Face Listener transcribes microphone audio while you have Transcribe on. No audio is kept.</string>
 <key>NSAudioCaptureUsageDescription</key><string>AI Face Listener transcribes the sound this Mac plays while you have Transcribe on. No audio is kept.</string>

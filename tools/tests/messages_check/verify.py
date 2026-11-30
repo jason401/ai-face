@@ -15,12 +15,23 @@ else:
     from make_fixture import EMAIL, GUIDS, OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture
 
 ROOT = Path(__file__).resolve().parents[3]
+CONTACTS = Path(__file__).with_name("contacts.json")
 
 
 def build_cli(root):
     main = root / "main.swift"
     main.write_text(
         'import Darwin\n'
+        'import Foundation\n'
+        'if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--fixture-person" {\n'
+        '    let people = try MessagesAccess.fixturePeople()\n'
+        '    let id = CommandLine.arguments[2]\n'
+        '    let encoder = JSONEncoder()\n'
+        '    let data = try id == "me" ? encoder.encode(people.person(handle: 11, isFromMe: true))\n'
+        '        : encoder.encode(people.handles(for: id))\n'
+        '    print(String(decoding: data, as: UTF8.self))\n'
+        '    exit(0)\n'
+        '}\n'
         'guard CommandLine.arguments.dropFirst().first == "--messages" else { exit(1) }\n'
         'exit(MessagesCLI.run(Array(CommandLine.arguments.dropFirst(2))))\n',
         encoding="utf-8",
@@ -42,15 +53,24 @@ def verify(binary, root):
     tmp = root / "tmp"
     tmp.mkdir()
     forbidden = root / "private-strings"
-    private_strings = [PHONE, OTHER_PHONE, "+1 (408) 555-0456", EMAIL, QUOTED_EMAIL, *GUIDS.values()]
+    private_strings = [
+        PHONE, OTHER_PHONE, "+1 (408) 555-0456", EMAIL, QUOTED_EMAIL, *GUIDS.values(),
+        "+61255500200", "+821234567890", "+441234567890", "1234567890", "777-7777", "1777-7777",
+        "+16505555555", "visible.person@example.test", "+1 (650) 555-9999",
+    ]
+    fixture = json.loads(CONTACTS.read_text(encoding="utf-8"))
+    for card in fixture["cards"]:
+        private_strings.extend(phone for phone in card["phones"] if not phone.isdecimal() or len(phone) > 6)
+        private_strings.extend(card["emails"])
     forbidden.write_text("\n".join(private_strings) + "\n", encoding="utf-8")
 
-    def run(days="7", options=None, database=db, *, raw=None):
+    def run(days="7", options=None, database=db, *, raw=None, contacts=""):
         if raw is None:
             raw = "" if options is None else json.dumps(options)
         result = subprocess.run(
             [binary, "--messages", "chats", days], input=raw, capture_output=True, text=True,
-            env={**os.environ, "AIFACE_MESSAGES_DB": str(database), "TMPDIR": str(tmp)},
+            env={**os.environ, "AIFACE_MESSAGES_DB": str(database),
+                 "AIFACE_MESSAGES_CONTACTS": str(contacts), "TMPDIR": str(tmp)},
             check=True, timeout=10,
         )
         assert result.stderr == "", result.stderr
@@ -135,6 +155,89 @@ def verify(binary, root):
     with closing(sqlite3.connect(legacy)) as connection, connection:
         connection.execute("ALTER TABLE message ADD COLUMN is_read INTEGER DEFAULT 0")
     assert run(database=legacy) == rows
+
+    directory_db = root / "directory.db"
+    make_fixture(directory_db, now=now)
+    with closing(sqlite3.connect(directory_db)) as connection, connection:
+        extra_handles = {
+            3: "+61255500200",  # canonical ID, even without a chat
+            16: "+821234567890",
+            17: "+441234567890",  # same final 10 digits, different explicit country code
+            18: "1234567890",
+            19: "777-7777",
+            20: "1777-7777",  # both shorter than ten digits, so no suffix match
+            21: "private.name@name.test",
+            22: "literal.suffix@name.test",
+            23: "blank@name.test",
+            24: "+16505555555",
+        }
+        connection.executemany("INSERT INTO handle VALUES (?, ?)", extra_handles.items())
+        for handle in extra_handles.keys() - {3}:
+            chat = 200 + handle
+            connection.execute("INSERT INTO chat (ROWID, style) VALUES (?, 45)", (chat,))
+            connection.execute("INSERT INTO chat_handle_join VALUES (?, ?)", (chat, handle))
+            connection.execute("INSERT INTO message (ROWID, date) VALUES (?, ?)", (chat, now - 978_307_200 - 800))
+            connection.execute("INSERT INTO chat_message_join VALUES (?, ?)", (chat, chat))
+
+    def with_contacts(options=None, *, contacts=CONTACTS, days="7"):
+        return run(days, options, database=directory_db, contacts=contacts)
+
+    def person(row, name):
+        return {"id": f"p{row}", "name": name}
+
+    mapped = {row["chat"]: row for row in with_contacts(days="10")}
+    for chat in (101, 102, 104, 105, 219):
+        assert mapped[chat]["people"] == [person(3, "김민수")], mapped[chat]
+    assert mapped[101]["name"] == "연락처 [전화번호]", mapped[101]
+    assert mapped[104]["name"] == mapped[105]["name"] == "김민수"
+    assert mapped[102]["name"] == "실험 그룹"
+    assert mapped[107]["people"] == [person(13, "모르는 번호 (…2345)"), person(3, "김민수")]
+    assert mapped[108]["people"] == [person(13, "모르는 번호 (…2345)")]
+    assert mapped[216]["people"] == mapped[218]["people"] == [person(16, "김민수 (2)")]
+    assert mapped[217]["people"] == [person(17, "모르는 번호 (…7890)")]
+    assert mapped[220]["people"] == [person(20, "모르는 번호 (…7777)")]
+    assert mapped[221]["name"] == "Lab [이메일] [전화번호]"
+    assert mapped[222]["name"] == "김민수 (2) (2)"
+    assert mapped[223]["name"] == "이름 없는 연락처"
+    assert mapped[224]["people"] == [person(3, "김민수")]
+    assert ids(with_contacts({"query": "민수", "limit": 2})) == [104, 102]
+    assert ids(with_contacts({"query": "  실험  ", "limit": 1})) == [102]
+    assert ids(with_contacts({"query": "민수 (2)", "limit": 3})) == [222, 218, 216]
+    assert with_contacts({"query": "민수", "limit": 0}) == []
+    assert ids(with_contacts({"query": "  lAB ", "limit": 1})) == [221]
+    assert ids(with_contacts({"query": "민수", "hidden": [104], "groups": False, "limit": 1})) == [101]
+    assert ids(with_contacts({"query": "   "})) == ids(with_contacts())
+    assert with_contacts({"query": "visible.person@example.test"}) == []
+    assert with_contacts({"query": "없는 검색어"}) == []
+    assert with_contacts({"query": 1}) == {"error": "usage"}
+    assert with_contacts({"query": "서비스 문자"}) == []
+    shown = with_contacts({"query": "서비스 문자", "hide_short": False})
+    assert ids(shown) == [103, 106]
+    assert shown[0]["people"] == [person(13, "서비스 문자 (12345)")]
+
+    overridden = root / "disabled-contacts.json"
+    for status in ("denied", "not_determined"):
+        overridden.write_text(json.dumps({**fixture, "status": status}), encoding="utf-8")
+        unmapped = {row["chat"]: row for row in with_contacts(contacts=overridden)}
+        assert unmapped[101]["people"] == [person(11, "모르는 번호 (…0123)")]
+        assert unmapped[104]["people"] == [person(12, "모르는 이메일 (…@example.test)")]
+        assert len(unmapped[102]["people"]) == 2
+        assert with_contacts({"query": "김민수"}, contacts=overridden) == []
+
+    def resolve(person_id):
+        result = subprocess.run(
+            [binary, "--fixture-person", person_id], capture_output=True, text=True, check=True, timeout=10,
+            env={**os.environ, "AIFACE_MESSAGES_DB": str(directory_db),
+                 "AIFACE_MESSAGES_CONTACTS": str(CONTACTS), "TMPDIR": str(tmp)},
+        )
+        assert result.stderr == "", result.stderr
+        return json.loads(result.stdout)
+
+    assert resolve("p3") == [3, 11, 12, 14, 19, 24]
+    assert resolve("p16") == [16, 18]
+    assert resolve("p17") == [17]
+    assert resolve("p11") is None
+    assert resolve("me") == {"id": "me", "name": "나"}
 
 
 if __name__ == "__main__":

@@ -32,19 +32,20 @@ class MessagesCLITests(unittest.TestCase):
         self.temp.mkdir()
         self.db = self.root / 'chat #%? café.db'
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, contacts=''):
         result = subprocess.run(
             [self.binary, '--messages', *args], input='', check=True, capture_output=True, text=True, timeout=10,
-            env={**os.environ, 'AIFACE_MESSAGES_DB': str(self.db), 'TMPDIR': str(self.temp)},
+            env={**os.environ, 'AIFACE_MESSAGES_DB': str(self.db),
+                 'AIFACE_MESSAGES_CONTACTS': str(contacts), 'TMPDIR': str(self.temp)},
         )
         self.assertEqual(result.stderr, '')
         self.assertEqual(list(self.temp.iterdir()), [])
         return json.loads(result.stdout)
 
-    def assert_status(self, access, opened='direct'):
-        result = self.run_cli('status')
-        self.assertEqual(set(result), {'access', 'macos', 'opened'}, result)
-        self.assertEqual((result['access'], result['opened']), (access, opened))
+    def assert_status(self, access, opened='direct', contacts='', expected_contacts='not_determined'):
+        result = self.run_cli('status', contacts=contacts)
+        self.assertEqual(set(result), {'access', 'macos', 'opened', 'contacts'}, result)
+        self.assertEqual((result['access'], result['opened'], result['contacts']), (access, opened, expected_contacts))
         self.assertRegex(result['macos'], r'^\d+\.\d+\.\d+$')
 
     def test_empty_table_is_accessible(self):
@@ -55,6 +56,13 @@ class MessagesCLITests(unittest.TestCase):
     def test_missing(self):
         self.assert_status('missing')
         self.assertFalse(self.db.exists())
+
+    def test_contacts_status_is_independent_of_messages_access(self):
+        fixture = self.root / 'contacts.json'
+        for status in ('allowed', 'denied', 'not_determined'):
+            with self.subTest(status=status):
+                fixture.write_text(json.dumps({'status': status}), encoding='utf-8')
+                self.assert_status('missing', contacts=fixture, expected_contacts=status)
 
     @unittest.skipIf(os.geteuid() == 0, 'file mode does not deny root')
     def test_denied(self):
@@ -67,7 +75,7 @@ class MessagesCLITests(unittest.TestCase):
     def test_schema_error_and_usage(self):
         with sqlite3.connect(self.db) as db:
             db.execute('CREATE TABLE other (text)')
-        self.assertEqual(self.run_cli('status'), {'error': 'db_error'})
+        self.assertEqual(self.run_cli('status'), {'error': 'db_error', 'contacts': 'not_determined'})
         self.assertEqual(self.run_cli('status', 'extra'), {'error': 'usage'})
 
     def test_chats(self):
@@ -76,10 +84,10 @@ class MessagesCLITests(unittest.TestCase):
         verify(self.binary, root)
 
     def test_requires_fixture_path(self):
-        env = {**os.environ, 'AIFACE_MESSAGES_DB': ''}
+        env = {**os.environ, 'AIFACE_MESSAGES_DB': '', 'AIFACE_MESSAGES_CONTACTS': ''}
         result = subprocess.run([self.binary, '--messages', 'status'], check=True,
                                 capture_output=True, text=True, timeout=10, env=env)
-        self.assertEqual(json.loads(result.stdout), {'error': 'db_error'})
+        self.assertEqual(json.loads(result.stdout), {'error': 'db_error', 'contacts': 'not_determined'})
 
     def test_live_wal(self):
         with sqlite3.connect(self.db) as db:
