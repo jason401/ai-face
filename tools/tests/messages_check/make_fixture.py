@@ -118,6 +118,12 @@ def make_read_fixture(path, archive):
             (204, None, 45, "SMS"),
         ))
         db.executemany("INSERT INTO chat_handle_join VALUES (?, ?)", [(201, 11), (201, 12)])
+        db.execute("UPDATE chat SET style = NULL WHERE ROWID = 106")  # use the single-handle fallback
+        db.executemany("""
+            UPDATE message SET handle_id = ? WHERE ROWID IN (
+                SELECT message_id FROM chat_message_join WHERE chat_id = ?
+            )
+        """, [(13, 103), (15, 106), (13, 107), (13, 108)])
         rows = [
             # id, date, text, archive, reaction, event, retract, edit, sender, self, service, GUID
             (2011, apple_now - 90, "원문", b"ignored", 0, 0, 0, 0, 11, 1, "SMS", None),
@@ -126,7 +132,7 @@ def make_read_fixture(path, archive):
             (2014, apple_now - 70, None, fallback, 0, 0, 0, 0, 11, 0, None, None),
             (2020, apple_now - 65, "reaction quoted text", None, 2000, 0, 0, 0, 12, 0, None, None),
             (2012, apple_now - 60, None, b"broken NSString", 0, 0, 0, 0, 11, 0, None, None),
-            (2013, apple_now - 60, "", archive("ignored because text is non-NULL"),
+            (2013, apple_now - 60, "", archive("빈 text에서 복구한 본문"),
              0, 0, 0, 0, 99, 0, None, None),
             (2015, apple_now - 50, "private unsent content", None, 0, 0, apple_now, 0, 12, 0, None, None),
             (2016, apple_now - 40, "private group event", None, 0, 1, 0, 0, 12, 0, None, None),
@@ -135,7 +141,8 @@ def make_read_fixture(path, archive):
              archive(f"수정 🧪 {PHONE} {EMAIL} opaque-read-chat-key {EDIT_GUID}"), 0, 0, 0, apple_now, 12, 0, None, EDIT_GUID),
             (2021, apple_now - 10, "reaction removal text", None, 3000, 0, 0, 0, 12, 0, None, None),
             (2022, apple_now - 5, "custom reaction text", None, 3006, 0, 0, 0, 12, 0, None, None),
-            (2040, apple_now - 100, None, archive("🧪" * 8_001), 0, 0, 0, 0, None, 0, None, None),
+            (2039, apple_now - 120, "", None, 0, 0, 0, 0, None, 0, None, None),
+            (2040, apple_now - 100, "", archive("🧪" * 8_001), 0, 0, 0, 0, None, 0, None, None),
         ]
         db.executemany("""
             INSERT INTO message (ROWID, date, text, attributedBody, associated_message_type,
@@ -143,7 +150,7 @@ def make_read_fixture(path, archive):
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, rows)
         db.executemany("INSERT INTO chat_message_join VALUES (?, ?)",
-                       ((204 if row[0] == 2040 else 201, row[0]) for row in rows))
+                       ((204 if row[0] in (2039, 2040) else 201, row[0]) for row in rows))
         db.executemany("INSERT INTO attachment VALUES (?, ?, ?, ?)", [
             (1, "/test-only/private-directory/사진.jpg", "image/jpeg", ATTACHMENT_PATH),
             (2, None, None, ATTACHMENT_PATH),

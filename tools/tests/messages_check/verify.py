@@ -318,7 +318,7 @@ def verify_read(binary, root):
         message(2018, 79.5, "안녕 👋 세상", service="RCS"),
         message(2014, 70, FALLBACK_TEXT),
         message(2012, 60, "(text could not be decoded)"),
-        message(2013, 60, "", sender="알 수 없는 발신자", person=None),
+        message(2013, 60, "빈 text에서 복구한 본문", sender="알 수 없는 발신자", person=None),
         message(2015, 50, "[unsent]"),
         message(2016, 40, "[group event]"),
         message(2017, 30, attachment),
@@ -357,10 +357,20 @@ def verify_read(binary, root):
     assert bulk["older"] == 3005 and [row["id"] for row in bulk["messages"]] == list(range(3005, 3205))
     older = read("--before", str(bulk["older"]), chat="202")
     assert "older" not in older and [row["id"] for row in older["messages"]] == list(range(3000, 3005))
-    assert read(chat="204")["messages"][0]["text"] == "🧪" * 8_000
+    blank_and_long = read(chat="204")
+    assert blank_and_long["undecoded"] == 0
+    assert [row["text"] for row in blank_and_long["messages"]] == ["", "🧪" * 8_000]
     previews = {row["chat"]: row for row in cli("chats", "7")}
     assert (previews[201]["preview"], previews[201]["last"]) == (edited, now - 5)
     assert previews[204]["preview"] == "🧪" * 8_000
+    show_short = b'{"hide_short":false}'
+    listed = {row["chat"]: row for row in cli("chats", "7", raw=show_short)}
+    for chat, hidden_label in ((103, "모르는 번호 (…2345)"), (106, "모르는 번호 (…4567)")):
+        sender = read(chat=str(chat), raw=show_short)["messages"][0]
+        assert (sender["from"], sender["person"]) == (listed[chat]["name"], listed[chat]["people"][0]["id"])
+        assert read(chat=str(chat))["messages"][0]["from"] == hidden_label
+    for chat in (107, 108):
+        assert read(chat=str(chat), raw=show_short)["messages"][0]["from"] == "모르는 번호 (…2345)"
 
     legacy = root / "legacy.db"
     make_fixture(legacy, legacy=True, now=now)

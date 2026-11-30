@@ -577,11 +577,9 @@ enum MessagesAccess {
             return MessageContent(text: reactionText(kind), undecoded: false)
         }
 
-        var body = ""
+        var body = text(statement, start)
         var undecoded = false
-        if sqlite3_column_type(statement, start) != SQLITE_NULL {
-            body = text(statement, start)
-        } else if sqlite3_column_type(statement, start + 1) != SQLITE_NULL {
+        if body.isEmpty, sqlite3_column_type(statement, start + 1) != SQLITE_NULL {
             let bytes = sqlite3_column_blob(statement, start + 1)
             let count = Int(sqlite3_column_bytes(statement, start + 1))
             let data = bytes.map { Data(bytes: $0, count: count) } ?? Data()
@@ -663,6 +661,12 @@ enum MessagesAccess {
 
     struct ReadOptions: Decodable {
         var hidden: [Int64]? = nil
+        var hideShort: Bool? = nil
+
+        private enum CodingKeys: String, CodingKey {
+            case hidden
+            case hideShort = "hide_short"
+        }
     }
 
     struct Message: Encodable {
@@ -703,13 +707,23 @@ enum MessagesAccess {
             let chat = try columns(db, table: "chat")
             let message = try columns(db, table: "message")
             guard !chat.isEmpty, message.contains("date") else { throw SQLiteFailure(code: SQLITE_ERROR) }
-            let (guid, service) = try withStatement(db, """
-                SELECT \(field("guid", in: chat, alias: "c")), \(field("service_name", in: chat, alias: "c"))
+            let style = field("style", in: chat, alias: "c")
+            let directParticipant = options.hideShort == false ? """
+                CASE WHEN \(style) IS NOT 43 THEN (
+                    SELECT MIN(h.ROWID) FROM handle AS h
+                    WHERE h.ROWID IN (SELECT handle_id FROM chat_handle_join WHERE chat_id = c.ROWID)
+                    HAVING COUNT(*) = 1
+                ) END
+                """ : "NULL"
+            let (guid, service, directHandle) = try withStatement(db, """
+                SELECT \(field("guid", in: chat, alias: "c")), \(field("service_name", in: chat, alias: "c")),
+                    \(directParticipant)
                 FROM chat AS c WHERE c.ROWID = ?
                 """) { statement in
                 try check(sqlite3_bind_int64(statement, 1, id))
                 guard try nextRow(statement) else { throw ReadFailure.notFound }
-                return (text(statement, 0), text(statement, 1))
+                let handle = sqlite3_column_type(statement, 2) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 2)
+                return (text(statement, 0), text(statement, 1), handle)
             }
             if let before {
                 try withStatement(db, """
@@ -763,7 +777,8 @@ enum MessagesAccess {
                     let row = sqlite3_column_int64(statement, 0)
                     let fromMe = sqlite3_column_int(statement, 4) != 0
                     let handle = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 5)
-                    let sender = people.person(handle: handle, isFromMe: fromMe)
+                    let sender = people.person(handle: handle, isFromMe: fromMe,
+                                               showShort: directHandle != nil && handle == directHandle)
                     let body = try content(statement, at: 6, guid: guid) {
                         guard let attachmentSQL else { return [] }
                         return try attachments(db, query: attachmentSQL, message: row)
