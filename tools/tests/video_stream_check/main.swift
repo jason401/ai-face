@@ -179,19 +179,27 @@ do {
     check(rig.source.opened?.0 == fileA && rig.source.opened?.1 == true, "player opened, playing")
     check(!rig.controller.fullRateTarget, "a raw-only board is not a 30 fps target")
     rig.transport.hold = ["stream/frame"]
-    rig.source.emit(frame(1))
+    let first = frame(1)
+    rig.source.emit(first)
     spin(until: { rig.transport.requests("stream/frame").count == 1 }, "first frame")
+    check(rig.controller.previewImage == nil, "preview showed a frame before its reply")
     for k in 2...5 { rig.source.emit(frame(UInt64(k))) }
     spin(for: 0.1)
     check(rig.transport.requests("stream/frame").count == 1, "a second frame went while one was out")
     check(rig.transport.requests("stream/frame")[0].session == "S1", "frame without its session")
     rig.transport.answer(rig.transport.waiting[0])
     spin(until: { rig.transport.requests("stream/frame").count == 2 }, "next frame")
+    check(rig.controller.previewImage === first.image, "an in-flight frame replaced the accepted preview")
     check(rig.transport.requests("stream/frame")[1].body == frame(5).rgb565, "not the newest frame after the slow one")
     check(rig.controller.framesDropped == 3, "dropped \(rig.controller.framesDropped), wanted 3")
     rig.transport.answer(rig.transport.waiting[0])
     spin(until: { rig.controller.framesSent == 2 }, "both counted")
+    let lastPreview = rig.controller.previewImage
+    check(lastPreview === rig.source.lastFrame?.image, "preview did not follow accepted frames")
+    rig.controller.pause()
+    check(rig.controller.previewImage === lastPreview, "pause cleared the preview")
     rig.controller.stop()
+    check(rig.controller.previewImage == nil, "stop did not clear the preview")
 }
 
 // A slow frame reply, player frame and stop of the first playback do not reach the second.
@@ -241,6 +249,44 @@ do {
     check(rig.transport.requests("stream/stop")[0].session == "S1", "late session not stopped")
     check(rig.sources.isEmpty, "a player opened after Stop")
     spin(until: { rig.transport.owner == nil }, "board back")
+}
+
+// A mode switch waits for a late start to release the board. A new video waits for the switch.
+do {
+    let rig = Rig()
+    rig.transport.hold = ["stream/start", "stream/stop"]
+    rig.controller.play(fileA)
+    var finishMode: (() -> Void)?
+    rig.controller.stopForModeChange { done in finishMode = done }
+    check(rig.controller.state == .finished(fileA, .stopped), "the mode switch was treated as a playback error")
+    check(finishMode == nil, "the mode changed before the pending start answered")
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { rig.transport.requests("stream/stop").count == 1 }, "stop of the late session")
+    check(finishMode == nil, "the mode changed before the stop answered")
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { finishMode != nil }, "mode change after the stop")
+    rig.transport.hold = []
+    rig.controller.play(fileB)
+    check(rig.transport.requests("stream/start").count == 1, "the new start went before the mode reply")
+    finishMode?()
+    spin(until: { rig.playing(fileB) }, "start B after the mode change")
+    rig.controller.stop()
+    spin(until: { rig.controller.controlIdle }, "stop of B")
+}
+
+// Choosing another video supersedes a mode change that has not gone out yet.
+do {
+    let rig = Rig()
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start A")
+    rig.transport.hold = ["stream/stop"]
+    rig.controller.stopForModeChange { _ in fail("a superseded mode change went out") }
+    rig.controller.play(fileB)
+    rig.transport.hold = []
+    rig.transport.answer(rig.transport.waiting[0])
+    spin(until: { rig.playing(fileB) }, "start B instead of changing mode")
+    rig.controller.stop()
+    spin(until: { rig.controller.controlIdle }, "stop of B")
 }
 
 // A swipe (or unplugging) ends the playback without a stop; the next one starts a new session.

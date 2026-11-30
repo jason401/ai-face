@@ -367,8 +367,11 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     /// The panel's model: set only what changed, so SwiftUI redraws little (the face is drawn directly).
     private func syncPanel(_ now: Double) {
         let m = panel.model
-        m.face.image = renderFace(side: 56, inset: 1, view: view, pose: animator.pose, fire: fire, now: now,
-                                  offset: bounce(now))
+        let video = VideoStreamController.shared
+        if !video.state.active {
+            m.face.image = renderFace(side: 56, inset: 1, view: view, pose: animator.pose, fire: fire, now: now,
+                                      offset: bounce(now))
+        }
         m.set(\.title, name.isEmpty ? "AI Face" : name)
         m.set(\.detail, view.kind == "face" ? ownerName(view.owner) : (board ? L("Showing on the board") : L("Showing in the menu bar")))
         let transcriber = Transcriber.shared
@@ -397,15 +400,15 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.set(\.transcribeLine, transcriber.statusLine())
         m.set(\.transcribeFailed, transcriber.state == "error")
         m.set(\.transcribeWarning, transcriber.on ? transcriber.warning : "")
-        syncVideo(m)
+        syncVideo(m, video)
         m.set(\.updateAvailable, updateAvailable)
         m.set(\.updateSummary, updateProgress?.summary(at: Date()) ?? "")
     }
 
-    /// The video row, from the controller itself (it outlives the panel), so reopening shows it as it is.
-    private func syncVideo(_ m: PanelModel) {
-        let video = VideoStreamController.shared
+    /// Read the current playback when the panel reopens, as well as on its visible ticks.
+    private func syncVideo(_ m: PanelModel, _ video: VideoStreamController) {
         let state = video.state
+        m.videoPreview.update(video.previewImage)
         m.set(\.videoName, state.url?.lastPathComponent ?? "")
         m.set(\.videoActive, state.active)
         m.set(\.videoMuted, video.muted)
@@ -419,7 +422,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             canPlay = video.startPaused
             canPause = !video.startPaused
         case .playing:
-            line = L("Playing")
+            line = video.previewImage == nil ? L("Starting…") : L("Playing")
             canPause = true
         case .paused:
             line = L("Paused")
@@ -427,24 +430,17 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         case .finished(let url, let end):
             canPlay = url != nil
             switch end {
-            case .stopped:
-                line = L("Stopped")
-            case .ended:
-                line = L("Finished")
+            case .stopped, .ended:
+                break
             case .boardLeft:
-                line = L("Stopped")
-                error = L("The board left the video (a swipe, or the cable). Press ▶ to play it again.")
+                error = L("Video playback on the board was interrupted.")
             case .busy(let app):
-                line = L("Error")
                 error = (video.message ?? String(format: L("%@ is streaming to the board."), app))
-                    + " " + L("Stop that stream, then press ▶ to try again.")
+                    + " " + L("Stop that stream before retrying.")
             case .takenOver(let app):
-                line = L("Stopped")
-                error = (video.message ?? String(format: L("%@ is streaming to the board."), app))
-                    + " " + L("When it is done, press ▶ to play the video again.")
+                error = video.message ?? String(format: L("%@ is streaming to the board."), app)
             case .failed(let text):
-                line = L("Error")
-                error = text + " " + L("Press ▶ to try again, or choose another file.")
+                error = text
             }
         }
         m.set(\.videoLine, line)
@@ -666,7 +662,13 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     // MARK: - Panel buttons
 
     func panelMode(_ mode: String) {
-        API.shared.call("mode", ["mode": mode]) { [weak self] ok, reply in self?.report(ok, reply) }
+        VideoStreamController.shared.stopForModeChange { [weak self] done in
+            API.shared.call("mode", ["mode": mode]) { ok, reply in
+                done()
+                self?.report(ok, reply)
+            }
+        }
+        if panel.visible { syncPanel(Date.timeIntervalSinceReferenceDate) }
     }
 
     func panelTimer(_ seconds: Int) {
@@ -787,12 +789,12 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
 
     @objc func campfire() {
         menu.cancelTracking()
-        API.shared.call("mode", ["mode": "FIRE"]) { [weak self] ok, reply in self?.report(ok, reply) }
+        panelMode("FIRE")
     }
 
     @objc func clock() {
         menu.cancelTracking()
-        API.shared.call("mode", ["mode": "CLOCK"]) { [weak self] ok, reply in self?.report(ok, reply) }
+        panelMode("CLOCK")
     }
 
     @objc func startAwake(_ sender: NSMenuItem) {

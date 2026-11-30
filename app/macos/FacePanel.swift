@@ -58,6 +58,15 @@ protocol FacePanelActions: AnyObject {
     func panelFaces() -> NSViewController?
 }
 
+/// Only the preview observes frame changes, so playback does not redraw the entire panel.
+final class PanelVideoPreview: ObservableObject {
+    @Published private(set) var image: CGImage?
+
+    func update(_ image: CGImage?) {
+        if self.image !== image { self.image = image }
+    }
+}
+
 /// Everything the panel shows. The controller sets it only when a value changes.
 final class PanelModel: ObservableObject {
     enum Page { case main, faces }
@@ -96,6 +105,7 @@ final class PanelModel: ObservableObject {
     @Published var videoMuted = true
     @Published var videoFill = false
     @Published var videoError = ""          // why it ended, and what to do (orange)
+    let videoPreview = PanelVideoPreview()
     @Published var updateAvailable = false
     @Published var updateSummary = ""
     /// Drawn by the 12 fps timer directly, so the face moving does not redraw the whole panel.
@@ -431,6 +441,22 @@ private struct FaceImage: NSViewRepresentable {
     func updateNSView(_ nsView: NSImageView, context: Context) {}
 }
 
+private struct VideoPreview: View {
+    @ObservedObject var preview: PanelVideoPreview
+
+    var body: some View {
+        ZStack {
+            Circle().fill(.black)
+            if let image = preview.image {
+                Image(decorative: image, scale: 1).resizable().clipShape(Circle())
+            } else {
+                Image(systemName: "film").foregroundStyle(.secondary)
+            }
+        }
+        .overlay { Circle().strokeBorder(Color(red: 1, green: 0.8, blue: 0.38), lineWidth: 2) }
+    }
+}
+
 private struct PickerHost: NSViewControllerRepresentable {
     let controller: NSViewController
     func makeNSViewController(context: Context) -> NSViewController { return controller }
@@ -468,6 +494,7 @@ struct FacePanelView: View {
     private var main: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            if !model.videoError.isEmpty { videoError }
             Divider()
             VStack(alignment: .leading, spacing: 6) {   // one block of one-line rows, no dividers between
                 timer
@@ -477,7 +504,6 @@ struct FacePanelView: View {
                 if model.transcribeSupported {   // macOS 14.2+ (the system audio tap)
                     transcribe
                 }
-                video
             }
             if store.folderOn {   // AI access to shared folders turned off in Settings: nothing to drop here
                 Divider()
@@ -491,21 +517,54 @@ struct FacePanelView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Button { panel.pickFaces() } label: {
-                FaceImage(view: model.face).frame(width: 56, height: 56)
+                Group {
+                    if model.videoActive {
+                        VideoPreview(preview: model.videoPreview)
+                    } else {
+                        FaceImage(view: model.face)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help(L("Choose a face"))
             .accessibilityLabel(L("Choose a face"))
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text(model.detail).foregroundStyle(.secondary).lineLimit(1)
+                if model.videoActive {
+                    videoTitle
+                    videoControls
+                } else {
+                    Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    Text(model.detail).foregroundStyle(.secondary).lineLimit(1)
+                }
                 status.font(.system(size: 12).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.85)
+                    .help([model.recText, model.extra].filter { !$0.isEmpty }.joined(separator: "  "))
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 4) {
-                modeButton("flame", L("Light the campfire"), on: model.kind == "fire") { panel.actions?.panelMode("FIRE") }
-                modeButton("clock", L("Show the clock"), on: model.kind == "clock") { panel.actions?.panelMode("CLOCK") }
+                HStack(spacing: 4) {
+                    modeButton("flame", L("Light the campfire"), on: !model.videoActive && model.kind == "fire") {
+                        panel.actions?.panelMode("FIRE")
+                    }
+                    modeButton("film", L("Choose a video…"), on: model.videoActive) { panel.chooseVideo() }
+                        .contextMenu {
+                            if !model.videoActive && model.videoCanPlay {
+                                Button(L("Play again")) { panel.actions?.panelVideoPlayPause() }
+                            }
+                            Menu(L("Video framing")) { videoFraming }
+                        }
+                }
+                HStack(spacing: 4) {
+                    modeButton("clock", L("Show the clock"), on: !model.videoActive && model.kind == "clock") {
+                        panel.actions?.panelMode("CLOCK")
+                    }
+                    modeButton("play.rectangle.fill", L("YouTube playback coming later"), on: false) {}
+                        .disabled(true)
+                        .opacity(0.45)
+                }
             }
+            .fixedSize()
         }
     }
 
@@ -543,13 +602,14 @@ struct FacePanelView: View {
         }
     }
 
-    private func cell<Content: View>(_ help: String, cells: Int = 1, on: Bool = false, tint: Color? = nil,
+    private func cell<Content: View>(_ help: String, cells: Int = 1, width: CGFloat? = nil,
+                                     on: Bool = false, tint: Color? = nil,
                                      _ action: @escaping () -> Void, @ViewBuilder label: () -> Content) -> some View {
         let fill = on ? Color.accentColor.opacity(0.35) : tint.map { $0.opacity(0.2) } ?? Color.primary.opacity(0.07)
         return Button(action: action) {
             label().font(.system(size: 11).monospacedDigit()).lineLimit(1)
                 .foregroundStyle(tint ?? Color.primary)
-                .frame(width: Self.cellWidth * CGFloat(cells) + 4 * CGFloat(cells - 1), height: 22)
+                .frame(width: width ?? (Self.cellWidth * CGFloat(cells) + 4 * CGFloat(cells - 1)), height: 22)
                 .background(RoundedRectangle(cornerRadius: 6).fill(fill))
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
@@ -632,51 +692,64 @@ struct FacePanelView: View {
         }
     }
 
-    // A local video on the board: choose, play/pause, stop, sound. The sound plays on the Mac.
-    private var video: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            row(L("Video"), tip: model.videoName.isEmpty ? L("Play an MP4 or MOV file on the board") : model.videoName) {
-                cell(L("Choose a video…"), { panel.chooseVideo() }) { Image(systemName: "film") }
-                if model.videoCanPause {
-                    cell(L("Pause"), { panel.actions?.panelVideoPlayPause() }) { Image(systemName: "pause.fill") }
-                } else {
-                    cell(model.videoActive ? L("Resume") : L("Play again"), { panel.actions?.panelVideoPlayPause() }) {
-                        Image(systemName: "play.fill")
-                    }
-                    .disabled(!model.videoCanPlay)
-                }
-                cell(L("Stop video"), { panel.actions?.panelVideoStop() }) { Image(systemName: "stop.fill") }
-                    .disabled(!model.videoActive)
-                cell(model.videoMuted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute"),
-                     on: !model.videoMuted, { panel.actions?.panelVideoMuted(!model.videoMuted) }) {
-                    Image(systemName: model.videoMuted ? "speaker.slash" : "speaker.wave.2")
-                }
+    private var videoTitle: some View {
+        HStack(spacing: 0) {
+            Text(model.videoLine).fontWeight(.semibold).minimumScaleFactor(0.8).layoutPriority(1)
+            Text(" · " + model.videoName).truncationMode(.middle).minimumScaleFactor(0.85)
+        }
+        .font(.system(size: 11))
+        .lineLimit(1)
+        .help(model.videoLine + " · " + model.videoName)
+    }
+
+    private var videoControls: some View {
+        HStack(spacing: 4) {
+            cell(model.videoCanPause ? L("Pause") : L("Resume"), width: 20,
+                 { panel.actions?.panelVideoPlayPause() }) {
+                Image(systemName: model.videoCanPause ? "pause.fill" : "play.fill")
             }
-            HStack(spacing: 6) {
-                if model.videoName.isEmpty {
-                    Text(L("MP4 or MOV, played once"))
-                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                } else {
-                    HStack(spacing: 0) {   // a long name is cut in the middle, the state always shows whole
-                        Text(model.videoName).lineLimit(1).truncationMode(.middle)
-                        Text(" · " + model.videoLine).lineLimit(1).layoutPriority(1)
-                    }
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .help(model.videoName + " · " + model.videoLine)
-                }
-                Spacer(minLength: 4)
-                Picker("", selection: Binding(get: { model.videoFill }, set: { panel.actions?.panelVideoFill($0) })) {
-                    Text(L("Fit")).tag(false)
-                    Text(L("Fill")).tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().controlSize(.mini).fixedSize()
-                .help(L("Fit: the whole picture inside the circle. Fill: the circle filled, edges cut."))
+            .disabled(!model.videoCanPause && !model.videoCanPlay)
+            cell(L("Stop video"), width: 20, { panel.actions?.panelVideoStop() }) {
+                Image(systemName: "stop.fill")
             }
-            if !model.videoError.isEmpty {   // errors stay as lines
-                Text(model.videoError).font(.system(size: 11)).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+            cell(model.videoMuted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute"),
+                 width: 20, on: !model.videoMuted, { panel.actions?.panelVideoMuted(!model.videoMuted) }) {
+                Image(systemName: model.videoMuted ? "speaker.slash" : "speaker.wave.2")
+            }
+            Menu {
+                videoFraming
+            } label: {
+                Text((model.videoFill ? L("Fill") : L("Fit")) + " ⌄")
+                    .font(.system(size: 10))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 40, height: 22)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+            .help(L("Fit: the whole picture inside the circle. Fill: the circle filled, edges cut."))
+            .accessibilityLabel(L("Video framing"))
+            .accessibilityValue(model.videoFill ? L("Fill") : L("Fit"))
+        }
+    }
+
+    private var videoFraming: some View {
+        Picker(L("Video framing"), selection: Binding(get: { model.videoFill }, set: { panel.actions?.panelVideoFill($0) })) {
+            Text(L("Fit")).tag(false)
+            Text(L("Fill")).tag(true)
+        }
+        .pickerStyle(.inline)
+    }
+
+    private var videoError: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model.videoError).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.videoCanPlay {
+                Button(L("Try again")) { panel.actions?.panelVideoPlayPause() }
+                    .buttonStyle(.link)
             }
         }
+        .font(.system(size: 11))
     }
 
     private var footer: some View {

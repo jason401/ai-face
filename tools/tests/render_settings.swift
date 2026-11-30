@@ -100,14 +100,14 @@ import SwiftUI
         let waitingStore = SettingsStore()
         waitingStore.updateProgress = progress
         waitingStore.updateText = L("Update prepared · waiting for active work to finish")
-        func panelView(pinned: Bool, compact: Bool = false, awake: Bool = true) -> AnyView {
+        func panelView(pinned: Bool, compact: Bool = false, awake: Bool = true, video: Bool = false) -> AnyView {
             let panel = FacePanel(store: store)
             let m = panel.model
             m.pinned = pinned; m.compact = compact
             m.title = "Happy"; m.detail = L("Chosen by Claude")
             // Peek: everything running (25m lit, the red stop button). Pinned: idle, with the custom timer open.
             m.extra = pinned ? (awake ? "☀0:42" : L("● Board connected")) : (awake ? "⏱12:05  ☀0:42" : "⏱12:05")
-            m.timerOn = !pinned; m.timerSeconds = pinned ? 0 : 1500; m.customTimer = pinned
+            m.timerOn = !pinned; m.timerSeconds = pinned ? 0 : 1500; m.customTimer = pinned && !video
             m.timerTip = String(format: L("⏱ %ld:%02ld left"), 12, 5)
             m.transcribeSupported = true; m.transcribeOn = !pinned; m.recText = pinned ? "" : "03:12"
             m.transcribeHasTranscript = pinned
@@ -115,6 +115,20 @@ import SwiftUI
             m.awakeLines = [String(format: L("%@ · %ld min"), "Claude Code", 42)]
             m.updateAvailable = true
             m.face.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
+            if video {
+                m.videoName = "Ocean.mp4"
+                m.videoActive = true
+                m.videoCanPause = true
+                m.videoLine = L("Playing")
+                let image = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                image.setFillColor(red: 0.1, green: 0.5, blue: 0.64, alpha: 1)
+                image.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
+                image.setFillColor(red: 0.4, green: 0.82, blue: 0.83, alpha: 1)
+                image.fill(CGRect(x: 0, y: 144, width: 240, height: 96))
+                m.videoPreview.update(image.makeImage())
+            }
             return AnyView(FacePanelView(model: m, store: store, panel: panel).background(Color(nsColor: .windowBackgroundColor)))
         }
         let noAwakeStore = SettingsStore()
@@ -143,6 +157,7 @@ import SwiftUI
             ("2ai", { store.activeAIDetail = .sharedFolders; return AnyView(AITab(store: store)) }),
             ("2ai-shelf", { AnyView(FolderShelfView(store: store, panel: FacePanel(store: store)).padding(12).frame(width: FacePanel.width).background(Color(nsColor: .windowBackgroundColor))) }),
             ("5panel-peek", { panelView(pinned: false) }), ("5panel-noawake", { panelView(pinned: false, awake: false) }), ("6ai-off", { AnyView(AITab(store: noAwakeStore)) }), ("5panel-pinned", { panelView(pinned: true) }), ("5panel-drag", { panelView(pinned: false, compact: true) }),
+            ("5panel-video", { panelView(pinned: true, video: true) }),
             ("2detail-folders", { aiDetail(.sharedFolders) }),
             ("2detail-calendar", { aiDetail(.calendar) }),
             ("2detail-mail", { aiDetail(.mail) }),

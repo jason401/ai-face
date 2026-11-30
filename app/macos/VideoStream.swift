@@ -108,6 +108,8 @@ final class VideoStreamController {
     private(set) var scaleMode: VideoScaleMode = .fit
     /// The sound plays on the Mac (the board has no speaker); muted until the user turns it on.
     private(set) var muted = true
+    /// The last frame accepted by the board, sampled by the panel when it is visible.
+    private(set) var previewImage: CGImage?
     /// Diagnostics: frames the board took, and frames replaced by a newer one before they went.
     private(set) var framesSent = 0, framesDropped = 0
     /// The server's words for the last end, when it gave any (e.g. "X is streaming to the board.").
@@ -147,7 +149,7 @@ final class VideoStreamController {
     /// Pause was pressed while starting: the playback begins paused.
     private(set) var startPaused = false
     private var controlInFlight = 0         // starts and stops not answered yet
-    private var afterControl: (() -> Void)?
+    private var afterControl: (() -> Void)? // the newest requested video or mode, once the board is free
 
     /// `keepaliveAfter`: seconds without a request before a keepalive (well inside the lease).
     init(transport: VideoStreamTransport = APIVideoStreamTransport(),
@@ -226,6 +228,17 @@ final class VideoStreamController {
     /// Ends the playback and gives the board back (the screen from before streaming).
     func stop() { finish(.stopped) }
 
+    /// Wait for the stream to release the board before changing its mode. A later video
+    /// start must likewise wait for the mode reply, or the change could end the new stream.
+    func stopForModeChange(_ change: @escaping (@escaping () -> Void) -> Void) {
+        stop()
+        whenControlIdle { [weak self] in
+            guard let self else { return }
+            self.controlInFlight += 1
+            change { [weak self] in self?.controlDone() }
+        }
+    }
+
     /// The app quits: the stop goes now, waiting briefly, since no run loop turns after this.
     /// If it does not arrive the lease ends the stream after `lease` seconds.
     func shutdown() {
@@ -301,6 +314,7 @@ final class VideoStreamController {
         encoder = nil
         pending = nil
         held = nil
+        previewImage = nil
         inFlight = nil
         startPaused = false
         switch end {
@@ -416,6 +430,7 @@ final class VideoStreamController {
         } else if ok && streaming != false {
             let lost = (reply["lost"] as? Bool) == true
             if !lost && (reply["bytes"] as? Int ?? 0) > 0 {
+                previewImage = held?.image
                 framesSent += 1
                 if isJPEG { jpegSent += 1 }
                 if case .playing = state {
