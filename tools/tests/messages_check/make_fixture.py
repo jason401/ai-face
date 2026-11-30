@@ -179,6 +179,10 @@ def make_search_fixture(path, archive):
         (4006, 101, 2 * 86_400 + 60, "경계 바깥쪽", None, None),
         (4007, 201, 11, None, archive("Mixed CASE Archive"), 12),
         (4008, 201, 9, "Ascii Only\nText", b"ignored", 12),
+        (4009, 201, 8, "spl\ufffcit word", None, 12),  # ASCII text with U+FFFC inside the query
+        (4010, 201, 7, "주소 이메일@example.test", None, 12),  # the query only inside a redacted address
+        (4011, 201, 6, "보낸 이메일@example.test 다시 이메일로", None, 12),
+        (4012, 201, 5, "라" * 9_000 + " 끝단어", None, 12),  # past the 8,000 characters read shows
     ]
     with closing(sqlite3.connect(path)) as db, db:
         db.executemany("""

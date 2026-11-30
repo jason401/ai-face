@@ -570,7 +570,8 @@ enum MessagesAccess {
     }
 
     private static func content(
-        _ statement: OpaquePointer?, at start: Int32, guid: String, attachments: () throws -> [String]
+        _ statement: OpaquePointer?, at start: Int32, guid: String, maxLength: Int = 8_000,
+        attachments: () throws -> [String]
     ) rethrows -> MessageContent {
         if sqlite3_column_int64(statement, start + 4) != 0 {
             return MessageContent(text: "[unsent]", undecoded: false)
@@ -591,7 +592,7 @@ enum MessagesAccess {
         let metadata = try attachments()
         let lines = body.isEmpty ? metadata : [body] + metadata
         let sanitized = redacted(lines.joined(separator: "\n"), guid: guid, messageGUID: text(statement, start + 6))
-        return MessageContent(text: String(sanitized.prefix(8_000)), undecoded: decoded.undecoded)
+        return MessageContent(text: String(sanitized.prefix(maxLength)), undecoded: decoded.undecoded)
     }
 
     // The stored body before markers, attachment lines and redaction.
@@ -1051,6 +1052,28 @@ enum MessagesAccess {
         value.range(of: query, options: .caseInsensitive, locale: .current)
     }
 
+    private static let placeholders = ["[대화 ID]", "[메시지 ID]", "[이메일]", "[전화번호]"]
+
+    // The first match in shown text that touches no placeholder, so "이메일" cannot test
+    // whether a hidden address contained it.
+    private static func visibleMatch(_ value: String, _ query: String) -> Range<String.Index>? {
+        var masked: [Range<String.Index>] = []
+        for placeholder in placeholders {
+            var from = value.startIndex
+            while let found = value.range(of: placeholder, range: from..<value.endIndex) {
+                masked.append(found)
+                from = found.upperBound
+            }
+        }
+        var from = value.startIndex
+        while let found = value.range(of: query, options: .caseInsensitive, range: from..<value.endIndex,
+                                      locale: .current) {
+            if !masked.contains(where: { $0.overlaps(found) }) { return found }
+            from = value.index(after: found.lowerBound)
+        }
+        return nil
+    }
+
     private static func snippet(_ value: String, around match: Range<String.Index>, width: Int = 160) -> String {
         let matched = value.distance(from: match.lowerBound, to: match.upperBound)
         var start = match.lowerBound
@@ -1105,7 +1128,8 @@ enum MessagesAccess {
             guard limit > 0 else { return SearchPage(results: [], more: false, undecoded: 0) }
 
             // SQLite's LIKE folds ASCII case only, so it can only narrow ASCII queries safely.
-            // Rows without a text value still need their attributedBody decoded.
+            // Rows without a text value still need their attributedBody decoded, and U+FFFC is
+            // dropped here as the decoder drops it.
             let like = query.unicodeScalars.allSatisfy { $0.isASCII }
                 ? "%" + query.replacingOccurrences(of: "\\", with: "\\\\")
                     .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
@@ -1128,7 +1152,8 @@ enum MessagesAccess {
                   AND (?8 IS NULL OR \(handle) IN (SELECT value FROM json_each(?8))
                       OR j.chat_id IN (SELECT chat_id FROM chat_handle_join
                                        WHERE handle_id IN (SELECT value FROM json_each(?8))))
-                  AND (?9 IS NULL OR COALESCE(\(stored), '') = '' OR \(stored) LIKE ?9 ESCAPE '\\')
+                  AND (?9 IS NULL OR COALESCE(\(stored), '') = ''
+                      OR REPLACE(\(stored), char(65532), '') LIKE ?9 ESCAPE '\\')
                 ORDER BY seconds DESC, nanos DESC, m.ROWID DESC, j.chat_id
                 """
             let now = Date().timeIntervalSinceReferenceDate
@@ -1165,8 +1190,8 @@ enum MessagesAccess {
                     // Match the stored body first so most rows skip redaction, then match again
                     // on the text that would be shown so a hidden number or address never matches.
                     guard matchRange(raw.text, query) != nil else { continue }
-                    let shown = try content(statement, at: 6, guid: info.guid) { [] }
-                    guard let match = matchRange(shown.text, query) else { continue }
+                    let shown = try content(statement, at: 6, guid: info.guid, maxLength: .max) { [] }
+                    guard let match = visibleMatch(shown.text, query) else { continue }
                     if results.count == limit {
                         return SearchPage(results: results, more: true, undecoded: undecoded)
                     }

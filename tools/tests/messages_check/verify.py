@@ -452,6 +452,13 @@ def verify_search(binary, root):
     assert [hit["snippet"] for hit in edited] == ["[edited] 수정 🧪 [전화번호] [이메일] [대화 ID] [메시지 ID]"], edited
     long = search("목표단어")["results"][0]["snippet"]
     assert long == "…" + "가" * 78 + "목표단어" + "나" * 78 + "…", long
+    assert ids(search("split word")) == [4009]  # the LIKE prefilter drops U+FFFC as the decoder does
+    # A placeholder never matches, even when the hidden value contained the query.
+    assert [hit["snippet"] for hit in search("이메일")["results"]] == ["보낸 [이메일] 다시 이메일로"]
+    assert ids(search("메일")) == [4011]
+    assert search("[이메일]")["results"] == search("전화번호")["results"] == []
+    tail = search("끝단어")["results"]
+    assert [hit["id"] for hit in tail] == [4012] and tail[0]["snippet"] == "…" + "라" * 156 + " 끝단어", tail
 
     # Reactions, unsent messages, group events, attachments and redacted values never match.
     for query in ("quoted", "unsent", "private", "group event", "payload", "사진.jpg", "555", "example.test",
