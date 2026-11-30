@@ -1,4 +1,4 @@
-"""Exercise --messages chats against temporary databases with an AIFACE_TESTS binary."""
+"""Exercise --messages against temporary databases with an AIFACE_TESTS binary."""
 import hashlib
 import json
 import os
@@ -10,9 +10,11 @@ from contextlib import closing
 from pathlib import Path
 
 if __package__:
-    from .make_fixture import EMAIL, GUIDS, OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture
+    from .make_fixture import (ATTACHMENT_PATH, EDIT_GUID, EMAIL, FALLBACK_TEXT, GUIDS,
+                               OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture, make_read_fixture)
 else:
-    from make_fixture import EMAIL, GUIDS, OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture
+    from make_fixture import (ATTACHMENT_PATH, EDIT_GUID, EMAIL, FALLBACK_TEXT, GUIDS,
+                              OTHER_PHONE, PHONE, QUOTED_EMAIL, make_fixture, make_read_fixture)
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTACTS = Path(__file__).with_name("contacts.json")
@@ -23,6 +25,21 @@ def build_cli(root):
     main.write_text(
         'import Darwin\n'
         'import Foundation\n'
+        'if CommandLine.arguments.count == 2 {\n'
+        '    switch CommandLine.arguments[1] {\n'
+        '    case "--fixture-archive":\n'
+        '        let body = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)\n'
+        '        FileHandle.standardOutput.write(NSArchiver.archivedData(withRootObject: NSAttributedString(string: body)))\n'
+        '        exit(0)\n'
+        '    case "--fixture-fallback", "--fixture-native":\n'
+        '        let input = FileHandle.standardInput.readDataToEndOfFile()\n'
+        '        let body = CommandLine.arguments[1] == "--fixture-fallback"\n'
+        '            ? MessagesAccess.fixtureTypedstreamBody(input) : AIFaceUnarchiveMessageBody(input)\n'
+        '        FileHandle.standardOutput.write(try JSONEncoder().encode(body))\n'
+        '        exit(0)\n'
+        '    default: break\n'
+        '    }\n'
+        '}\n'
         'if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--fixture-person" {\n'
         '    let people = try MessagesAccess.fixturePeople()\n'
         '    let id = CommandLine.arguments[2]\n'
@@ -37,8 +54,15 @@ def build_cli(root):
         encoding="utf-8",
     )
     binary = root / "messages-check"
+    bridge = root / "MessagesArchive.o"
+    build = subprocess.run([
+        "xcrun", "clang", "-fobjc-arc", "-c", ROOT / "app/macos/MessagesArchive.m", "-o", bridge,
+    ], capture_output=True, text=True, timeout=120)
+    if build.returncode:
+        raise RuntimeError(build.stderr)
     build = subprocess.run([
         "xcrun", "swiftc", "-swift-version", "5", "-D", "AIFACE_TESTS",
+        "-import-objc-header", ROOT / "app/macos/MessagesArchive.h", bridge,
         "-o", binary, ROOT / "app/macos/Messages.swift", main,
     ], capture_output=True, text=True, timeout=120)
     if build.returncode:
@@ -240,7 +264,135 @@ def verify(binary, root):
     assert resolve("me") == {"id": "me", "name": "나"}
 
 
+def verify_read(binary, root):
+    db = root / "read.db"
+    tmp = root / "tmp"
+    tmp.mkdir()
+    env = {**os.environ, "AIFACE_MESSAGES_DB": str(db),
+           "AIFACE_MESSAGES_CONTACTS": str(CONTACTS), "TMPDIR": str(tmp)}
+
+    def invoke(args, raw=b"", overrides=None):
+        result = subprocess.run([binary, *args], input=raw, capture_output=True, check=True,
+                                env={**env, **(overrides or {})}, timeout=10)
+        assert result.stderr == b"", result.stderr
+        assert list(tmp.iterdir()) == [], list(tmp.iterdir())
+        return result.stdout
+
+    def archive(body):
+        return invoke(["--fixture-archive"], body.encode("utf-8"))
+
+    now, truncated = make_read_fixture(db, archive)
+    original = db.read_bytes()
+    forbidden = [
+        PHONE, EMAIL, ATTACHMENT_PATH, "/test-only/private-directory/", EDIT_GUID, "opaque-read-chat-key",
+        "reaction quoted text", "reaction removal text", "custom reaction text",
+        "private unsent content", "private group event", "unsent.pdf", "\ufffc",
+    ]
+
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+        elif isinstance(value, dict):
+            yield from strings(list(value.values()))
+
+    def cli(*args, raw=b"", overrides=None):
+        result = json.loads(invoke(["--messages", *args], raw, overrides))
+        for value in strings(result):
+            assert not any(private in value for private in forbidden), value
+        return result
+
+    def read(*args, chat="201", **kwargs):
+        return cli("read", chat, *args, **kwargs)
+
+    edited = "[edited] 수정 🧪 [전화번호] [이메일] [대화 ID] [메시지 ID]"
+    attachment = "[attachment: 사진.jpg (image/jpeg), not opened]\n[attachment: unknown (unknown), not opened]"
+
+    def message(id, age, text, *, sender="김민수", person="p11", service="iMessage"):
+        return dict(id=id, time=now - age, **{"from": sender}, person=person, text=text, service=service)
+
+    expected = [
+        message(2011, 90, "원문", sender="나", person=None, service="SMS"),
+        message(2018, 79.5, "안녕 👋 세상", service="RCS"),
+        message(2014, 70, FALLBACK_TEXT),
+        message(2012, 60, "(text could not be decoded)"),
+        message(2013, 60, "", sender="알 수 없는 발신자", person=None),
+        message(2015, 50, "[unsent]"),
+        message(2016, 40, "[group event]"),
+        message(2017, 30, attachment),
+        message(2019, 20, edited),
+    ]
+    assert read() == {"messages": expected, "undecoded": 1}
+    assert read("--limit", "3") == {"messages": expected[6:], "older": 2016, "undecoded": 0}
+    assert read("--before", "2016", "--limit", "3") == {"messages": expected[3:6], "older": 2012, "undecoded": 1}
+    assert read("--limit", "3", "--before", "2012") == {"messages": expected[:3], "undecoded": 0}
+    assert read("--before", "2013") == {"messages": expected[:4], "undecoded": 1}
+    assert read("--before", "2011") == {"messages": [], "undecoded": 0}
+    assert read("--include-tapbacks") == {
+        "messages": [*expected[:3], message(2020, 65, "[reacted ❤️]"), *expected[3:],
+                     message(2021, 10, "[removed reaction ❤️]"), message(2022, 5, "[removed reaction]")],
+        "undecoded": 1,
+    }
+    assert read("--limit", "1", "--include-tapbacks") == {
+        "messages": [message(2022, 5, "[removed reaction]")], "older": 2022, "undecoded": 0,
+    }
+    unknown = read(overrides={"AIFACE_MESSAGES_CONTACTS": ""})["messages"]
+    assert (unknown[1]["from"], unknown[1]["person"]) == ("모르는 이메일 (…@example.test)", "p12")
+    assert (unknown[2]["from"], unknown[2]["person"]) == ("모르는 번호 (…0123)", "p11")
+    assert read(chat="203") == {"messages": [], "undecoded": 0}
+    assert read(chat="800") == read("--before", "3000") == read(raw=b'{"hidden":[201]}') == {"error": "not_found"}
+    assert read(raw=b'{"hidden":[202]}') == {"messages": expected, "undecoded": 1}
+    assert read(raw=b'{"hidden":[201]}', overrides={"AIFACE_MESSAGES_DB": ""}) == {"error": "not_found"}
+    assert read(raw=b'{"hidden":["201"]}') == read(raw=b"{") == {"error": "usage"}
+    for args in (("--limit", "0"), ("--limit", "-1"), ("--before",), ("--before", "0"), ("extra",),
+                 ("--limit", "3", "--limit", "3"), ("--include-tapbacks", "--include-tapbacks")):
+        assert read(*args) == {"error": "usage"}, args
+    assert read(chat="iMessage;-;private") == {"error": "usage"}
+
+    bulk = read(chat="202")
+    assert bulk["older"] == 3155 and [row["id"] for row in bulk["messages"]] == list(range(3155, 3205))
+    bulk = read("--limit", "250", chat="202")
+    assert bulk["older"] == 3005 and [row["id"] for row in bulk["messages"]] == list(range(3005, 3205))
+    older = read("--before", str(bulk["older"]), chat="202")
+    assert "older" not in older and [row["id"] for row in older["messages"]] == list(range(3000, 3005))
+    assert read(chat="204")["messages"][0]["text"] == "🧪" * 8_000
+    previews = {row["chat"]: row for row in cli("chats", "7")}
+    assert (previews[201]["preview"], previews[201]["last"]) == (edited, now - 5)
+    assert previews[204]["preview"] == "🧪" * 8_000
+
+    legacy = root / "legacy.db"
+    make_fixture(legacy, legacy=True, now=now)
+    legacy_page = read("--limit", "1", chat="101", overrides={"AIFACE_MESSAGES_DB": str(legacy)})
+    assert legacy_page == {
+        "messages": [message(3, 300, "", sender="알 수 없는 발신자", person=None)], "older": 3, "undecoded": 0,
+    }
+
+    def decode(mode, data):
+        return json.loads(invoke([mode], data))
+
+    assert decode("--fixture-native", truncated) is None
+    assert decode("--fixture-fallback", truncated) == FALLBACK_TEXT
+    for body in ("", "한글과 👩‍🔬", "a" * 127, "a" * 128, "a" * 65_535, "a" * 65_536):
+        data = archive(body)
+        assert decode("--fixture-fallback", data) == body
+    # Encoders can use an unsigned literal outside the reserved tag range 0x80–0x91.
+    compact_body = "a" * 146
+    compact_archive = archive(compact_body).replace(b"\x2b\x81\x92\x00" + b"a" * 146,
+                                                     b"\x2b\x92" + b"a" * 146, 1)
+    assert decode("--fixture-fallback", compact_archive) == compact_body
+    assert decode("--fixture-fallback", truncated[:-1]) is None
+    assert decode("--fixture-fallback", truncated.replace("대".encode(), b"\xff\xff\xff", 1)) is None
+    assert decode("--fixture-fallback", b"broken NSString") is None
+    assert db.read_bytes() == original
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        verify(build_cli(root), root)
+        binary = build_cli(root)
+        verify(binary, root)
+        read_root = root / "read"
+        read_root.mkdir()
+        verify_read(binary, read_root)

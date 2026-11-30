@@ -426,6 +426,183 @@ enum MessagesAccess {
         }
     }
 
+    private static func field(_ name: String, in columns: Set<String>, alias: String) -> String {
+        columns.contains(name.lowercased()) ? "\(alias).\(name)" : "NULL"
+    }
+
+    private static func appleSeconds(_ date: String) -> String {
+        "CASE WHEN \(date) > 1000000000000 THEN \(date) / 1000000000 ELSE COALESCE(\(date), 0) END"
+    }
+
+    private static func appleNanos(_ date: String) -> String {
+        "CASE WHEN \(date) > 1000000000000 THEN \(date) % 1000000000 ELSE 0 END"
+    }
+
+    private static func unixTime(_ statement: OpaquePointer?, seconds: Int32, nanos: Int32) -> Double {
+        sqlite3_column_double(statement, seconds) + 978_307_200
+            + sqlite3_column_double(statement, nanos) / 1_000_000_000
+    }
+
+    // Only the initial attributed string and its backing NSString are needed here.
+    // The parser stops at the end of that NSString, before any attribute dictionaries.
+    private struct Typedstream {
+        let bytes: Data
+        let littleEndian: Bool
+        var offset = 13
+
+        init?(_ bytes: Data) {
+            guard bytes.starts(with: [4, 11]) else { return nil }
+            switch String(decoding: bytes.dropFirst(2).prefix(11), as: UTF8.self) {
+            case "streamtyped": littleEndian = true
+            case "typedstream": littleEndian = false
+            default: return nil
+            }
+            self.bytes = bytes
+        }
+
+        mutating func take(_ count: Int) -> Data? {
+            guard count <= bytes.count - offset else { return nil }
+            defer { offset += count }
+            return bytes[offset..<(offset + count)]
+        }
+
+        mutating func byte() -> UInt8? { take(1)?.first }
+
+        mutating func integer() -> Int? {
+            guard let tag = byte() else { return nil }
+            if tag < 0x80 || tag >= 0x92 { return Int(tag) }
+            let width: Int
+            switch tag {
+            case 0x81: width = 2
+            case 0x82: width = 4
+            default: return nil
+            }
+            guard let value = take(width) else { return nil }
+            return (littleEndian ? Array(value.reversed()) : Array(value)).reduce(0) { ($0 << 8) | Int($1) }
+        }
+
+        mutating func string() -> String? {
+            guard let length = integer(), let value = take(length) else { return nil }
+            return String(data: value, encoding: .utf8)
+        }
+
+        mutating func className() -> String? {
+            var name: String?
+            while let tag = byte() {
+                // The class list ends with nil or a previously encountered class reference.
+                if tag == 0x85 || tag >= 0x92 { return name }
+                guard tag == 0x84, byte() == 0x84, let literal = string(), integer() != nil else { return nil }
+                if name == nil { name = literal }
+            }
+            return nil
+        }
+
+        mutating func body() -> String? {
+            guard integer() != nil, byte() == 0x84, string() == "@", byte() == 0x84,
+                  let root = className(), root == "NSAttributedString" || root == "NSMutableAttributedString",
+                  let type = byte(), type == 0x92 || (type == 0x84 && string() == "@"),
+                  byte() == 0x84, let backing = className(), backing == "NSString" || backing == "NSMutableString",
+                  byte() == 0x84, string() == "+", let body = string(), byte() == 0x86 else { return nil }
+            return body
+        }
+    }
+
+    #if AIFACE_TESTS
+    static func fixtureTypedstreamBody(_ data: Data) -> String? {
+        var stream = Typedstream(data)
+        return stream?.body()
+    }
+    #endif
+
+    private struct MessageContent {
+        let text: String
+        let undecoded: Bool
+    }
+
+    // Keep this order in sync with content(_:at:guid:attachments:).
+    private static func contentFields(_ columns: Set<String>, alias: String) -> String {
+        ["text", "attributedBody", "associated_message_type", "item_type", "date_retracted", "date_edited", "guid"]
+            .map { field($0, in: columns, alias: alias) }.joined(separator: ", ")
+    }
+
+    private static func isTapback(_ columns: Set<String>, alias: String) -> String {
+        "COALESCE(\(field("associated_message_type", in: columns, alias: alias)) BETWEEN 2000 AND 3006, 0)"
+    }
+
+    private static func reactionText(_ type: Int32) -> String {
+        let emoji = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
+        let removed = type >= 3000
+        let index = Int(type - (removed ? 3000 : 2000))
+        let action = removed ? "removed reaction" : "reacted"
+        return emoji.indices.contains(index) ? "[\(action) \(emoji[index])]" : "[\(action)]"
+    }
+
+    private static func attachmentQuery(_ db: OpaquePointer?) throws -> String? {
+        let attachment = try columns(db, table: "attachment")
+        let join = try columns(db, table: "message_attachment_join")
+        guard !attachment.isEmpty, join.isSuperset(of: ["message_id", "attachment_id"]) else { return nil }
+        return """
+            SELECT \(field("transfer_name", in: attachment, alias: "a")), \(field("mime_type", in: attachment, alias: "a"))
+            FROM attachment AS a
+            WHERE a.ROWID IN (SELECT attachment_id FROM message_attachment_join WHERE message_id = ?)
+            ORDER BY a.ROWID
+            """
+    }
+
+    private static func attachments(_ db: OpaquePointer?, query: String, message: Int64) throws -> [String] {
+        try withStatement(db, query) { statement in
+            try check(sqlite3_bind_int64(statement, 1, message))
+            var result: [String] = []
+            while try nextRow(statement) {
+                let name = text(statement, 0).split(whereSeparator: { $0 == "/" || $0 == "\\" }).last
+                let mime = text(statement, 1)
+                let validMIME = mime.range(of: #"\A[\w.+-]+/[\w.+-]+\z"#, options: .regularExpression) != nil
+                result.append("[attachment: \(name.map(String.init) ?? "unknown") (\(validMIME ? mime : "unknown")), not opened]")
+            }
+            return result
+        }
+    }
+
+    private static func content(
+        _ statement: OpaquePointer?, at start: Int32, guid: String, attachments: () throws -> [String]
+    ) rethrows -> MessageContent {
+        if sqlite3_column_int64(statement, start + 4) != 0 {
+            return MessageContent(text: "[unsent]", undecoded: false)
+        }
+        if sqlite3_column_int64(statement, start + 3) != 0 {
+            return MessageContent(text: "[group event]", undecoded: false)
+        }
+        let kind = sqlite3_column_int(statement, start + 2)
+        if (2000...3006).contains(kind) {
+            return MessageContent(text: reactionText(kind), undecoded: false)
+        }
+
+        var body = ""
+        var undecoded = false
+        if sqlite3_column_type(statement, start) != SQLITE_NULL {
+            body = text(statement, start)
+        } else if sqlite3_column_type(statement, start + 1) != SQLITE_NULL {
+            let bytes = sqlite3_column_blob(statement, start + 1)
+            let count = Int(sqlite3_column_bytes(statement, start + 1))
+            let data = bytes.map { Data(bytes: $0, count: count) } ?? Data()
+            var stream = Typedstream(data)
+            if stream != nil, let decoded = AIFaceUnarchiveMessageBody(data) ?? stream?.body() {
+                body = decoded
+            } else {
+                body = "(text could not be decoded)"
+                undecoded = true
+            }
+        }
+        body = body.replacingOccurrences(of: "\u{FFFC}", with: "")
+        if sqlite3_column_int64(statement, start + 5) != 0 {
+            body = body.isEmpty ? "[edited]" : "[edited] \(body)"
+        }
+        let metadata = try attachments()
+        let lines = body.isEmpty ? metadata : [body] + metadata
+        let sanitized = redacted(lines.joined(separator: "\n"), guid: guid, messageGUID: text(statement, start + 6))
+        return MessageContent(text: String(sanitized.prefix(8_000)), undecoded: undecoded)
+    }
+
     private static let freeTextRedactions: [(NSRegularExpression, String)] = [
         (try! NSRegularExpression(pattern: #"(?i)(?:imessage|sms|rcs|any);[+-];[^\s<>,"]+"#), "[대화 ID]"),
         (try! NSRegularExpression(
@@ -435,8 +612,10 @@ enum MessagesAccess {
         (try! NSRegularExpression(pattern: #"(?:\+[\p{Zs}\t]*\(?|\()?\p{Nd}(?:[\p{Zs}\t().\p{Pd}]*\p{Nd}){6,}"#), "[전화번호]"),
     ]
 
-    private static func redacted(_ value: String, guid: String) -> String {
-        var result = guid.isEmpty ? value : value.replacingOccurrences(of: guid, with: "[대화 ID]")
+    private static func redacted(_ value: String, guid: String, messageGUID: String = "") -> String {
+        var result = value
+        if !guid.isEmpty { result = result.replacingOccurrences(of: guid, with: "[대화 ID]") }
+        if !messageGUID.isEmpty { result = result.replacingOccurrences(of: messageGUID, with: "[메시지 ID]") }
         for (pattern, replacement) in freeTextRedactions {
             result = pattern.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result),
                                                       withTemplate: replacement)
@@ -482,6 +661,125 @@ enum MessagesAccess {
         return nil
     }
 
+    struct ReadOptions: Decodable {
+        var hidden: [Int64]? = nil
+    }
+
+    struct Message: Encodable {
+        let id: Int64
+        let time: Double
+        let from: String
+        let person: String?
+        let text: String
+        let service: String
+
+        private enum CodingKeys: String, CodingKey { case id, time, from, person, text, service }
+
+        func encode(to encoder: Encoder) throws {
+            var result = encoder.container(keyedBy: CodingKeys.self)
+            try result.encode(id, forKey: .id)
+            try result.encode(time, forKey: .time)
+            try result.encode(from, forKey: .from)
+            try result.encode(person, forKey: .person)
+            try result.encode(text, forKey: .text)
+            try result.encode(service, forKey: .service)
+        }
+    }
+
+    struct MessagePage: Encodable {
+        let messages: [Message]
+        let older: Int64?
+        let undecoded: Int
+    }
+
+    private enum ReadFailure: Error { case notFound }
+
+    static func read(
+        chat id: Int64, before: Int64?, limit: Int, includeTapbacks: Bool, options: ReadOptions
+    ) throws -> MessagePage {
+        guard options.hidden?.contains(id) != true else { throw ReadFailure.notFound }
+        let (page, _) = try readDatabase { db in
+            try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
+            let chat = try columns(db, table: "chat")
+            let message = try columns(db, table: "message")
+            guard !chat.isEmpty, message.contains("date") else { throw SQLiteFailure(code: SQLITE_ERROR) }
+            let (guid, service) = try withStatement(db, """
+                SELECT \(field("guid", in: chat, alias: "c")), \(field("service_name", in: chat, alias: "c"))
+                FROM chat AS c WHERE c.ROWID = ?
+                """) { statement in
+                try check(sqlite3_bind_int64(statement, 1, id))
+                guard try nextRow(statement) else { throw ReadFailure.notFound }
+                return (text(statement, 0), text(statement, 1))
+            }
+            if let before {
+                try withStatement(db, """
+                    SELECT 1 FROM chat_message_join AS j JOIN message AS m ON m.ROWID = j.message_id
+                    WHERE j.chat_id = ? AND j.message_id = ?
+                    """) { statement in
+                    try check(sqlite3_bind_int64(statement, 1, id))
+                    try check(sqlite3_bind_int64(statement, 2, before))
+                    guard try nextRow(statement) else { throw ReadFailure.notFound }
+                }
+            }
+
+            let people = try self.people(in: db)
+            let attachmentSQL = try attachmentQuery(db)
+            // Resolve the cursor to its date in this same snapshot. ROWID alone can
+            // differ from chronological order when history is imported or synced.
+            let sql = """
+                WITH candidates AS (
+                    SELECT m.ROWID AS id, \(appleSeconds("m.date")) AS seconds, \(appleNanos("m.date")) AS nanos,
+                        \(isTapback(message, alias: "m")) AS reaction
+                    FROM message AS m WHERE m.ROWID IN (
+                        SELECT message_id FROM chat_message_join WHERE chat_id = ?1
+                    )
+                ),
+                page AS (
+                    SELECT id, seconds, nanos FROM candidates
+                    WHERE (?3 OR reaction = 0)
+                      AND (?2 IS NULL OR (seconds, nanos, id) <
+                          (SELECT seconds, nanos, id FROM candidates WHERE id = ?2))
+                    ORDER BY seconds DESC, nanos DESC, id DESC LIMIT ?4
+                )
+                SELECT p.id, p.seconds, p.nanos, \(field("service", in: message, alias: "m")),
+                    \(field("is_from_me", in: message, alias: "m")), \(field("handle_id", in: message, alias: "m")),
+                    \(contentFields(message, alias: "m"))
+                FROM page AS p JOIN message AS m ON m.ROWID = p.id
+                ORDER BY p.seconds DESC, p.nanos DESC, p.id DESC
+                """
+            return try withStatement(db, sql) { statement in
+                try check(sqlite3_bind_int64(statement, 1, id))
+                if let before { try check(sqlite3_bind_int64(statement, 2, before)) }
+                try check(sqlite3_bind_int(statement, 3, includeTapbacks ? 1 : 0))
+                try check(sqlite3_bind_int(statement, 4, Int32(limit + 1)))
+                var rows: [Message] = []
+                var older: Int64?
+                var undecoded = 0
+                while try nextRow(statement) {
+                    if rows.count == limit {
+                        older = rows.last?.id
+                        break
+                    }
+                    let row = sqlite3_column_int64(statement, 0)
+                    let fromMe = sqlite3_column_int(statement, 4) != 0
+                    let handle = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 5)
+                    let sender = people.person(handle: handle, isFromMe: fromMe)
+                    let body = try content(statement, at: 6, guid: guid) {
+                        guard let attachmentSQL else { return [] }
+                        return try attachments(db, query: attachmentSQL, message: row)
+                    }
+                    if body.undecoded { undecoded += 1 }
+                    rows.append(Message(id: row, time: unixTime(statement, seconds: 1, nanos: 2),
+                                        from: sender?.name ?? "알 수 없는 발신자",
+                                        person: fromMe ? nil : sender?.id, text: body.text,
+                                        service: serviceName(text(statement, 3), service)))
+                }
+                return MessagePage(messages: rows.reversed(), older: older, undecoded: undecoded)
+            }
+        }
+        return page
+    }
+
     static func chats(days: Int, options: ChatOptions) throws -> [Chat] {
         let query = (options.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let limit = max(0, min(options.limit ?? 300, 300))
@@ -500,7 +798,7 @@ enum MessagesAccess {
             let guid = chat.contains("guid") ? "c.guid" : "NULL"
             let chatService = chat.contains("service_name") ? "c.service_name" : "NULL"
             let messageService = message.contains("service") ? "m.service" : "NULL"
-            let preview = message.contains("text") ? "m.text" : "NULL"
+            let attachmentSQL = try attachmentQuery(db)
             let unread = message.isSuperset(of: ["is_from_me", "is_read"]) ? """
                 (SELECT COUNT(*)
                  FROM chat_message_join AS j JOIN message AS u ON u.ROWID = j.message_id
@@ -512,8 +810,8 @@ enum MessagesAccess {
             let sql = """
                 WITH recent AS (
                     SELECT j.chat_id, m.ROWID AS message_id,
-                        CASE WHEN m.date > 1000000000000 THEN m.date / 1000000000 ELSE m.date END AS seconds,
-                        CASE WHEN m.date > 1000000000000 THEN m.date % 1000000000 ELSE 0 END AS nanos
+                        \(appleSeconds("m.date")) AS seconds, \(appleNanos("m.date")) AS nanos,
+                        \(isTapback(message, alias: "m")) AS reaction
                     FROM message AS m JOIN chat_message_join AS j ON j.message_id = m.ROWID
                     WHERE ((m.date <= 1000000000000 AND m.date BETWEEN ?1 AND ?2)
                         OR (m.date > 1000000000000 AND m.date BETWEEN ?3 AND ?4))
@@ -521,11 +819,13 @@ enum MessagesAccess {
                 ),
                 ranked AS (
                     SELECT *, ROW_NUMBER() OVER (PARTITION BY chat_id
-                        ORDER BY seconds DESC, nanos DESC, message_id DESC) AS rank
+                        ORDER BY seconds DESC, nanos DESC, message_id DESC) AS rank,
+                        FIRST_VALUE(CASE WHEN reaction = 0 THEN message_id END) OVER (PARTITION BY chat_id
+                        ORDER BY reaction, seconds DESC, nanos DESC, message_id DESC) AS preview_id
                     FROM recent
                 ),
                 latest AS (
-                    SELECT chat_id, message_id, seconds, nanos FROM ranked WHERE rank = 1
+                    SELECT chat_id, message_id, preview_id, seconds, nanos FROM ranked WHERE rank = 1
                 ),
                 roster AS (
                     SELECT DISTINCT j.chat_id, h.ROWID AS handle_id, h.id AS address
@@ -554,13 +854,15 @@ enum MessagesAccess {
                 details AS MATERIALIZED (
                     SELECT s.*, \(displayName) AS name, \(guid) AS guid,
                         \(chatService) AS chat_service, \(messageService) AS message_service,
-                        \(unread) AS unread, \(preview) AS preview
+                        \(unread) AS unread
                     FROM selected AS s JOIN chat AS c ON c.ROWID = s.chat_id
                     JOIN message AS m ON m.ROWID = s.message_id
                 )
                 SELECT d.chat_id, d.name, d.is_group, d.chat_service, d.message_service, d.seconds,
-                    d.nanos, d.unread, d.is_short, d.preview, d.guid, r.handle_id
+                    d.nanos, d.unread, d.is_short, d.guid, r.handle_id, d.preview_id,
+                    \(contentFields(message, alias: "p"))
                 FROM details AS d LEFT JOIN roster AS r ON r.chat_id = d.chat_id
+                LEFT JOIN message AS p ON p.ROWID = d.preview_id
                 ORDER BY d.seconds DESC, d.nanos DESC, d.chat_id DESC, r.handle_id
                 """
             let now = Date().timeIntervalSinceReferenceDate
@@ -588,21 +890,24 @@ enum MessagesAccess {
                             chats.append(match)
                             if chats.count == limit { return chats }
                         }
-                        let guid = text(statement, 10)
-                        let last = sqlite3_column_double(statement, 5) + 978_307_200
-                            + sqlite3_column_double(statement, 6) / 1_000_000_000
+                        let guid = text(statement, 9)
+                        let last = unixTime(statement, seconds: 5, nanos: 6)
+                        let preview = try content(statement, at: 12, guid: guid) {
+                            guard let attachmentSQL, sqlite3_column_type(statement, 11) != SQLITE_NULL else { return [] }
+                            return try attachments(db, query: attachmentSQL, message: sqlite3_column_int64(statement, 11))
+                        }
                         current = Chat(
                             chat: id, name: redacted(text(statement, 1), guid: guid)
                                 .trimmingCharacters(in: .whitespacesAndNewlines),
                             group: sqlite3_column_int(statement, 2) != 0,
                             service: serviceName(text(statement, 4), text(statement, 3)), last: last,
                             unread: sqlite3_column_int64(statement, 7), people: [], short: short,
-                            preview: String(redacted(text(statement, 9), guid: guid).prefix(8_000))
+                            preview: preview.text
                         )
                         seenPeople.removeAll(keepingCapacity: true)
                     }
-                    if sqlite3_column_type(statement, 11) != SQLITE_NULL,
-                       let person = people.person(handle: sqlite3_column_int64(statement, 11), showShort: short),
+                    if sqlite3_column_type(statement, 10) != SQLITE_NULL,
+                       let person = people.person(handle: sqlite3_column_int64(statement, 10), showShort: short),
                        seenPeople.insert(person.id).inserted {
                         current?.people.append(person)
                     }
@@ -617,14 +922,21 @@ enum MessagesAccess {
     }
 
     static func chatError(_ error: Error) -> [String: String] {
-        ["error": errorName(error)]
+        if case ReadFailure.notFound = error { return ["error": "not_found"] }
+        return ["error": errorName(error)]
     }
 }
 
 enum MessagesCLI {
     static func run(_ args: [String]) -> Int32 {
         if args == ["status"] { return output(MessagesAccess.status()) }
-        let usage = ["error": "usage"]
+        if args.first == "read" { return read(Array(args.dropFirst())) }
+        return chats(args)
+    }
+
+    private static let usage = ["error": "usage"]
+
+    private static func chats(_ args: [String]) -> Int32 {
         guard args.count == 2, args[0] == "chats", let days = Int(args[1]), days > 0 else {
             return output(usage)
         }
@@ -634,6 +946,43 @@ enum MessagesCLI {
         guard let options, (options.limit ?? 300) >= 0 else { return output(usage) }
         do {
             return try output(MessagesAccess.chats(days: days, options: options))
+        } catch {
+            return output(MessagesAccess.chatError(error))
+        }
+    }
+
+    private static func read(_ args: [String]) -> Int32 {
+        guard let first = args.first, let chat = Int64(first), chat > 0 else { return output(usage) }
+        var flags = args.dropFirst().makeIterator()
+        var before: Int64?
+        var limit: Int?
+        var tapbacks = false
+        while let flag = flags.next() {
+            switch flag {
+            case "--before":
+                guard before == nil, let value = flags.next(), let id = Int64(value), id > 0 else {
+                    return output(usage)
+                }
+                before = id
+            case "--limit":
+                guard limit == nil, let value = flags.next(), let count = Int(value), count > 0 else {
+                    return output(usage)
+                }
+                limit = min(count, 200)
+            case "--include-tapbacks":
+                guard !tapbacks else { return output(usage) }
+                tapbacks = true
+            default:
+                return output(usage)
+            }
+        }
+        let input = FileHandle.standardInput.readDataToEndOfFile()
+        let options = input.isEmpty ? MessagesAccess.ReadOptions()
+            : try? JSONDecoder().decode(MessagesAccess.ReadOptions.self, from: input)
+        guard let options else { return output(usage) }
+        do {
+            return try output(MessagesAccess.read(chat: chat, before: before, limit: limit ?? 50,
+                                                  includeTapbacks: tapbacks, options: options))
         } catch {
             return output(MessagesAccess.chatError(error))
         }

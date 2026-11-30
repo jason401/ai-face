@@ -22,9 +22,12 @@ CANDIDATE="$STAGING/$APP"
 mkdir -p "$CANDIDATE/Contents/MacOS" "$CANDIDATE/Contents/Helpers" "$CANDIDATE/Contents/Resources"
 ARCH="${AIFACE_BUILD_ARCH:-$(uname -m)}"
 case "$ARCH" in arm64|x86_64) ;; *) echo "Unsupported architecture: $ARCH" >&2; exit 2 ;; esac
+xcrun clang -target "$ARCH-apple-macos13.0" -fobjc-arc -c app/macos/MessagesArchive.m \
+  -o "$STAGING/MessagesArchive.o" >"$LOG" 2>&1
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" \
+  -import-objc-header app/macos/MessagesArchive.h "$STAGING/MessagesArchive.o" \
   -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage \
-  -o "$CANDIDATE/Contents/MacOS/AIFace" app/macos/*.swift >"$LOG" 2>&1
+  -o "$CANDIDATE/Contents/MacOS/AIFace" app/macos/*.swift >>"$LOG" 2>&1
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" -framework Cocoa tools/install_bridge.swift \
   -o "$CANDIDATE/Contents/Helpers/InstallBridge" >>"$LOG" 2>&1
 # AI Face Listener (Transcribe): an app of its own, the only code that opens the microphone and the

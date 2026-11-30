@@ -19,6 +19,9 @@ GUIDS = {
     104: "opaque-private-chat-key",
     105: f"iMessage;-;{OTHER_PHONE}",
 }
+ATTACHMENT_PATH = "/Users/synthetic/Library/Messages/Attachments/private/payload.jpg"
+EDIT_GUID = "opaque-private-message-key"
+FALLBACK_TEXT = "typedstream 대체 경로 👩‍🔬 " * 8
 
 
 def make_fixture(path, *, legacy=False, now=None):
@@ -86,6 +89,71 @@ def make_fixture(path, *, legacy=False, now=None):
                 db.execute("INSERT INTO message VALUES (?, ?, ?, ?, ?, ?)", (row, date, text, service, sent, read))
             db.execute("INSERT INTO chat_message_join VALUES (?, ?)", (chat, row))
     return now
+
+
+def make_read_fixture(path, archive):
+    """Add full message rows and return the clock and a body with a broken archive trailer."""
+    now = make_fixture(path)
+    apple_now = now - APPLE_EPOCH
+    fallback = archive(FALLBACK_TEXT)
+    end = fallback.index(FALLBACK_TEXT.encode()) + len(FALLBACK_TEXT.encode()) + 1
+    fallback = fallback[:end]  # backing NSString intact, attributed string has no attributes or end tag
+
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            ALTER TABLE message ADD COLUMN attributedBody BLOB;
+            ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
+            ALTER TABLE message ADD COLUMN item_type INTEGER;
+            ALTER TABLE message ADD COLUMN date_retracted INTEGER;
+            ALTER TABLE message ADD COLUMN date_edited INTEGER;
+            ALTER TABLE message ADD COLUMN handle_id INTEGER;
+            ALTER TABLE message ADD COLUMN guid TEXT;
+            CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, transfer_name TEXT, mime_type TEXT, filename TEXT);
+            CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+        """)
+        db.executemany("INSERT INTO chat (ROWID, guid, style, service_name) VALUES (?, ?, ?, ?)", (
+            (201, "opaque-read-chat-key", 43, "iMessage"),
+            (202, None, 45, "SMS"),
+            (203, None, 43, "iMessage"),
+            (204, None, 45, "SMS"),
+        ))
+        db.executemany("INSERT INTO chat_handle_join VALUES (?, ?)", [(201, 11), (201, 12)])
+        rows = [
+            # id, date, text, archive, reaction, event, retract, edit, sender, self, service, GUID
+            (2011, apple_now - 90, "원문", b"ignored", 0, 0, 0, 0, 11, 1, "SMS", None),
+            (2018, (apple_now - 80) * 10**9 + 500_000_000, None, archive("안녕 👋\ufffc 세상"),
+             0, 0, 0, 0, 12, 0, "rcs", None),
+            (2014, apple_now - 70, None, fallback, 0, 0, 0, 0, 11, 0, None, None),
+            (2020, apple_now - 65, "reaction quoted text", None, 2000, 0, 0, 0, 12, 0, None, None),
+            (2012, apple_now - 60, None, b"broken NSString", 0, 0, 0, 0, 11, 0, None, None),
+            (2013, apple_now - 60, "", archive("ignored because text is non-NULL"),
+             0, 0, 0, 0, 99, 0, None, None),
+            (2015, apple_now - 50, "private unsent content", None, 0, 0, apple_now, 0, 12, 0, None, None),
+            (2016, apple_now - 40, "private group event", None, 0, 1, 0, 0, 12, 0, None, None),
+            (2017, apple_now - 30, None, archive("\ufffc"), 0, 0, 0, 0, 12, 0, None, None),
+            (2019, (apple_now - 20) * 10**9, None,
+             archive(f"수정 🧪 {PHONE} {EMAIL} opaque-read-chat-key {EDIT_GUID}"), 0, 0, 0, apple_now, 12, 0, None, EDIT_GUID),
+            (2021, apple_now - 10, "reaction removal text", None, 3000, 0, 0, 0, 12, 0, None, None),
+            (2022, apple_now - 5, "custom reaction text", None, 3006, 0, 0, 0, 12, 0, None, None),
+            (2040, apple_now - 100, None, archive("🧪" * 8_001), 0, 0, 0, 0, None, 0, None, None),
+        ]
+        db.executemany("""
+            INSERT INTO message (ROWID, date, text, attributedBody, associated_message_type,
+                                 item_type, date_retracted, date_edited, handle_id, is_from_me, service, guid)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, rows)
+        db.executemany("INSERT INTO chat_message_join VALUES (?, ?)",
+                       ((204 if row[0] == 2040 else 201, row[0]) for row in rows))
+        db.executemany("INSERT INTO attachment VALUES (?, ?, ?, ?)", [
+            (1, "/test-only/private-directory/사진.jpg", "image/jpeg", ATTACHMENT_PATH),
+            (2, None, None, ATTACHMENT_PATH),
+            (3, "unsent.pdf", "application/pdf", ATTACHMENT_PATH),
+        ])
+        db.executemany("INSERT INTO message_attachment_join VALUES (?, ?)", [(2017, 1), (2017, 2), (2015, 3)])
+        db.executemany("INSERT INTO message (ROWID, date, text) VALUES (?, ?, 'bulk')",
+                       ((3000 + i, apple_now - 600 + i) for i in range(205)))
+        db.executemany("INSERT INTO chat_message_join VALUES (202, ?)", ((3000 + i,) for i in range(205)))
+    return now, fallback
 
 
 if __name__ == "__main__":

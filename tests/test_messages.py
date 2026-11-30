@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.tests.messages_check.verify import build_cli, verify  # noqa: E402
+from tools.tests.messages_check.verify import build_cli, verify, verify_read  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('xcrun'), 'needs macOS Swift')
@@ -55,6 +55,7 @@ class MessagesCLITests(unittest.TestCase):
 
     def test_missing(self):
         self.assert_status('missing')
+        self.assertEqual(self.run_cli('read', '101'), {'error': 'missing'})
         self.assertFalse(self.db.exists())
 
     def test_contacts_status_is_independent_of_messages_access(self):
@@ -71,6 +72,7 @@ class MessagesCLITests(unittest.TestCase):
         self.db.chmod(0)
         self.assert_status('denied')
         self.assertEqual(self.run_cli('chats', '7'), {'error': 'no_access'})
+        self.assertEqual(self.run_cli('read', '101'), {'error': 'no_access'})
 
     def test_schema_error_and_usage(self):
         with sqlite3.connect(self.db) as db:
@@ -82,6 +84,11 @@ class MessagesCLITests(unittest.TestCase):
         root = self.root / 'chats'
         root.mkdir()
         verify(self.binary, root)
+
+    def test_read_and_decode(self):
+        root = self.root / 'read'
+        root.mkdir()
+        verify_read(self.binary, root)
 
     def test_requires_fixture_path(self):
         env = {**os.environ, 'AIFACE_MESSAGES_DB': '', 'AIFACE_MESSAGES_CONTACTS': ''}
