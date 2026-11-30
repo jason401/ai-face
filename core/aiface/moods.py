@@ -599,6 +599,8 @@ def load_settings():
         out['calendar']=data['calendar']   # which AIs may read the calendar (calendar_access.py)
     if isinstance(data.get('mail'),dict):
         out['mail']=data['mail']   # which AIs may read mail (mail_access.py)
+    if isinstance(data.get('messages'),dict):
+        out['messages']=data['messages']   # which AIs may read the Messages history (messages_access.py)
     if isinstance(data.get('folders'),dict):
         out['folders']=data['folders']   # shared folders and which AIs may read them (folder_access.py)
     if isinstance(data.get('transcripts'),dict):

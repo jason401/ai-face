@@ -678,9 +678,10 @@ enum MessagesAccess {
     struct ReadOptions: Decodable {
         var hidden: [Int64]? = nil
         var hideShort: Bool? = nil
+        var groups: Bool? = nil
 
         private enum CodingKeys: String, CodingKey {
-            case hidden
+            case hidden, groups
             case hideShort = "hide_short"
         }
     }
@@ -753,6 +754,11 @@ enum MessagesAccess {
             }
 
             let people = try self.people(in: db)
+            // The chat list's choices, so a chat left out of it cannot be read by its ID. Python sends
+            // both; without hide_short a short-code chat stays readable with its number hidden.
+            let listed = try searchChat(db, id: id, columns: chat, people: people, options: SearchOptions(
+                q: "", hideShort: options.hideShort ?? false, groups: options.groups))
+            guard listed.shown else { throw ReadFailure.notFound }
             let attachmentSQL = try attachmentQuery(db)
             // Resolve the cursor to its date in this same snapshot. ROWID alone can
             // differ from chronological order when history is imported or synced.

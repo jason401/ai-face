@@ -23,6 +23,7 @@ from . import i18n
 from .i18n import T
 from . import integrations
 from . import mail_access
+from . import messages_access
 from . import transcript_access
 from . import updater
 from . import weather
@@ -399,6 +400,29 @@ def main():
                 except ValueError as exc:
                     return self.reply(400, {'message': str(exc)})
                 return self.reply(404, {})
+            if self.path.startswith('/messages/'):   # Messages history: token needed (personal data)
+                if self.headers.get('X-ESP-Token') != token:
+                    return self.reply(403, {'message': 'Invalid token'})
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                arg = lambda k: (query.get(k) or [None])[0]
+                route = urllib.parse.urlparse(self.path).path
+                try:
+                    if route == '/messages/status':
+                        return self.reply(200, messages_access.status())
+                    if route == '/messages/chats':
+                        return self.reply(200, {'text': messages_access.chats(
+                            arg('agent'), arg('days'), arg('q'), arg('unread') == '1', arg('limit'))})
+                    if route == '/messages/read':
+                        return self.reply(200, {'text': messages_access.read(
+                            arg('agent'), arg('id'), arg('limit'), arg('before'))})
+                    if route == '/messages/search':
+                        return self.reply(200, {'text': messages_access.search(
+                            arg('agent'), arg('q'), arg('days'), arg('limit'), arg('person'))})
+                except PermissionError as exc:
+                    return self.reply(403, {'message': str(exc)})
+                except ValueError as exc:
+                    return self.reply(400, {'message': str(exc)})
+                return self.reply(404, {})
             if self.path.startswith('/folders/'):   # shared folders: token needed (personal files)
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})
@@ -548,7 +572,7 @@ def main():
                     # A board that was plugged in after the app started is picked up here.
                     if action not in ('connect', 'disconnect', 'quit', 'firmware', 'mcp_install', 'mcp_remove',
                                       'awake_acquire', 'awake_release', 'awake_resume', 'awake_settings', 'calendar_settings',
-                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'transcript_settings', 'update_settings',
+                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'messages_settings', 'transcript_settings', 'update_settings',
                                       'update_channel', 'update_check', 'update_install') \
                             and device.fd is None and not device.paused and ports():
                         try:
@@ -622,6 +646,8 @@ def main():
                         calendar_access.save(data.get('changes'))
                     elif action == 'mail_settings':
                         mail_access.save(data.get('changes'))
+                    elif action == 'messages_settings':
+                        messages_access.save(data.get('changes'))
                     elif action == 'transcript_settings':
                         transcript_access.save(data.get('changes'))
                     elif action == 'update_settings':

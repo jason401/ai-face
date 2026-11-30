@@ -372,6 +372,13 @@ def verify_read(binary, root):
         assert read(chat=str(chat))["messages"][0]["from"] == hidden_label
     for chat in (107, 108):
         assert read(chat=str(chat), raw=show_short)["messages"][0]["from"] == "모르는 번호 (…2345)"
+    # The chat list's choices also close a chat to read by ID.
+    assert read(raw=b'{"groups":false}') == {"error": "not_found"}
+    assert read(raw=b'{"groups":true}') == {"messages": expected, "undecoded": 1}
+    assert read(chat="202", raw=b'{"groups":false}') == read(chat="202")
+    for chat in (103, 106):
+        assert read(chat=str(chat), raw=b'{"hide_short":true}') == {"error": "not_found"}
+    assert read(chat="108", raw=b'{"hide_short":true}')["messages"]
 
     legacy = root / "legacy.db"
     make_fixture(legacy, legacy=True, now=now)
