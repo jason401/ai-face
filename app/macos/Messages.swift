@@ -62,9 +62,9 @@ enum MessagesAccess {
     }
 
     private static func probeCopy(of database: URL) throws {
-        // A live WAL can be reset or checkpointed during the copy. Discard a copy if either
-        // durable file changed. SQLite rebuilds the WAL index in the private directory.
-        let files = ["", "-wal", "-shm"].map { URL(fileURLWithPath: database.path + $0) }
+        // SQLite rebuilds the transient -shm index from the WAL in the private directory.
+        // Discard the copy if the live DB or WAL changes during a reset or checkpoint.
+        let files = [database, URL(fileURLWithPath: database.path + "-wal")]
         let before = try files.map(stamp)
         guard before[0] != nil else { throw CopyFailure.changed }
 
@@ -89,7 +89,7 @@ enum MessagesAccess {
             }
             guard try stamp(destination) != nil else { throw CopyFailure.changed }
         }
-        guard try files.prefix(2).map(stamp) == Array(before.prefix(2)) else { throw CopyFailure.changed }
+        guard try files.map(stamp) == before else { throw CopyFailure.changed }
         try probe(folder.appendingPathComponent(database.lastPathComponent), copied: true)
     }
 

@@ -85,7 +85,7 @@ class MessagesStatusTests(unittest.TestCase):
             db.commit()
             self.assert_status('allowed')
 
-    def test_wal_copy_when_shm_is_missing(self):
+    def test_wal_copy_without_usable_shm(self):
         subprocess.run([
             sys.executable, '-c',
             "import os, sqlite3, sys\n"
@@ -97,9 +97,16 @@ class MessagesStatusTests(unittest.TestCase):
             "os._exit(0)\n", str(self.db),
         ], check=True, timeout=10)
         shm = Path(str(self.db) + '-shm')
-        shm.unlink()
         wal = Path(str(self.db) + '-wal')
         original = (self.db.read_bytes(), wal.read_bytes())
-        self.assert_status('allowed', 'copy')
-        self.assertFalse(shm.exists())
-        self.assertEqual((self.db.read_bytes(), wal.read_bytes()), original)
+        if os.geteuid() != 0:
+            with self.subTest(shm='unreadable'):
+                shm.chmod(0)
+                self.assert_status('allowed', 'copy')
+                self.assertEqual(shm.stat().st_mode & 0o777, 0)
+                self.assertEqual((self.db.read_bytes(), wal.read_bytes()), original)
+        with self.subTest(shm='missing'):
+            shm.unlink()
+            self.assert_status('allowed', 'copy')
+            self.assertFalse(shm.exists())
+            self.assertEqual((self.db.read_bytes(), wal.read_bytes()), original)
