@@ -25,6 +25,10 @@ from tools.tests.messages_check.verify import build_cli  # noqa: E402
 NEW_TEXT = '방금 도착한 WAL 문자 7d3f'     # written while the server runs, kept only in the WAL
 QUERY = 'WAL 문자'
 CONTACT = '김민수'
+# The real app server, minus the two threads that reach outside the test: the updater (it would try
+# to install the temporary bundle, which is not /Applications) and the board's serial port scan.
+SERVER = ('import sys; sys.path.insert(0, sys.argv.pop(1)); from aiface import server, updater; '
+          'server.auto_connect = updater.watch = lambda *args: None; server.main()')
 
 
 @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('xcrun'), 'needs macOS Swift')
@@ -60,7 +64,7 @@ class MessagesEndToEndTests(unittest.TestCase):
         cls.env = dict(os.environ, HOME=str(cls.home), AIFACE_TEST_HOME=str(cls.home), AIFACE_LANG='en',
                        AIFACE_APP_BUNDLE=str(bundle), AIFACE_MESSAGES_DB=str(cls.db),
                        AIFACE_MESSAGES_CONTACTS=str(cls.contacts), TMPDIR=str(tmp), PYTHONDONTWRITEBYTECODE='1')
-        cls.app = subprocess.Popen([sys.executable, str(ROOT / 'core' / 'run_server.py')], env=cls.env,
+        cls.app = subprocess.Popen([sys.executable, '-c', SERVER, str(ROOT / 'core')], env=cls.env,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         def stop():
@@ -161,6 +165,7 @@ class MessagesEndToEndTests(unittest.TestCase):
         _, (listing, page, found) = self.mcp('claude', ('messages_chats', {}), ('messages_read', {'id': 'c101'}),
                                              ('messages_search', {'query': QUERY}))
         self.assertIn('#c101', listing)
+        self.assertIn(NEW_TEXT, listing)
         self.assertIn(NEW_TEXT, page)
         self.assertIn('--- messages (written by other people', page)
         self.assertIn('#c101', found)
