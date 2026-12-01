@@ -67,7 +67,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     var awakeEnd = 0.0
     var awakeLeases: [[String: Any]] = []   // who asks for it: label, left (s), job
     var awakePaused = 0                     // s left of the user's pause of automatic requests
-    var updateAvailable = false             // a new stable version waits for "Install new version"
+    var updateAvailable = false             // a new version waits for "Install new version" (or failed: retry)
+    var updateNext = ""                     // its short hash
     var folders: [SharedFolder] = []        // shared folders, for the menu (refreshed every 15 s)
     private var folderPolls = 0
     private let folderAdder = SettingsStore()
@@ -294,6 +295,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         }
         view.clockOnPhoto = (v["clock"] as? Bool) ?? false
         updateAvailable = (v["update_available"] as? Bool) ?? false
+        updateNext = (v["update_next"] as? String) ?? ""
         if kind == "photo" {
             let id = (v["photo"] as? NSNumber)?.intValue ?? -1
             let version = (v["photo_v"] as? NSNumber)?.intValue ?? 0
@@ -356,7 +358,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         item.button?.image = Transcriber.shared.capturing ? Self.recDot(face) : face
         if menuOpen {
             updateHeader(now)
-            if let progress = updateProgress { updateProgressItem.title = progress.summary(at: Date()) }
+            if let summary = updateSummary { updateProgressItem.title = summary }
         }
         if let face = item.button?.window?.frame, API.shared.ready {
             panel.tick(face: face, menuOpen: menuOpen, now: now)
@@ -401,8 +403,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.set(\.transcribeFailed, transcriber.state == "error")
         m.set(\.transcribeWarning, transcriber.on ? transcriber.warning : "")
         syncVideo(m, video)
-        m.set(\.updateAvailable, updateAvailable)
-        m.set(\.updateSummary, updateProgress?.summary(at: Date()) ?? "")
+        m.set(\.updateInstall, installTitle ?? "")
+        m.set(\.updateSummary, updateSummary ?? "")
     }
 
     /// Read the current playback when the panel reopens, as well as on its visible ticks.
@@ -611,11 +613,12 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         menu.addItem(.separator())
         updateProgressItem.isEnabled = false
         updateProgressItem.isHidden = updateProgress == nil
-        updateProgressItem.title = updateProgress?.summary(at: Date()) ?? ""
+        updateProgressItem.title = updateSummary ?? ""
         menu.addItem(updateProgressItem)
-        if updateAvailable {   // like AI Illuminati: found by itself, installed only from here or Settings
-            _ = add(menu, L("Install new version"), #selector(installUpdate))
+        if let title = installTitle {   // like AI Illuminati: found by itself, installed only from here or Settings
+            _ = add(menu, title, #selector(installUpdate))
         }
+        if updateProgress != nil || installTitle != nil { menu.addItem(.separator()) }   // its own block above Settings
         _ = add(menu, L("Settings…"), #selector(settings), key: ",")
         _ = add(menu, L("Quit AI Face"), #selector(quit), key: "q")
     }
@@ -812,6 +815,15 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
 
     @objc func setUpAwake() {
         API.shared.call("awake_setup") { [weak self] ok, reply in self?.report(ok, reply) }
+    }
+
+    /// "Update · Build · 1 min 12 s elapsed", as in AI Illuminati's panel.
+    private var updateSummary: String? { updateProgress.map { L("Update") + " " + $0.summary(at: Date()) } }
+
+    /// "Install new version (a1b2c3d)": offered while no install runs, and again after one failed (a retry).
+    private var installTitle: String? {
+        guard updateAvailable, updateProgress?.failed ?? true else { return nil }
+        return L("Install new version") + (updateNext.isEmpty ? "" : " (\(updateNext))")
     }
 
     @objc func installUpdate() {

@@ -106,8 +106,8 @@ final class PanelModel: ObservableObject {
     @Published var videoFill = false
     @Published var videoError = ""          // why it ended, and what to do (orange)
     let videoPreview = PanelVideoPreview()
-    @Published var updateAvailable = false
-    @Published var updateSummary = ""
+    @Published var updateInstall = ""    // "Install new version (a1b2c3d)"; empty: nothing to install now
+    @Published var updateSummary = ""    // "Update · Build · 1 min 12 s elapsed" while one runs
     /// Drawn by the 12 fps timer directly, so the face moving does not redraw the whole panel.
     let face = NSImageView()
     var picker: NSViewController?
@@ -509,6 +509,10 @@ struct FacePanelView: View {
                 Divider()
                 FolderShelfView(store: store, panel: panel, compact: false)
             }
+            if !model.updateSummary.isEmpty || !model.updateInstall.isEmpty {
+                Divider()
+                update
+            }
             Divider()
             footer
         }
@@ -752,38 +756,55 @@ struct FacePanelView: View {
         .font(.system(size: 11))
     }
 
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    /// A new version, as in AI Illuminati's panel: its own block above the buttons, so Settings | Quit never move.
+    /// While it installs only the progress line shows; after a failure the install line comes back as the retry.
+    private var update: some View {
+        VStack(alignment: .leading, spacing: 2) {
             if !model.updateSummary.isEmpty {
                 Text(model.updateSummary).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            // One row of equal pills with icons, like Cats in Menubar's panel.
-            HStack(spacing: 4) {
-                footerButton("gearshape", L("Settings"), help: L("Settings…")) { panel.settings() }
-                if model.updateAvailable {
-                    footerButton("arrow.down.circle", L("Update"), help: L("Install new version"), pinnedOnly: true, accent: true) {
-                        panel.actions?.panelInstall()
+            if !model.updateInstall.isEmpty {
+                // Like Quit, only once the panel is pinned: a passing peek must not start an install.
+                Button { panel.actions?.panelInstall() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle").font(.system(size: 11)).foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        Text(model.updateInstall).font(.system(size: 12)).lineLimit(1)
+                        Spacer(minLength: 0)
                     }
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())   // the whole line takes the click
+                    .opacity(model.pinned ? 1 : 0.4)
                 }
-                footerButton("power", L("Quit"), help: L("Quit AI Face"), pinnedOnly: true) { panel.actions?.panelQuit() }
+                .buttonStyle(.plain)
+                .disabled(!model.pinned)
+                .help(model.pinned ? L("Install new version") : L("Click the panel once to pin it, then press this."))
+                .accessibilityLabel(model.updateInstall)
             }
         }
     }
 
-    /// Quit and Install work only once the panel is pinned (a passing peek must not quit the app).
+    private var footer: some View {
+        // Settings | Quit, the same in every panel (AI Illuminati, Cats in Menubar): pills with icons.
+        HStack(spacing: 4) {
+            footerButton("gearshape", L("Settings"), help: L("Settings…")) { panel.settings() }
+            footerButton("power", L("Quit"), help: L("Quit AI Face"), pinnedOnly: true) { panel.actions?.panelQuit() }
+        }
+    }
+
+    /// Quit works only once the panel is pinned (a passing peek must not quit the app).
     private func footerButton(_ symbol: String, _ title: String, help: String, pinnedOnly: Bool = false,
-                              accent: Bool = false, _ action: @escaping () -> Void) -> some View {
+                              _ action: @escaping () -> Void) -> some View {
         let enabled = !pinnedOnly || model.pinned
         return Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 10, weight: .medium))
                 Text(title).font(.system(size: 11)).lineLimit(1)
             }
-            .foregroundStyle(accent ? Color.accentColor : Color.primary)
+            .foregroundStyle(Color.primary)
             .frame(maxWidth: .infinity).frame(height: 22)
-            .background(RoundedRectangle(cornerRadius: 6)
-                .fill(accent ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
             .contentShape(RoundedRectangle(cornerRadius: 6))   // the whole pill takes the click
             .opacity(enabled ? 1 : 0.6)   // a disabled plain button dims a little more by itself
         }

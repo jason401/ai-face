@@ -521,6 +521,16 @@ def status():
                 want_install=bool(s.get('want_install')))
 
 
+def offer():
+    """For the menu bar: a new version to install, or one whose install failed (pressing again retries,
+    like AI Illuminati), with its short hash for "Install new version (a1b2c3d)"."""
+    s = load_state()
+    if s.get('result') not in ('available', 'failed'):
+        return dict(update_available=False, update_next='')
+    rev = (s.get('failed') if s.get('result') == 'failed' else None) or s.get('next') or ''
+    return dict(update_available=True, update_next=_short(str(rev)))
+
+
 def announce(device):
     """After an update restarted the app: say so once (message and a happy face)."""
     s = load_state()

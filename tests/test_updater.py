@@ -140,8 +140,11 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual((s['result'], s['changes']), ('available', ['Add b']))
         self.assertFalse((self.work / 'b.txt').exists())
         self.assertEqual((self.installs, self.ran_tests), ([], 0))
+        self.assertEqual(updater.offer(), dict(update_available=True, update_next=s['next']))   # the panel's line
+        self.assertEqual(len(s['next']), 7)
         s = updater.request_install(FakeDevice())   # "Update now"
         self.assertEqual(s['result'], 'installing')
+        self.assertEqual(updater.offer(), dict(update_available=False, update_next=''))
         self.assertFalse(updater.load_state()['want_install'])
         self.assertTrue((self.work / 'b.txt').exists())
         self.assertEqual(self.installs, [self.work])
@@ -164,8 +167,11 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(self.head(), old)
         self.assertFalse((self.work / 'b.txt').exists())
         self.assertEqual(self.installs, [])
+        broken = updater.load_state()['failed']
+        self.assertEqual(updater.offer(), dict(update_available=True, update_next=broken[:7]))   # the line retries
         updater.check(FakeDevice())   # the same broken version is not tried again by itself
         self.assertEqual(self.ran_tests, 1)
+        self.assertEqual(updater.offer(), dict(update_available=True, update_next=broken[:7]))
         self.tests_ok = True
         self.assertEqual(updater.check(FakeDevice(), manual=True, install=True)['result'], 'installing')   # the button does
 

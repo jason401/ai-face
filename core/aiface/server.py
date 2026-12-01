@@ -333,7 +333,7 @@ def main():
             if self.path == '/view':   # for the menu bar face; no lock (a flash can hold it for minutes)
                 return self.reply(200, dict(device.view(), awake=awake.status(),
                                             calendar_pending=calendar_access.pending(), weather=weather.scene(),
-                                            update_available=updater.load_state().get('result') == 'available'))
+                                            **updater.offer()))
             if self.path == '/stream/info':   # can an app stream now? No token, no lock
                 return self.reply(200, device.stream_info())
             if self.path == '/status':   # for the settings window; no lock either
