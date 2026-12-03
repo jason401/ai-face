@@ -49,7 +49,6 @@ protocol FacePanelActions: AnyObject {
     func panelOpenTranscript()
     func panelOpenTranscriptFolder()
     func panelChooseVideo()
-    func panelChooseYouTube()
     func panelVideoPlayPause()
     func panelVideoStop()
     func panelVideoMuted(_ muted: Bool)
@@ -423,15 +422,10 @@ final class FacePanel: NSObject {
         store.chooseFolders()
     }
 
-    /// The file chooser is a window of its own: the panel closes, the video plays on.
+    /// The video chooser opens separately so any current video can keep playing.
     func chooseVideo() {
         hide()
         actions?.panelChooseVideo()
-    }
-
-    func chooseYouTube() {
-        hide()
-        actions?.panelChooseYouTube()
     }
 
     func settings() {
@@ -558,28 +552,24 @@ struct FacePanelView: View {
                     modeButton("flame", L("Light the campfire"), on: !model.videoActive && model.kind == "fire") {
                         panel.actions?.panelMode("FIRE")
                     }
-                    modeButton("film", L("Choose a video…"), on: model.videoActive && !model.videoYouTube) {
+                    modeButton("film", L("Choose a video…"), on: model.videoActive) {
                         panel.chooseVideo()
                     }
-                        .contextMenu {
-                            if !model.videoActive && !model.videoYouTube && model.videoCanPlay {
-                                Button(L("Play again")) { panel.actions?.panelVideoPlayPause() }
-                            }
-                            Menu(L("Video framing")) { videoFraming }
+                    .contextMenu {
+                        if !model.videoActive && model.videoCanPlay {
+                            Button(L("Play again")) { panel.actions?.panelVideoPlayPause() }
                         }
+                        Menu(L("Video framing")) { videoFraming }
+                    }
                 }
                 HStack(spacing: 4) {
                     modeButton("clock", L("Show the clock"), on: !model.videoActive && model.kind == "clock") {
                         panel.actions?.panelMode("CLOCK")
                     }
-                    modeButton("play.rectangle.fill", L("Open a YouTube link…"), on: model.videoActive && model.videoYouTube) {
-                        panel.chooseYouTube()
-                    }
-                    .contextMenu {
-                        if !model.videoActive && model.videoYouTube && model.videoCanPlay {
-                            Button(L("Play again")) { panel.actions?.panelVideoPlayPause() }
-                        }
-                    }
+                    Circle()
+                        .fill(Color.primary.opacity(0.04))
+                        .frame(width: 26, height: 26)
+                        .accessibilityHidden(true)
                 }
             }
             .fixedSize()

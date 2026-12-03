@@ -508,9 +508,9 @@
 /* Video on the board (menu bar panel) */
 "Video" = "동영상";
 "Choose a video…" = "동영상 선택…";
-"Open a YouTube link…" = "YouTube 링크 열기…";
-"Open a YouTube link" = "YouTube 링크 열기";
-"Paste a link to play the video on the board." = "링크를 붙여넣으면 보드에서 동영상을 재생해요.";
+"Choose a video" = "동영상 선택";
+"Paste a YouTube link or choose a local video file." = "YouTube 링크를 붙여넣거나 로컬 동영상 파일을 선택해 주세요.";
+"Local File…" = "로컬 파일…";
 "Enter a link to a single YouTube video." = "YouTube 동영상 한 개의 링크를 입력해 주세요.";
 "YouTube playback on the board is video only" = "YouTube는 보드에서 영상만 재생돼요";
 "Install the YouTube playback tools in Terminal: brew install yt-dlp ffmpeg deno" = "터미널에서 YouTube 재생 도구를 설치해 주세요. brew install yt-dlp ffmpeg deno";

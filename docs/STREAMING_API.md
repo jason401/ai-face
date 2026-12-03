@@ -140,8 +140,9 @@ You may mix both in one stream, picture by picture.
 
 ### YouTube from the menu bar
 
-Install the playback tools with `brew install yt-dlp ffmpeg deno`, then click the YouTube
-button and paste a link to one recorded video. AI Face looks for the tools in the standard
+Install the playback tools with `brew install yt-dlp ffmpeg deno`, then click the Video
+button and paste a link to one recorded video. Choose **Local File…** in the same dialog to
+play an MP4 or MOV file. AI Face looks for the tools in the standard
 Homebrew locations, in `~/.local/bin`, or on its PATH. A supported Node runtime can be used
 in place of Deno.
 

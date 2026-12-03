@@ -700,9 +700,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         Transcriber.shared.openTranscriptFolder()
     }
 
-    /// One MP4 or MOV file. Choosing it replaces what plays now; Cancel leaves that playing.
-    func panelChooseVideo() {
-        guard NSApp.modalWindow == nil else { return }   // one chooser at a time
+    /// Pick one MP4 or MOV file, leaving the current playback alone until a new source is confirmed.
+    private func chooseLocalVideo() -> URL? {
         let open = NSOpenPanel()
         open.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
         open.allowsMultipleSelection = false
@@ -710,11 +709,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         open.canChooseFiles = true
         open.prompt = L("Play")
         open.message = L("Choose an MP4 or MOV video to play on the board.")
-        NSApp.activate(ignoringOtherApps: true)
-        guard open.runModal() == .OK, let url = open.url else { return }
-        VideoStreamController.shared.play(url)
-        // Back to the panel, so "Starting…" or a board/file error shows at once; it closes like any pinned panel.
-        panel.show(.pinned)
+        return open.runModal() == .OK ? open.url : nil
     }
 
     func panelVideoPlayPause() {
@@ -723,31 +718,43 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         case .playing: video.pause()
         case .paused: video.resume()
         case .starting: if video.startPaused { video.resume() } else { video.pause() }
-        case .finished(let url?, _): video.play(url)   // the same file again, from the start
+        case .finished(let url?, _): video.play(url)   // the same video again, from the start
         default: break
         }
         syncPanel(Date.timeIntervalSinceReferenceDate)
     }
 
-    func panelChooseYouTube() {
-        guard NSApp.modalWindow == nil else { return }
+    func panelChooseVideo() {
+        guard NSApp.modalWindow == nil else { return }   // one chooser at a time
         let alert = NSAlert()
-        alert.messageText = L("Open a YouTube link")
-        alert.informativeText = L("Paste a link to play the video on the board.")
+        alert.messageText = L("Choose a video")
+        alert.informativeText = L("Paste a YouTube link or choose a local video file.")
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         input.placeholderString = "https://youtu.be/…"
         alert.accessoryView = input
         alert.addButton(withTitle: L("Play"))
         alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: L("Local File…"))
         alert.window.initialFirstResponder = input
         NSApp.activate(ignoringOtherApps: true)
-        while alert.runModal() == .alertFirstButtonReturn {
-            if let url = YouTubeLink.canonicalURL(input.stringValue) {
-                VideoStreamController.shared.play(url)
-                panel.show(.pinned)
+        while true {
+            let url: URL
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                guard let link = YouTubeLink.canonicalURL(input.stringValue) else {
+                    alert.informativeText = L("Enter a link to a single YouTube video.")
+                    continue
+                }
+                url = link
+            case .alertThirdButtonReturn:
+                guard let file = chooseLocalVideo() else { continue }
+                url = file
+            default:
                 return
             }
-            alert.informativeText = L("Enter a link to a single YouTube video.")
+            VideoStreamController.shared.play(url)
+            panel.show(.pinned)
+            return
         }
     }
 
