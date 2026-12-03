@@ -51,6 +51,9 @@ protocol VideoFrameSource: AnyObject {
     var scaleMode: VideoScaleMode { get set }
     var isMuted: Bool { get set }
     var title: String? { get }
+    /// Gets ready to open `url` before the board is taken (a YouTube link is resolved first, so
+    /// the board is not held while that runs); `ready` on the main thread, failures to onError.
+    func prepare(_ url: URL, ready: @escaping () -> Void)
     func open(_ url: URL, autoPlay: Bool)
     func pause()
     func resume()
@@ -59,6 +62,7 @@ protocol VideoFrameSource: AnyObject {
 
 extension VideoFrameSource {
     var title: String? { nil }
+    func prepare(_ url: URL, ready: @escaping () -> Void) { ready() }
 }
 
 extension LocalVideoPlayer: VideoFrameSource {}
@@ -107,8 +111,10 @@ final class VideoStreamController {
     private(set) var state: VideoStreamState = .idle
     var isYouTube: Bool { state.url.map { !$0.isFileURL } ?? false }
     var displayName: String {
-        source?.title ?? (isYouTube ? "YouTube" : state.url?.lastPathComponent ?? "")
+        title ?? (isYouTube ? "YouTube" : state.url?.lastPathComponent ?? "")
     }
+    /// The source's title, kept after the playback ends (for Play again) until another video.
+    private(set) var title: String?
     /// Whether this stream's board takes JPEG. A raw-only board (older firmware, or no memory for
     /// JPEG this stream) still plays, but only at the few frames per second raw pictures allow:
     /// not a 30 fps target.
@@ -179,6 +185,7 @@ final class VideoStreamController {
 
     /// Plays `url` on the board in a new session, replacing what plays now.
     func play(_ url: URL) {
+        if state.url != url { title = nil }   // Play again keeps the title while the link resolves
         finish(.stopped)
         generation &+= 1
         let gen = generation
@@ -190,12 +197,34 @@ final class VideoStreamController {
         maxAckGap = 0
         longAckGaps = []
         setState(.starting(url))
-        whenControlIdle { [weak self] in
-            guard let self, self.generation == gen else { return }
-            self.controlInFlight += 1
-            self.transport.start(app: VideoStreamController.app, lease: VideoStreamController.lease) { [weak self] ok, reply in
-                self?.started(gen, url: url, ok: ok, reply: reply)
+
+        // A player per playback: frames an earlier one still had on its queue carry its generation.
+        let player = makeSource(url)
+        player.onFrame = { [weak self] frame in DispatchQueue.main.async { self?.offer(frame, gen) } }
+        player.onEnd = { [weak self] _ in
+            DispatchQueue.main.async { if self?.generation == gen { self?.finish(.ended) } }
+        }
+        player.onError = { [weak self] error in
+            DispatchQueue.main.async {
+                if self?.generation == gen {
+                    self?.finish(.failed(VideoStreamController.text(for: error, remote: !url.isFileURL)))
+                }
             }
+        }
+        player.scaleMode = scaleMode
+        player.isMuted = muted
+        source = player
+        player.prepare(url) { [weak self, weak player] in
+            guard let self, self.generation == gen else { return }
+            self.title = player?.title ?? self.title
+            self.whenControlIdle { [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.controlInFlight += 1
+                self.transport.start(app: VideoStreamController.app, lease: VideoStreamController.lease) { [weak self] ok, reply in
+                    self?.started(gen, url: url, ok: ok, reply: reply)
+                }
+            }
+            if self.title != nil, case .starting = self.state { self.onStateChange?(self.state) }   // shows the title
         }
     }
 
@@ -289,24 +318,7 @@ final class VideoStreamController {
         let t = Timer(timeInterval: tick, repeats: true) { [weak self] _ in self?.keepalive() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
-
-        // A player per playback: frames an earlier one still had on its queue carry its generation.
-        let player = makeSource(url)
-        player.onFrame = { [weak self] frame in DispatchQueue.main.async { self?.offer(frame, gen) } }
-        player.onEnd = { [weak self] _ in
-            DispatchQueue.main.async { if self?.generation == gen { self?.finish(.ended) } }
-        }
-        player.onError = { [weak self] error in
-            DispatchQueue.main.async {
-                if self?.generation == gen {
-                    self?.finish(.failed(VideoStreamController.text(for: error, remote: !url.isFileURL)))
-                }
-            }
-        }
-        player.scaleMode = scaleMode
-        player.isMuted = muted
-        source = player
-        player.open(url, autoPlay: !startPaused)
+        source?.open(url, autoPlay: !startPaused)
         setState(startPaused ? .paused(url) : .playing(url))
     }
 

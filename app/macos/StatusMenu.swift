@@ -727,13 +727,14 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     func panelChooseVideo() {
         guard NSApp.modalWindow == nil else { return }   // one chooser at a time
         let alert = NSAlert()
+        let prompt = L("Paste a YouTube link or choose a local video file.")
         alert.messageText = L("Choose a video")
-        alert.informativeText = L("Paste a YouTube link or choose a local video file.")
+        alert.informativeText = prompt
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         input.placeholderString = "https://youtu.be/…"
         alert.accessoryView = input
         alert.addButton(withTitle: L("Play"))
-        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"   // Esc, whatever the title's language
         alert.addButton(withTitle: L("Local File…"))
         alert.window.initialFirstResponder = input
         NSApp.activate(ignoringOtherApps: true)
@@ -747,7 +748,10 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
                 }
                 url = link
             case .alertThirdButtonReturn:
-                guard let file = chooseLocalVideo() else { continue }
+                guard let file = chooseLocalVideo() else {
+                    alert.informativeText = prompt   // back to the link, without an earlier link's error
+                    continue
+                }
                 url = file
             default:
                 return

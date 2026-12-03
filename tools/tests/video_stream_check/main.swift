@@ -174,8 +174,13 @@ do {
     let link = YouTubeLink.canonicalURL("  https://youtu.be/dQw4w9WgXcQ?list=ignored  ")!
     check(link.absoluteString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "wrong canonical YouTube URL")
     check(YouTubeLink.canonicalURL("https://m.youtube.com/shorts/dQw4w9WgXcQ") == link, "Shorts URL rejected")
+    for alike in ["youtu.be/dQw4w9WgXcQ", "www.youtube.com/watch?v=dQw4w9WgXcQ", "http://youtu.be/dQw4w9WgXcQ",
+                  "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=x", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"] {
+        check(YouTubeLink.canonicalURL(alike) == link, "rejected a YouTube link: \(alike)")
+    }
     for invalid in ["https://www.youtube.com/playlist?list=abc", "https://youtube.com.example/watch?v=dQw4w9WgXcQ",
-                    "https://account@www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/too-short"] {
+                    "https://account@www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/too-short",
+                    "dQw4w9WgXcQ", "ftp://youtu.be/dQw4w9WgXcQ", "https://www.youtube-nocookie.com/watch?v=dQw4w9WgXcQ"] {
         check(YouTubeLink.canonicalURL(invalid) == nil, "accepted an invalid YouTube link")
     }
 
@@ -217,9 +222,76 @@ do {
     let transport = FakeTransport()
     let controller = VideoStreamController(transport: transport, makeSource: { _ in YouTubeVideoPlayer(tools: nil) })
     controller.play(link)
-    spin(until: { !controller.state.active && transport.owner == nil }, "failed start released the board")
+    spin(until: { !controller.state.active }, "failed start")
     let setup = L("Install the YouTube playback tools in Terminal: brew install yt-dlp ffmpeg deno")
     check(controller.state == .finished(link, .failed(setup)), "missing tools did not show the setup message")
+    check(transport.log.isEmpty, "the board was taken for a link that could not play")
+
+    // The link is resolved before the board is taken; the title stays after the end.
+    let slow = try tool("resolve-slow", "sleep 0.3\nexec \"\(resolver.path)\"")
+    let tools = YouTubeVideoTools(resolver: slow, decoder: decoder, runtime: "node:/unused")
+    let resolving = VideoStreamController(transport: transport, makeSource: { _ in YouTubeVideoPlayer(tools: tools) })
+    resolving.play(link)
+    spin(for: 0.15)
+    check(transport.log.isEmpty && resolving.displayName == "YouTube", "the board was taken while the link resolved")
+    spin(until: { resolving.state == .playing(link) }, "YouTube start after resolving")
+    check(transport.requests("stream/start").count == 1 && resolving.displayName == "Fixture", "YouTube title while playing")
+    spin(until: { resolving.state == .finished(link, .ended) }, "YouTube end on the board")
+    check(resolving.displayName == "Fixture" && transport.owner == nil, "the title went with the end")
+
+    // A decoder that breaks off mid-video is replaced once: resolved again, on from the frame shown.
+    let flaky = try tool("decode-flaky", #"""
+        printf '%s\n' "$@" > "$0.args"
+        if [ -e "$0.broke" ]; then exec /bin/cat "$0.rest"; fi
+        : > "$0.broke"
+        /bin/cat "$0.first"
+        exit 1
+        """#)
+    let frameBytes = 8 * 4 * 4
+    try bytes.prefix(frameBytes * 3).write(to: flaky.appendingPathExtension("first"))
+    try bytes.prefix(frameBytes * 2).write(to: flaky.appendingPathExtension("rest"))
+    let recovering = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: resolver, decoder: flaky, runtime: "node:/unused"))
+    var times: [Int64] = []
+    var recovered: URL?
+    recovering.onFrame = { times.append($0.presentationTime.value) }
+    recovering.onEnd = { recovered = $0 }
+    recovering.onError = { fail("YouTube recovery: \($0)") }
+    recovering.open(link, autoPlay: true)
+    spin(until: { recovered != nil }, "end after a replaced decoder")
+    let args = (try? String(contentsOf: flaky.appendingPathExtension("args"), encoding: .utf8)) ?? ""
+    check(times == [0, 1, 2, 3, 4] && args.contains("-ss\n0.100\n"), "replaced decoder: \(times) \(args)")
+
+    // One that keeps breaking without a new frame ends with an error instead of looping.
+    let broken = try tool("decode-broken", #"exit 1"#)
+    let failing = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: resolver, decoder: broken, runtime: "node:/unused"))
+    var failure: VideoPlayerError?
+    failing.onError = { failure = $0 }
+    failing.open(link, autoPlay: true)
+    spin(until: { failure != nil }, "error from a decoder that never decodes")
+
+    // A video stream shorter than the reported length: after one retry finds no more frames it ends,
+    // not fails. The resolver gets its own cache folder.
+    let longer = try tool("resolve-long", #"""
+        printf '%s\n' "$@" > "$0.args"
+        printf '%s\n' '{"url":"https://r1.googlevideo.com/videoplayback?id=fixture","width":8,"height":4,"duration":60,"live_status":"not_live"}'
+        """#)
+    let short = try tool("decode-short", #"""
+        if [ -e "$0.done" ]; then exit 0; fi
+        : > "$0.done"
+        exec /bin/cat "$0.frames"
+        """#)
+    try bytes.prefix(frameBytes * 2).write(to: short.appendingPathExtension("frames"))
+    var shortTools = YouTubeVideoTools(resolver: longer, decoder: short, runtime: "node:/unused")
+    shortTools.cache = directory.appendingPathComponent("cache")
+    let shorter = YouTubeVideoPlayer(tools: shortTools)
+    var shortEnd: URL?
+    shorter.onEnd = { shortEnd = $0 }
+    shorter.onError = { fail("short YouTube stream: \($0)") }
+    shorter.open(link, autoPlay: true)
+    spin(until: { shortEnd != nil }, "end of a stream shorter than its length")
+    let resolverArgs = (try? String(contentsOf: longer.appendingPathExtension("args"), encoding: .utf8)) ?? ""
+    check(resolverArgs.contains("--cache-dir\n\(shortTools.cache.path)\n") && !resolverArgs.contains("--no-cache-dir"),
+          "yt-dlp cache folder: \(resolverArgs)")
 }
 
 // Only the newest frame goes, one at a time, while a frame's reply is slow.
@@ -300,7 +372,7 @@ do {
     rig.transport.answer(rig.transport.waiting[0])
     spin(until: { rig.transport.requests("stream/stop").count == 1 }, "stop of the late session")
     check(rig.transport.requests("stream/stop")[0].session == "S1", "late session not stopped")
-    check(rig.sources.isEmpty, "a player opened after Stop")
+    check(rig.sources.count == 1 && rig.source.opened == nil && rig.source.stopped, "a player opened after Stop")
     spin(until: { rig.transport.owner == nil }, "board back")
 }
 
@@ -379,7 +451,7 @@ do {
     rig.controller.play(fileB)
     spin(until: { rig.controller.state == .finished(fileB, .busy("AI Face")) }, "busy while the window streams")
     check(rig.controller.message == "AI Face is streaming to the board.", "busy_by message: \(rig.controller.message ?? "nil")")
-    check(rig.sources.count == 1, "a player opened while busy")
+    check(rig.sources.count == 2 && rig.source.opened == nil && rig.source.stopped, "a player opened while busy")
     rig.transport.owner = nil   // the window stopped
     rig.controller.play(fileB)
     spin(until: { rig.playing(fileB) }, "start after the window stopped")
