@@ -192,7 +192,9 @@ class FakeBoard:
         while True:
             try:
                 while b'\n' not in buf:
-                    if not select.select([self.master], [], [], 2)[0]:
+                    # A lost reply can leave the host quiet through its reply timeout and
+                    # resync delay. Leave room for both before taking the fake board offline.
+                    if not select.select([self.master], [], [], 5)[0]:
                         return
                     chunk = os.read(self.master, 65536)
                     if not chunk:

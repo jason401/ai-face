@@ -155,7 +155,7 @@ struct Rig {
     let controller: VideoStreamController
     init(keepaliveAfter: TimeInterval = 10, tick: TimeInterval = 0.02, logStats: Bool = false) {
         let box = self.box
-        controller = VideoStreamController(transport: transport, makeSource: { box.make() },
+        controller = VideoStreamController(transport: transport, makeSource: { _ in box.make() },
                                            keepaliveAfter: keepaliveAfter, tick: tick, logStats: logStats)
     }
     var source: FakeSource { sources.last! }
@@ -168,6 +168,59 @@ final class SourceBox {
 }
 
 // MARK: - Checks
+
+// The browser-free source runs the two tools, paces their raw frames, and can redraw while paused.
+do {
+    let link = YouTubeLink.canonicalURL("  https://youtu.be/dQw4w9WgXcQ?list=ignored  ")!
+    check(link.absoluteString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "wrong canonical YouTube URL")
+    check(YouTubeLink.canonicalURL("https://m.youtube.com/shorts/dQw4w9WgXcQ") == link, "Shorts URL rejected")
+    for invalid in ["https://www.youtube.com/playlist?list=abc", "https://youtube.com.example/watch?v=dQw4w9WgXcQ",
+                    "https://account@www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/too-short"] {
+        check(YouTubeLink.canonicalURL(invalid) == nil, "accepted an invalid YouTube link")
+    }
+
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func tool(_ name: String, _ script: String) throws -> URL {
+        let path = directory.appendingPathComponent(name)
+        try ("#!/bin/sh\n" + script + "\n").write(to: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path.path)
+        return path
+    }
+    let resolver = try tool("resolve", #"""
+        printf '%s\n' '{"url":"https://r1.googlevideo.com/videoplayback?id=fixture","title":"Fixture","width":8,"height":4,"live_status":"not_live"}'
+        """#)
+    let decoder = try tool("decode", #"exec /bin/cat "$0.frames""#)
+    let bytes = Data(Array(repeating: [UInt8(80), 120, 200, 255], count: 8 * 4 * 6).flatMap { $0 })
+    try bytes.write(to: decoder.appendingPathExtension("frames"))
+    let player = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: resolver, decoder: decoder, runtime: "node:/unused"))
+    var frames: [VideoFrame] = []
+    var ended: URL?
+    player.onFrame = { frames.append($0) }
+    player.onEnd = { ended = $0 }
+    player.onError = { fail("YouTube fixture: \($0)") }
+    player.open(link, autoPlay: false)
+    spin(until: { frames.count == 1 }, "initial YouTube still")
+    check(player.title == "Fixture" && frames[0].scaleMode == .fit, "YouTube source metadata")
+    player.scaleMode = .fill
+    spin(until: { frames.count == 2 }, "paused YouTube framing")
+    check(frames[0].presentationTime == frames[1].presentationTime && frames[1].scaleMode == .fill,
+          "framing advanced the paused video")
+    spin(for: 0.08)
+    check(frames.count == 2 && ended == nil, "a paused YouTube video advanced")
+    player.resume()
+    spin(until: { ended != nil }, "end of YouTube video")
+    check(ended == link && frames.count == 7 && frames.last?.presentationTime.value == 5,
+          "the YouTube source lost or repeated frames")
+
+    let transport = FakeTransport()
+    let controller = VideoStreamController(transport: transport, makeSource: { _ in YouTubeVideoPlayer(tools: nil) })
+    controller.play(link)
+    spin(until: { !controller.state.active && transport.owner == nil }, "failed start released the board")
+    let setup = L("Install the YouTube playback tools in Terminal: brew install yt-dlp ffmpeg deno")
+    check(controller.state == .finished(link, .failed(setup)), "missing tools did not show the setup message")
+}
 
 // Only the newest frame goes, one at a time, while a frame's reply is slow.
 do {

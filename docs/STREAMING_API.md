@@ -138,6 +138,18 @@ You may mix both in one stream, picture by picture.
          -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
   ```
 
+### YouTube from the menu bar
+
+Install the playback tools with `brew install yt-dlp ffmpeg deno`, then click the YouTube
+button and paste a link to one recorded video. AI Face looks for the tools in the standard
+Homebrew locations, in `~/.local/bin`, or on its PATH. A supported Node runtime can be used
+in place of Deno.
+
+The Mac resolves the link with yt-dlp, decodes the picture with FFmpeg, and sends it through
+the same board session as local video. Playback starts as the frames arrive. The video preview,
+Pause/Resume, Stop, and Fit/Fill work from the menu bar. This source plays without sound.
+It relays the media frames as received. Sponsorships recorded into the video remain in the picture.
+
 ## Who gets the board
 
 - One app at a time. A second app gets 409 until the first stops or its lease runs out (a

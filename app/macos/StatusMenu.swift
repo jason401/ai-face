@@ -411,8 +411,9 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     private func syncVideo(_ m: PanelModel, _ video: VideoStreamController) {
         let state = video.state
         m.videoPreview.update(video.previewImage)
-        m.set(\.videoName, state.url?.lastPathComponent ?? "")
+        m.set(\.videoName, video.displayName)
         m.set(\.videoActive, state.active)
+        m.set(\.videoYouTube, video.isYouTube)
         m.set(\.videoMuted, video.muted)
         m.set(\.videoFill, video.scaleMode == .fill)
         var line = "", error = "", canPlay = false, canPause = false
@@ -726,6 +727,28 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         default: break
         }
         syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    func panelChooseYouTube() {
+        guard NSApp.modalWindow == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Open a YouTube link")
+        alert.informativeText = L("Paste a link to play the video on the board.")
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        input.placeholderString = "https://youtu.be/…"
+        alert.accessoryView = input
+        alert.addButton(withTitle: L("Play"))
+        alert.addButton(withTitle: L("Cancel"))
+        alert.window.initialFirstResponder = input
+        NSApp.activate(ignoringOtherApps: true)
+        while alert.runModal() == .alertFirstButtonReturn {
+            if let url = YouTubeLink.canonicalURL(input.stringValue) {
+                VideoStreamController.shared.play(url)
+                panel.show(.pinned)
+                return
+            }
+            alert.informativeText = L("Enter a link to a single YouTube video.")
+        }
     }
 
     func panelVideoStop() {

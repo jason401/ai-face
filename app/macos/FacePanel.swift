@@ -49,6 +49,7 @@ protocol FacePanelActions: AnyObject {
     func panelOpenTranscript()
     func panelOpenTranscriptFolder()
     func panelChooseVideo()
+    func panelChooseYouTube()
     func panelVideoPlayPause()
     func panelVideoStop()
     func panelVideoMuted(_ muted: Bool)
@@ -100,6 +101,7 @@ final class PanelModel: ObservableObject {
     @Published var videoName = ""           // the file's name, once one was chosen
     @Published var videoLine = ""           // "Playing", "Paused", "Finished"…
     @Published var videoActive = false      // starting, playing or paused: Stop works
+    @Published var videoYouTube = false
     @Published var videoCanPlay = false     // ▶ resumes, starts a paused start, or plays the file again
     @Published var videoCanPause = false
     @Published var videoMuted = true
@@ -427,6 +429,11 @@ final class FacePanel: NSObject {
         actions?.panelChooseVideo()
     }
 
+    func chooseYouTube() {
+        hide()
+        actions?.panelChooseYouTube()
+    }
+
     func settings() {
         hide()
         openSettings?()
@@ -551,9 +558,11 @@ struct FacePanelView: View {
                     modeButton("flame", L("Light the campfire"), on: !model.videoActive && model.kind == "fire") {
                         panel.actions?.panelMode("FIRE")
                     }
-                    modeButton("film", L("Choose a video…"), on: model.videoActive) { panel.chooseVideo() }
+                    modeButton("film", L("Choose a video…"), on: model.videoActive && !model.videoYouTube) {
+                        panel.chooseVideo()
+                    }
                         .contextMenu {
-                            if !model.videoActive && model.videoCanPlay {
+                            if !model.videoActive && !model.videoYouTube && model.videoCanPlay {
                                 Button(L("Play again")) { panel.actions?.panelVideoPlayPause() }
                             }
                             Menu(L("Video framing")) { videoFraming }
@@ -563,9 +572,14 @@ struct FacePanelView: View {
                     modeButton("clock", L("Show the clock"), on: !model.videoActive && model.kind == "clock") {
                         panel.actions?.panelMode("CLOCK")
                     }
-                    modeButton("play.rectangle.fill", L("YouTube playback coming later"), on: false) {}
-                        .disabled(true)
-                        .opacity(0.45)
+                    modeButton("play.rectangle.fill", L("Open a YouTube link…"), on: model.videoActive && model.videoYouTube) {
+                        panel.chooseYouTube()
+                    }
+                    .contextMenu {
+                        if !model.videoActive && model.videoYouTube && model.videoCanPlay {
+                            Button(L("Play again")) { panel.actions?.panelVideoPlayPause() }
+                        }
+                    }
                 }
             }
             .fixedSize()
@@ -716,10 +730,7 @@ struct FacePanelView: View {
             cell(L("Stop video"), width: 20, { panel.actions?.panelVideoStop() }) {
                 Image(systemName: "stop.fill")
             }
-            cell(model.videoMuted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute"),
-                 width: 20, on: !model.videoMuted, { panel.actions?.panelVideoMuted(!model.videoMuted) }) {
-                Image(systemName: model.videoMuted ? "speaker.slash" : "speaker.wave.2")
-            }
+            videoSound
             Menu {
                 videoFraming
             } label: {
@@ -734,6 +745,17 @@ struct FacePanelView: View {
             .accessibilityLabel(L("Video framing"))
             .accessibilityValue(model.videoFill ? L("Fill") : L("Fit"))
         }
+    }
+
+    private var videoSound: some View {
+        let muted = model.videoMuted || model.videoYouTube
+        let label = model.videoYouTube ? L("YouTube playback on the board is video only")
+            : muted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute")
+        return cell(label, width: 20, on: !muted, { panel.actions?.panelVideoMuted(!muted) }) {
+            Image(systemName: muted ? "speaker.slash" : "speaker.wave.2")
+        }
+        .disabled(model.videoYouTube)
+        .opacity(model.videoYouTube ? 0.45 : 1)
     }
 
     private var videoFraming: some View {

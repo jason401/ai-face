@@ -103,7 +103,7 @@ class VideoStreamChecks(unittest.TestCase):
                 '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
                 '-framework', 'CoreImage', '-framework', 'CoreGraphics', '-o', str(binary),
                 *(str(ROOT / 'app/macos' / name) for name in ('API.swift', 'StreamEncoder.swift', 'VideoPlayer.swift',
-                                                               'VideoStream.swift')),
+                                                               'VideoStream.swift', 'YouTubeVideo.swift')),
                 str(ROOT / 'tools/tests/video_stream_check/main.swift'),
             ], capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-2000:])

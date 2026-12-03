@@ -2,7 +2,7 @@
 // StreamEncoder.swift: what the menu bar's Video row runs), without the menu bar, and prints the
 // board's /stream/stats with the playback's counts at the end. docs/STREAMING_V3.md, "Local video".
 //
-//   xcrun swiftc -O -o /tmp/video_bench app/macos/{API,StreamEncoder,VideoPlayer,VideoStream}.swift \
+//   xcrun swiftc -O -o /tmp/video_bench app/macos/{API,StreamEncoder,VideoPlayer,VideoStream,YouTubeVideo}.swift \
 //       tools/stream_bench/video_bench/main.swift
 //   /tmp/video_bench <file> [--seconds 62] [--fill] [--pause-at S --pause-for S]
 //

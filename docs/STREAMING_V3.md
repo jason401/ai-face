@@ -447,7 +447,7 @@ Playback ran through `tools/stream_bench/video_bench` (the app's own `VideoStrea
 panel only calls `play`/`pause`/`resume`/`stop` on the same controller):
 
 ```sh
-xcrun swiftc -O -o /tmp/video_bench app/macos/{API,StreamEncoder,VideoPlayer,VideoStream}.swift \
+xcrun swiftc -O -o /tmp/video_bench app/macos/{API,StreamEncoder,VideoPlayer,VideoStream,YouTubeVideo}.swift \
     tools/stream_bench/video_bench/main.swift
 ffmpeg -f lavfi -i mandelbrot=s=1280x720:rate=30 -t 62 -c:v libx264 -pix_fmt yuv420p /tmp/mandel.mp4
 # with the test copy running under HOME=/tmp/aiface-video-qa/home:

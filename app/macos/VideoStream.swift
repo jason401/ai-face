@@ -50,10 +50,15 @@ protocol VideoFrameSource: AnyObject {
     var onError: ((VideoPlayerError) -> Void)? { get set }
     var scaleMode: VideoScaleMode { get set }
     var isMuted: Bool { get set }
+    var title: String? { get }
     func open(_ url: URL, autoPlay: Bool)
     func pause()
     func resume()
     func stop()
+}
+
+extension VideoFrameSource {
+    var title: String? { nil }
 }
 
 extension LocalVideoPlayer: VideoFrameSource {}
@@ -91,7 +96,7 @@ enum VideoStreamState: Equatable {
     }
 }
 
-/// Plays one local video at a time on the board. Main thread only.
+/// Plays one video at a time on the board. Main thread only.
 final class VideoStreamController {
     static let shared = VideoStreamController()
     static let app = "AI Face Video"   // not stream.USER_APP: that name belongs to the Streaming test window
@@ -100,6 +105,10 @@ final class VideoStreamController {
 
     var onStateChange: ((VideoStreamState) -> Void)?
     private(set) var state: VideoStreamState = .idle
+    var isYouTube: Bool { state.url.map { !$0.isFileURL } ?? false }
+    var displayName: String {
+        source?.title ?? (isYouTube ? "YouTube" : state.url?.lastPathComponent ?? "")
+    }
     /// Whether this stream's board takes JPEG. A raw-only board (older firmware, or no memory for
     /// JPEG this stream) still plays, but only at the few frames per second raw pictures allow:
     /// not a 30 fps target.
@@ -122,7 +131,7 @@ final class VideoStreamController {
     private(set) var lastStatsRead = false
 
     private let transport: VideoStreamTransport
-    private let makeSource: () -> VideoFrameSource
+    private let makeSource: (URL) -> VideoFrameSource
     private let keepaliveAfter: TimeInterval
     private let tick: TimeInterval
     private let logStats: Bool
@@ -153,7 +162,10 @@ final class VideoStreamController {
 
     /// `keepaliveAfter`: seconds without a request before a keepalive (well inside the lease).
     init(transport: VideoStreamTransport = APIVideoStreamTransport(),
-         makeSource: @escaping () -> VideoFrameSource = { LocalVideoPlayer() },
+         makeSource: @escaping (URL) -> VideoFrameSource = { url in
+             if url.isFileURL { return LocalVideoPlayer() }
+             return YouTubeVideoPlayer()
+         },
          keepaliveAfter: TimeInterval = 1.5, tick: TimeInterval = 0.5,
          logStats: Bool = ProcessInfo.processInfo.environment["AIFACE_VIDEO_STATS"] == "1") {
         self.transport = transport
@@ -279,14 +291,16 @@ final class VideoStreamController {
         timer = t
 
         // A player per playback: frames an earlier one still had on its queue carry its generation.
-        let player = makeSource()
+        let player = makeSource(url)
         player.onFrame = { [weak self] frame in DispatchQueue.main.async { self?.offer(frame, gen) } }
         player.onEnd = { [weak self] _ in
             DispatchQueue.main.async { if self?.generation == gen { self?.finish(.ended) } }
         }
         player.onError = { [weak self] error in
             DispatchQueue.main.async {
-                if self?.generation == gen { self?.finish(.failed(VideoStreamController.text(for: error))) }
+                if self?.generation == gen {
+                    self?.finish(.failed(VideoStreamController.text(for: error, remote: !url.isFileURL)))
+                }
             }
         }
         player.scaleMode = scaleMode
@@ -512,7 +526,7 @@ final class VideoStreamController {
     }
 
     /// The player's error in the app's language (the panel adds what to do next).
-    static func text(for error: VideoPlayerError) -> String {
+    static func text(for error: VideoPlayerError, remote: Bool) -> String {
         switch error {
         case .unsupportedSource, .fileNotFound, .fileUnreadable:
             return L("Could not open this video file.")
@@ -520,8 +534,8 @@ final class VideoStreamController {
             return L("This file has no video to play.")
         case .unsupportedCodec:
             return L("macOS cannot play this video's format.")
-        case .playbackFailed:
-            return L("The video stopped with an error.")
+        case .playbackFailed(let message):
+            return remote && !message.isEmpty ? message : L("The video stopped with an error.")
         }
     }
 
