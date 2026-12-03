@@ -184,7 +184,7 @@ Compilation requires Arduino IDE 2 or `arduino-cli`, the ESP32 board package and
 
 #### YouTube video
 
-Use the same 🎞 button, then paste the YouTube address or select **Paste Link** and choose **Play**. The address wraps in the field. AI Face plays recorded videos, including past livestreams once YouTube has finished processing the recording. Playback sends video to the board without sound and uses `yt-dlp`, `ffmpeg` and a supported JavaScript runtime such as Deno.
+Use the same 🎞 button, then paste the YouTube address or select **Paste Link** and choose **Play**. The address wraps in the field. AI Face plays recorded videos and joins public livestreams near the live edge when YouTube provides an HLS stream. Playback sends video to the board without sound and uses `yt-dlp`, `ffmpeg` and a supported JavaScript runtime such as Deno.
 
 #### Board as a monitor
 

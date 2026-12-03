@@ -241,9 +241,25 @@ do {
     })
     liveController.play(link)
     spin(until: { !liveController.state.active }, "live stream rejected")
-    let liveMessage = L("Live YouTube streams need to finish processing before AI Face can play the recording.")
+    let liveMessage = L("YouTube did not provide a playable live video format.")
     check(liveController.state == .finished(link, .failed(liveMessage)) && transport.log.isEmpty,
-          "live metadata without a playable format should explain the restriction before taking the board")
+          "live metadata without a playable format should fail before taking the board")
+
+    let liveHLS = try tool("resolve-live-hls", #"""
+        printf '%s\n' "$@" > "$0.args"
+        printf '%s\n' '{"url":"https://manifest.googlevideo.com/api/manifest/hls_playlist/fixture.m3u8","width":8,"height":4,"live_status":"is_live","protocol":"m3u8_native"}'
+        """#)
+    do {
+        let realDecoder = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : decoder
+        let hlsPlayer = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: liveHLS, decoder: realDecoder, runtime: "node:/unused"))
+        var hlsFrames = 0
+        hlsPlayer.onFrame = { _ in hlsFrames += 1 }
+        hlsPlayer.onError = { fail("YouTube HLS fixture: \($0)") }
+        hlsPlayer.open(link, autoPlay: true)
+        spin(until: { hlsFrames >= 3 }, timeout: 10, "FFmpeg frames from a live HLS playlist")
+        hlsPlayer.stop()
+        if CommandLine.arguments.count > 1 { print("YouTube HLS over HTTPS: OK") }
+    }
 
     // The link is resolved before the board is taken; the title stays after the end.
     let slow = try tool("resolve-slow", "sleep 0.3\nexec \"\(resolver.path)\"")
@@ -296,7 +312,11 @@ do {
     check(retryFrames == 6, "the refreshed link lost frames")
 
     // A decoder that cannot produce a first frame fails after one fresh media URL.
-    let broken = try tool("decode-broken", #"printf x >> "$0.tries"; exit 1"#)
+    let broken = try tool("decode-broken", #"""
+        printf x >> "$0.tries"
+        printf '%s\n' 'https://r1.googlevideo.com/video?private=never-display-this: Server returned 403 Forbidden' >&2
+        exit 1
+        """#)
     let failing = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: resolver, decoder: broken, runtime: "node:/unused"))
     var failure: VideoPlayerError?
     failing.onError = { failure = $0 }
@@ -304,6 +324,33 @@ do {
     spin(until: { failure != nil }, "error from a decoder that never decodes")
     let tries = try String(contentsOf: broken.appendingPathExtension("tries"), encoding: .utf8)
     check(tries == "xx", "first-frame decoder failure should retry once")
+    check(failure == .playbackFailed(L("YouTube denied access to this video stream.")), "URL-free FFmpeg diagnostic")
+
+    // A failed HTTPS format should retry with an available HLS variant for the same recording.
+    let fallbackResolver = try tool("resolve-fallback", #"""
+        while [ "$#" -gt 0 ] && [ "$1" != "-f" ]; do shift; done
+        case "$2" in
+            'bv*[protocol^=m3u8]'*) printf '%s\n' '{"url":"https://manifest.googlevideo.com/fixture.m3u8","width":8,"height":4,"live_status":"not_live","protocol":"m3u8"}' ;;
+            *) printf '%s\n' '{"url":"https://r1.googlevideo.com/fixture","width":8,"height":4,"live_status":"not_live","protocol":"https"}' ;;
+        esac
+        """#)
+    let fallbackDecoder = try tool("decode-fallback", #"""
+        while [ "$#" -gt 0 ] && [ "$1" != "-i" ]; do shift; done
+        case "$2" in
+            *.m3u8) exec /bin/cat "$0.frames" ;;
+            *) exit 1 ;;
+        esac
+        """#)
+    try bytes.write(to: fallbackDecoder.appendingPathExtension("frames"))
+    let fallback = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: fallbackResolver, decoder: fallbackDecoder, runtime: "node:/unused"))
+    var fallbackFrames = 0
+    var fallbackEnd: URL?
+    fallback.onFrame = { _ in fallbackFrames += 1 }
+    fallback.onEnd = { fallbackEnd = $0 }
+    fallback.onError = { fail("recorded YouTube HLS fallback: \($0)") }
+    fallback.open(link, autoPlay: true)
+    spin(until: { fallbackEnd != nil }, "alternate HLS video format")
+    check(fallbackFrames == 6, "recorded HLS fallback returned the wrong number of frames")
 
     // A video stream shorter than the reported length: after one retry finds no more frames it ends,
     // not fails. The resolver gets its own cache folder.

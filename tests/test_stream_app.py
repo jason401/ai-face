@@ -5,6 +5,7 @@ import io
 import os
 import pty
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ import threading
 import time
 import tty
 import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -107,9 +110,68 @@ class VideoStreamChecks(unittest.TestCase):
                 str(ROOT / 'tools/tests/video_stream_check/main.swift'),
             ], capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-2000:])
-            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+            ffmpeg = shutil.which('ffmpeg')
+            openssl = shutil.which('openssl')
+            if ffmpeg and openssl:
+                run = self.run_with_https_playlist(binary, Path(tmp), ffmpeg, openssl)
+                self.assertIn('YouTube HLS over HTTPS: OK', run.stdout, run.stdout + run.stderr)
+                print('YouTube HLS over HTTPS: OK')
+            else:
+                run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn('video stream: OK', run.stdout)
+
+    def run_with_https_playlist(self, binary, work, ffmpeg, openssl):
+        """Feed real FFmpeg with a local HTTPS playlist while keeping the app's decoder options."""
+        media_dir = work / 'playlist'
+        media_dir.mkdir()
+        made = subprocess.run([
+            ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=30:d=9',
+            '-c:v', 'mpeg2video', '-g', '90', '-f', 'hls', '-hls_time', '3',
+            '-hls_flags', 'omit_endlist', str(media_dir / 'live.m3u8'),
+        ], capture_output=True, text=True, timeout=30)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        cert, key = work / 'certificate.pem', work / 'key.pem'
+        made = subprocess.run([
+            openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1',
+            '-subj', '/CN=127.0.0.1', '-keyout', str(key), '-out', str(cert),
+        ], capture_output=True, text=True, timeout=30)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+
+        class PlaylistHandler(SimpleHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), partial(PlaylistHandler, directory=media_dir)) as server:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            fixture_url = f'https://127.0.0.1:{server.server_port}/live.m3u8'
+            decoder = work / 'local-hls-decoder'
+            decoder.write_text(f"""#!/usr/bin/python3
+import os
+import sys
+args = sys.argv[1:]
+media = args.index('-i')
+assert args[media + 1].startswith('https://manifest.googlevideo.com/')
+assert args[args.index('-protocol_whitelist') + 1] == 'https,tls,tcp,crypto'
+assert args[args.index('-f') + 1] == 'hls'
+assert '-ss' not in args
+args[media + 1] = {fixture_url!r}
+executable = {ffmpeg!r}
+environment = {{k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}}
+os.execve(executable, [executable, *args], environment)
+""")
+            decoder.chmod(0o700)
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                return subprocess.run([str(binary), str(decoder)], capture_output=True, text=True, timeout=120)
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 class VideoSessionServerTests(unittest.TestCase):
