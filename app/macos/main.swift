@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         background = CommandLine.arguments.contains("--background") || launchedAtLogin()
+        NSApp.mainMenu = AppDelegate.editMenu()
         LoginItem.refresh()
         let root = Bundle.main.resourceURL!.path
         let script = (root as NSString).appendingPathComponent("core/run_server.py")
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fail(L("The bundled AI Face server is missing. Rebuild the app."))
             return
         }
+        VirtualMonitor.install()
         let face = StatusController()
         face.openSettings = { [weak self] in self?.settings.show() }
         status = face
@@ -98,6 +100,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         API.shared.getJSON("transcripts/status") { json in
             if let s = json as? [String: Any] { SettingsStore.syncTranscriptFolder(s) }
         }
+    }
+
+    /// A menu bar app shows no menus, but ⌘V, ⌘C, ⌘X, ⌘A and ⌘Z in text fields (the YouTube
+    /// link, Settings) reach the field only through the main menu's Edit items.
+    static func editMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let item = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        item.submenu = edit
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "AI Face", action: nil, keyEquivalent: ""))   // the app menu's place
+        menu.addItem(item)
+        return menu
     }
 
     private func serverEnded(_ code: Int32) {
