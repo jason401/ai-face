@@ -101,7 +101,7 @@ import SwiftUI
         waitingStore.updateProgress = progress
         waitingStore.updateText = L("Update prepared · waiting for active work to finish")
         let install = L("Install new version") + " (a1b2c3d)"
-        func panelView(pinned: Bool, compact: Bool = false, awake: Bool = true, video: Bool = false,
+        func panelView(pinned: Bool, compact: Bool = false, awake: Bool = true, video: Bool = false, monitor: Bool = false,
                        update: (summary: String, install: Bool) = ("", true)) -> AnyView {
             let panel = FacePanel(store: store)
             let m = panel.model
@@ -119,10 +119,11 @@ import SwiftUI
             m.updateSummary = update.summary
             m.face.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
             if video {
-                m.videoName = "Ocean.mp4"
+                m.videoName = monitor ? L("Virtual monitor") : "Ocean.mp4"
                 m.videoActive = true
+                m.videoMonitor = monitor
                 m.videoCanPause = true
-                m.videoLine = L("Playing")
+                m.videoLine = monitor ? L("Showing") : L("Playing")
                 let image = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -161,6 +162,7 @@ import SwiftUI
             ("2ai-shelf", { AnyView(FolderShelfView(store: store, panel: FacePanel(store: store)).padding(12).frame(width: FacePanel.width).background(Color(nsColor: .windowBackgroundColor))) }),
             ("5panel-peek", { panelView(pinned: false) }), ("5panel-noawake", { panelView(pinned: false, awake: false) }), ("6ai-off", { AnyView(AITab(store: noAwakeStore)) }), ("5panel-pinned", { panelView(pinned: true) }), ("5panel-drag", { panelView(pinned: false, compact: true) }),
             ("5panel-video", { panelView(pinned: true, video: true) }),
+            ("5panel-monitor", { panelView(pinned: true, video: true, monitor: true) }),
             ("5panel-updating", { panelView(pinned: true, update: (L("Update") + " " + UpdateProgress.names[2] + " · "
                 + String(format: L("%@ elapsed"), UpdateProgress.duration(72)), false)) }),
             ("5panel-update-failed", { panelView(pinned: true, update: (L("Update") + " " + UpdateProgress.names[1] + " · "

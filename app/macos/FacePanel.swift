@@ -53,6 +53,8 @@ protocol FacePanelActions: AnyObject {
     func panelVideoStop()
     func panelVideoMuted(_ muted: Bool)
     func panelVideoFill(_ fill: Bool)
+    func panelMonitor()
+    func panelDisplaySettings()
     func panelInstall()
     func panelQuit()
     func panelFaces() -> NSViewController?
@@ -101,6 +103,7 @@ final class PanelModel: ObservableObject {
     @Published var videoLine = ""           // "Playing", "Paused", "Finished"…
     @Published var videoActive = false      // starting, playing or paused: Stop works
     @Published var videoYouTube = false
+    @Published var videoMonitor = false     // the board as a monitor (VirtualMonitor.swift), played as a video
     @Published var videoCanPlay = false     // ▶ resumes, starts a paused start, or plays the file again
     @Published var videoCanPause = false
     @Published var videoMuted = true
@@ -552,7 +555,7 @@ struct FacePanelView: View {
                     modeButton("flame", L("Light the campfire"), on: !model.videoActive && model.kind == "fire") {
                         panel.actions?.panelMode("FIRE")
                     }
-                    modeButton("film", L("Choose a video…"), on: model.videoActive) {
+                    modeButton("film", L("Choose a video…"), on: model.videoActive && !model.videoMonitor) {
                         panel.chooseVideo()
                     }
                     .contextMenu {
@@ -566,10 +569,14 @@ struct FacePanelView: View {
                     modeButton("clock", L("Show the clock"), on: !model.videoActive && model.kind == "clock") {
                         panel.actions?.panelMode("CLOCK")
                     }
-                    Circle()
-                        .fill(Color.primary.opacity(0.04))
-                        .frame(width: 26, height: 26)
-                        .accessibilityHidden(true)
+                    let monitorOn = model.videoActive && model.videoMonitor
+                    modeButton("display", monitorOn ? L("Stop using the board as a monitor") : L("Use the board as a monitor"),
+                               on: monitorOn) {
+                        panel.actions?.panelMonitor()
+                    }
+                    .contextMenu {
+                        Button(L("Displays Settings…")) { panel.actions?.panelDisplaySettings() }
+                    }
                 }
             }
             .fixedSize()
@@ -717,24 +724,35 @@ struct FacePanelView: View {
                 Image(systemName: model.videoCanPause ? "pause.fill" : "play.fill")
             }
             .disabled(!model.videoCanPause && !model.videoCanPlay)
-            cell(L("Stop video"), width: 20, { panel.actions?.panelVideoStop() }) {
+            cell(model.videoMonitor ? L("Stop") : L("Stop video"), width: 20, { panel.actions?.panelVideoStop() }) {
                 Image(systemName: "stop.fill")
             }
-            videoSound
-            Menu {
-                videoFraming
-            } label: {
-                Text((model.videoFill ? L("Fill") : L("Fit")) + " ⌄")
-                    .font(.system(size: 10))
+            if model.videoMonitor {   // no sound and nothing to fit: where the screen sits instead
+                cell(L("Place the monitor in System Settings → Displays"), width: 64,
+                     { panel.actions?.panelDisplaySettings() }) {
+                    Text(L("Arrange…")).font(.system(size: 10))
+                }
+            } else {
+                videoSound
+                videoFramingMenu
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 40, height: 22)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-            .help(L("Fit: the whole picture inside the circle. Fill: the circle filled, edges cut."))
-            .accessibilityLabel(L("Video framing"))
-            .accessibilityValue(model.videoFill ? L("Fill") : L("Fit"))
         }
+    }
+
+    private var videoFramingMenu: some View {
+        Menu {
+            videoFraming
+        } label: {
+            Text((model.videoFill ? L("Fill") : L("Fit")) + " ⌄")
+                .font(.system(size: 10))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 40, height: 22)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+        .help(L("Fit: the whole picture inside the circle. Fill: the circle filled, edges cut."))
+        .accessibilityLabel(L("Video framing"))
+        .accessibilityValue(model.videoFill ? L("Fill") : L("Fit"))
     }
 
     private var videoSound: some View {

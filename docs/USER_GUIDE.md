@@ -34,6 +34,7 @@ Inside the panel:
 - **Keep awake** offers 1, 2 or 4 hours. Active sessions show remaining time and a small sun above the face. It appears only after keep awake is set up in Settings.
 - **Transcribe** (macOS 14.2+) writes down what this Mac plays and what the microphone hears, as text only. See [Transcribe](#transcribe-text-only).
 - **Video** plays a local video on the board (needs the board; see [Local video](#local-video)).
+- **Monitor** (the screen button under 🎞) makes the board a small monitor of the Mac (see [Board as a monitor](#board-as-a-monitor)).
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
 - A row of buttons at the bottom: **Settings**, **Update** (when a new version is found) and **Quit**.
 
@@ -178,6 +179,15 @@ Compilation requires Arduino IDE 2 or `arduino-cli`, the ESP32 board package and
 - **Frame rate.** Up to 30 fps on the board (a 60 fps file shows every second frame; 24 fps stays 24). A 4K HEVC file can drop to ~23 fps on the Mac side; 1080p or smaller is smoothest.
 - **One stream at a time.** When another app streams to the board, the video does not start and says who has it; the Streaming test window always takes the board over and the video stops with a note.
 - Needs firmware with JPEG streaming (Update firmware once). Without it the video still plays, but at a few frames per second.
+
+#### Board as a monitor
+
+The screen button under 🎞 in the menu bar panel adds a 240×240 monitor called **AI Face board** to macOS; what macOS shows on it goes to the board, the mouse arrow included. It appears in System Settings → Displays like any screen: **Arrange…** in the panel (or right-click the button → **Displays Settings…**) opens it, and you drag the small square to the side of your screen where the board sits. Then drag a window there, or move the pointer across that edge.
+
+- One point is one board pixel, so a window's title bar alone takes about an eighth of the height: small widgets, a clock, a picture or a status window fit best. The board is round: the corners do not show.
+- ⏸ freezes the board on the current picture (the monitor stays); ■ or the button again removes the monitor, and macOS moves its windows back to your other screens. A swipe on the board, unplugging it, a video or the Streaming test window end it the same way.
+- With **Displays have separate Spaces** on (System Settings → Desktop & Dock → Mission Control) the monitor gets its own menu bar across the top of the circle; with it off, the menu bar stays on your main screen. The Dock can move there when the pointer rests at the monitor's bottom edge.
+- Needs the Screen Recording permission (the same as Screen mode). It uses macOS's private virtual display interface (as BetterDisplay and DeskPad do), checked on macOS 27.2; a later macOS may change it, and the panel then says it could not make the monitor.
 
 The current protocol is FACE8; older firmware needs an update before connecting. Use the default partition scheme containing SPIFFS for photo storage. `ESP32_FQBN` can override board configuration. The app retains timer state across board restarts.
 

@@ -414,6 +414,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.set(\.videoName, video.displayName)
         m.set(\.videoActive, state.active)
         m.set(\.videoYouTube, video.isYouTube)
+        m.set(\.videoMonitor, video.isMonitor)
         m.set(\.videoMuted, video.muted)
         m.set(\.videoFill, video.scaleMode == .fill)
         var line = "", error = "", canPlay = false, canPause = false
@@ -425,7 +426,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             canPlay = video.startPaused
             canPause = !video.startPaused
         case .playing:
-            line = video.previewImage == nil ? L("Starting…") : L("Playing")
+            line = video.previewImage == nil ? L("Starting…") : video.isMonitor ? L("Showing") : L("Playing")
             canPause = true
         case .paused:
             line = L("Paused")
@@ -436,7 +437,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             case .stopped, .ended:
                 break
             case .boardLeft:
-                error = L("Video playback on the board was interrupted.")
+                error = video.isMonitor ? L("The board stopped showing the monitor.")
+                    : L("Video playback on the board was interrupted.")
             case .busy(let app):
                 error = (video.message ?? String(format: L("%@ is streaming to the board."), app))
                     + " " + L("Stop that stream before retrying.")
@@ -775,6 +777,22 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     func panelVideoFill(_ fill: Bool) {
         VideoStreamController.shared.setScaleMode(fill ? .fill : .fit)
         syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    /// The board as a monitor, on or off (VirtualMonitor.swift); it replaces a video that plays.
+    func panelMonitor() {
+        let video = VideoStreamController.shared
+        if video.isMonitor && video.state.active {
+            video.stop()
+        } else {
+            video.play(VideoStreamController.monitorURL)
+        }
+        syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    func panelDisplaySettings() {
+        panel.hide()
+        VirtualMonitor.openDisplaySettings()
     }
 
     func panelInstall() {
