@@ -283,6 +283,7 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var mailIlluminati = false
     @Published var mailHideLinks = true
     @Published var mailAsking = false
+    private var mailPermissionGeneration = 0
     // Messages (read only): Full Disk Access and Contacts, which AIs may read, which chats, codes and groups
     @Published var messagesAccess = ""
     @Published var messagesContacts = ""
@@ -884,7 +885,10 @@ final class SettingsStore: NSObject, ObservableObject {
             }
             return
         }
-        CalendarAccess.request { [weak self] _ in self?.loadCalendar() }
+        CalendarAccess.request { [weak self] _ in
+            self?.calAccess = CalendarAccess.status
+            self?.loadCalendar()
+        }
     }
 
     var calAccessText: String {
@@ -935,8 +939,10 @@ final class SettingsStore: NSObject, ObservableObject {
             return
         }
         mailAsking = true
-        MailAccess.request { [weak self] _ in
+        mailPermissionGeneration += 1
+        MailAccess.request { [weak self] status in
             self?.mailAsking = false
+            self?.mailAccess = status
             self?.loadMail()
         }
     }
@@ -972,6 +978,34 @@ final class SettingsStore: NSObject, ObservableObject {
             self.messagesHidden = ((s["hidden"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue }
             self.messagesLast = (s["last"] as? String) ?? ""
             if self.messagesAccess == "allowed" { self.loadMessagesChats(gen) } else { self.messagesChats = [] }
+        }
+    }
+
+    /// Refresh permission states without loading calendar lists, Mail accounts or chats.
+    func loadPermissionStates() {
+        calAccess = CalendarAccess.status
+        if !mailAsking {
+            mailPermissionGeneration += 1
+            let generation = mailPermissionGeneration
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let status = MailAccess.running ? MailAccess.status() : "notRunning"
+                DispatchQueue.main.async {
+                    guard let self = self, generation == self.mailPermissionGeneration,
+                          !self.mailAsking else { return }
+                    self.mailAccess = status
+                }
+            }
+        }
+        loadMessagesAccess()
+    }
+
+    private func loadMessagesAccess() {
+        let gen = messagesGen
+        API.shared.getJSON("messages/status", timeout: 15) { [weak self] json in
+            guard let self = self, gen == self.messagesGen, self.messagesWrites == 0 else { return }
+            let s = json as? [String: Any]
+            self.messagesAccess = (s?["access"] as? String) ?? "unavailable"
+            self.messagesContacts = (s?["contacts"] as? String) ?? "unavailable"
         }
     }
 

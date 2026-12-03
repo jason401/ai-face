@@ -2,7 +2,8 @@ import Cocoa
 import SwiftUI
 
 // Compact settings pages, the same look as AI Illuminati's Settings window: titled cards of
-// one-line rows (label column + controls), small text, details in hover help instead of footers.
+// one-line rows (label column + controls), small text, details in hover help instead of footers
+// or, where a row explains itself at length, in an info badge beside its title.
 
 struct SettingsPage<Content: View>: View {
     @ViewBuilder var content: Content
@@ -20,12 +21,16 @@ struct SettingsPage<Content: View>: View {
 
 struct SettingsCard<Content: View>: View {
     let title: String
+    /// What the whole card is about, behind an info badge beside the title.
+    var info: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 2)
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                if let info = info { InfoBadge(text: info) }
+            }.padding(.horizontal, 2)
             VStack(spacing: 0) { content }
                 .background(Color(nsColor: .controlBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -48,15 +53,54 @@ extension EnvironmentValues {
 struct SettingsRow<Content: View>: View {
     @Environment(\.settingsLabelWidth) private var labelWidth
     let title: String
+    /// The setting's explanation, shown when the pointer rests on the badge beside the title.
+    var info: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(title).frame(width: labelWidth, alignment: .leading)
+            HStack(spacing: 4) {
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                if let info = info { InfoBadge(text: info) }
+            }.frame(width: labelWidth, alignment: .leading)
             HStack(spacing: 6) { content }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(minHeight: 32)
+    }
+}
+
+/// Hover state for an info badge: the popover waits a moment, so passing over it shows nothing.
+private final class InfoHover: ObservableObject {
+    @Published var shown = false
+    private var pending: DispatchWorkItem?
+
+    func hover(_ inside: Bool) {
+        pending?.cancel()
+        guard inside else { shown = false; return }
+        let show = DispatchWorkItem { [weak self] in self?.shown = true }
+        pending = show
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: show)
+    }
+}
+
+/// A small circled exclamation mark beside a title; resting the pointer on it shows the explanation
+/// (the same badge as Cats in Menubar's settings).
+struct InfoBadge: View {
+    let text: String
+    @StateObject private var hover = InfoHover()
+
+    var body: some View {
+        Image(systemName: "exclamationmark.circle")
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(hover.shown ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+            .onHover { hover.hover($0) }
+            .popover(isPresented: Binding(get: { hover.shown }, set: { hover.shown = $0 }), arrowEdge: .bottom) {
+                Text(text).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 240, alignment: .leading).padding(10)
+            }
+            .accessibilityLabel(text)
     }
 }
 

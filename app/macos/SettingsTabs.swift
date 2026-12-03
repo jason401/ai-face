@@ -3,7 +3,7 @@ import Cocoa
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - General: shared App → Updates → Folders → About layout
+// MARK: - General: shared App → Updates → Permissions → Folders → About layout
 
 struct GeneralTab: View {
     @ObservedObject var store: SettingsStore
@@ -57,6 +57,7 @@ struct GeneralTab: View {
                     .textSelection(.enabled)
                     .help(L("AI Face looks for a new version of the chosen channel on GitHub at startup and every 3 hours, but installs it only when you click Update now (here or in the menu). It then tests and builds it in its own source folder and restarts. Your development folder is never changed. Existing Python and Command Line Tools are required."))
             }
+            PermissionsCard(store: store, permissions: Permissions.shared)
             SettingsCard(title: L("Folders")) {
                 SettingsRow(title: L("Open")) {
                     SettingsAction(title: L("App data")) { store.openDataFolder() }
@@ -82,6 +83,78 @@ struct GeneralTab: View {
             }
         }
         .environment(\.settingsLabelWidth, 118)
+    }
+}
+
+/// Every macOS permission AI Face uses, in one place (the same card as Cats in Menubar's). The rows
+/// in the AI tab stay; AI Face never turns a permission off itself, so Settings… opens the System
+/// Settings page where it is switched on or off.
+struct PermissionsCard: View {
+    @ObservedObject var store: SettingsStore
+    @ObservedObject var permissions: Permissions
+
+    var body: some View {
+        SettingsCard(title: L("Permissions"), info: L("Use Settings… to turn each permission on or off in System Settings. Restart AI Face after changing Screen recording.")) {
+            ForEach(Array(Permission.allCases.enumerated()), id: \.offset) { index, permission in
+                if index > 0 { Divider() }
+                row(permission)
+            }
+            Divider()
+            SettingsRow(title: L("All permissions")) {
+                SettingsAction(title: L("Open Privacy & Security")) { permissions.open(Permissions.everything) }
+            }
+        }
+        .onAppear { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        guard !permissions.fixed else { return }
+        permissions.refresh()
+        store.loadPermissionStates()
+    }
+
+    private func row(_ permission: Permission) -> some View {
+        let state = self.state(permission)
+        let asks = permission.asks(state)
+        return SettingsRow(title: permission.title, info: permission.info) {
+            SettingsStatus(text: state.title, ok: state == .allowed)
+            if busy(permission) {
+                ProgressView().controlSize(.small).frame(width: 84)
+            } else {
+                SettingsAction(title: asks ? L("Allow…") : L("Settings…")) { act(permission, asks: asks) }
+                    .frame(width: 84)
+                    .help(permission.place())
+            }
+        }
+    }
+
+    private func state(_ permission: Permission) -> PermissionState {
+        switch permission {
+        case .screen: return permissions.screen
+        case .systemAudio, .files: return .other(L("In Settings"))
+        case .microphone: return permissions.microphone
+        case .calendar: return .calendar(store.calAccess)
+        case .mail: return .mail(store.mailAccess)
+        case .fullDisk: return .fullDisk(store.messagesAccess)
+        case .contacts: return .contacts(store.messagesContacts)
+        }
+    }
+
+    private func busy(_ permission: Permission) -> Bool {
+        (permission == .mail && store.mailAsking) || (permission == .contacts && store.messagesAsking)
+    }
+
+    /// Asking goes through the same paths as the AI tab, which also read the state again.
+    private func act(_ permission: Permission, asks: Bool) {
+        guard asks else { permissions.open(permission.pane()); return }
+        switch permission {
+        case .screen: permissions.askScreen()
+        case .calendar: store.requestCalendarAccess()
+        case .mail: store.requestMailAccess()
+        case .contacts: store.requestMessagesContacts()
+        case .systemAudio, .microphone, .files, .fullDisk: permissions.open(permission.pane())
+        }
     }
 }
 

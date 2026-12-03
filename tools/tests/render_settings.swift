@@ -51,6 +51,8 @@ import SwiftUI
         store.mailAccess = "allowed"
         store.mailAccounts = [MailAccount(name: "iCloud", shown: true), MailAccount(name: "Gmail", shown: false)]
         store.messagesAccess = "allowed"; store.messagesContacts = "not_determined"; store.messagesGroups = false
+        Permissions.shared.fixed = true
+        Permissions.shared.screen = .allowed; Permissions.shared.microphone = .notAsked
         store.messagesChats = [MessagesChat(id: "c12", name: "Min Kim", group: false, shown: true),
                                MessagesChat(id: "c7", name: "Unknown number (…1234)", group: false, shown: false),
                                MessagesChat(id: "c31", name: "Lab group, Min Kim, Alex Park and 3 more", group: true, shown: false),

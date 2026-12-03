@@ -42,7 +42,7 @@ Ring colors identify the selecting agent: orange for Claude, green for GPT, gold
 
 ## Settings
 
-The four tabs are **General** (login, updates, folders, keep awake), **Appearance** (face, campfire weather, board), **AI** and **History**. Hover over controls for more detail.
+The four tabs are **General** (login, updates, permissions, folders, keep awake), **Appearance** (face, campfire weather, board), **AI** and **History**. Hover over controls for more detail.
 
 ### Appearance
 
@@ -51,6 +51,8 @@ The four tabs are **General** (login, updates, folders, keep awake), **Appearanc
 ### General and updates
 
 **Open at login** launches the menu bar app at sign-in. Folder controls open the app and local data locations in Finder.
+
+**Permissions** covers Screen recording (Screen mode and Virtual monitor), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **All permissions** opens Privacy & Security.
 
 Downloaded-app users should update manually through GitHub Releases. The in-app updater checks the stable source branch at startup and every three hours, but installs only after **Update now** (Settings) or **Update** (menu bar panel) is selected. Source updates require a local signing identity, Python and Command Line Tools.
 

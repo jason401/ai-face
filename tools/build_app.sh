@@ -75,8 +75,8 @@ cat > "$CANDIDATE/Contents/Info.plist" <<'PLIST'
 <key>LSUIElement</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSAppleEventsUsageDescription</key><string>AI Face reads your mail in the Mail app (read only) so the AI apps you allow (Settings → AI) can answer questions about it. It never sends, moves or deletes mail.</string>
-<key>NSCalendarsFullAccessUsageDescription</key><string>AI Face reads your calendar so the AI apps you allow (Settings → AI) can answer questions about your schedule. It never changes events.</string>
-<key>NSCalendarsUsageDescription</key><string>AI Face reads your calendar so the AI apps you allow (Settings → AI) can answer questions about your schedule. It never changes events.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>AI Face reads calendars for the AI apps you allow in Settings → AI. AI apps with write access can also add events and change or delete events added through AI Face.</string>
+<key>NSCalendarsUsageDescription</key><string>AI Face reads calendars for the AI apps you allow in Settings → AI. AI apps with write access can also add events and change or delete events added through AI Face.</string>
 <key>NSContactsUsageDescription</key><string>AI Face reads contact names so it can display who sent a message. It keeps contact phone numbers and email addresses out of the results.</string>
 <!-- macOS may attribute a nested Listener's audio requests to the enclosing app bundle. -->
 <key>NSMicrophoneUsageDescription</key><string>AI Face Listener transcribes microphone audio while you have Transcribe on. No audio is kept.</string>
