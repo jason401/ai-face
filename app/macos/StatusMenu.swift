@@ -732,10 +732,31 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         let prompt = L("Paste a YouTube link or choose a local video file.")
         alert.messageText = L("Choose a video")
         alert.informativeText = prompt
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        input.placeholderString = "https://youtu.be/…"
-        alert.accessoryView = input
-        alert.addButton(withTitle: L("Play"))
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 82))
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 30, width: 320, height: 52))
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        let input = YouTubeLinkEditor(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        input.font = .systemFont(ofSize: NSFont.systemFontSize)
+        input.textContainerInset = NSSize(width: 4, height: 4)
+        input.isRichText = false
+        input.isAutomaticQuoteSubstitutionEnabled = false
+        input.isAutomaticDashSubstitutionEnabled = false
+        input.isAutomaticTextReplacementEnabled = false
+        input.isVerticallyResizable = true
+        input.isHorizontallyResizable = false
+        input.textContainer?.widthTracksTextView = true
+        input.autoresizingMask = .width
+        input.setAccessibilityLabel(L("YouTube link"))
+        scroll.documentView = input
+        accessory.addSubview(scroll)
+        let paste = NSButton(title: L("Paste Link"), target: input, action: #selector(YouTubeLinkEditor.pasteButton(_:)))
+        paste.sizeToFit()
+        paste.frame.origin = NSPoint(x: accessory.bounds.maxX - paste.frame.width, y: 0)
+        accessory.addSubview(paste)
+        alert.accessoryView = accessory
+        let play = alert.addButton(withTitle: L("Play"))
+        input.submit = { [weak play] in play?.performClick(nil) }
         alert.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"   // Esc, whatever the title's language
         alert.addButton(withTitle: L("Local File…"))
         alert.window.initialFirstResponder = input
@@ -744,7 +765,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             let url: URL
             switch alert.runModal() {
             case .alertFirstButtonReturn:
-                guard let link = YouTubeLink.canonicalURL(input.stringValue) else {
+                guard let link = YouTubeLink.canonicalURL(input.string) else {
                     alert.informativeText = L("Enter a link to a single YouTube video.")
                     continue
                 }
@@ -788,6 +809,18 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             video.play(VideoStreamController.monitorURL)
         }
         syncPanel(Date.timeIntervalSinceReferenceDate)
+    }
+
+    func panelArrangeMonitor(_ placement: VirtualMonitor.Placement) {
+        guard let message = VirtualMonitor.arrange(placement) else { return }
+        panel.hide()
+        let alert = NSAlert()
+        alert.messageText = L("Arrange the AI Face board")
+        alert.informativeText = message
+        alert.addButton(withTitle: L("Displays Settings…"))
+        alert.addButton(withTitle: L("Close"))
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { VirtualMonitor.openDisplaySettings() }
     }
 
     func panelDisplaySettings() {

@@ -13,11 +13,84 @@ enum VirtualMonitor {
     static let frameRate: Int32 = 30            // what the board draws at most (docs/STREAMING_V3.md)
     static let onlineTimeout: TimeInterval = 5  // macOS brings a new display online in about a second
 
+    enum Placement: CaseIterable {
+        case left, right, above, below
+
+        var title: String {
+            switch self {
+            case .left: return L("Left of Main Display")
+            case .right: return L("Right of Main Display")
+            case .above: return L("Above Main Display")
+            case .below: return L("Below Main Display")
+            }
+        }
+
+        func origin(main: CGRect, board: CGSize, avoiding others: [CGRect]) -> CGPoint? {
+            let verticalEdge = self == .left || self == .right
+            let first = verticalEdge ? main.minY : main.minX
+            let length = verticalEdge ? main.height : main.width
+            let side = verticalEdge ? board.height : board.width
+            let last = max(first, first + length - side)
+            let center = (first + last) / 2
+            let boundaries = others.flatMap { screen in
+                verticalEdge ? [screen.minY - side, screen.maxY] : [screen.minX - side, screen.maxX]
+            }
+            let offsets = ([center, first, last] + boundaries)
+                .filter { (first...last).contains($0) }
+                .sorted { abs($0 - center) < abs($1 - center) }
+            for offset in offsets {
+                let origin: CGPoint
+                switch self {
+                case .left: origin = CGPoint(x: main.minX - board.width, y: offset)
+                case .right: origin = CGPoint(x: main.maxX, y: offset)
+                case .above: origin = CGPoint(x: offset, y: main.minY - board.height)
+                case .below: origin = CGPoint(x: offset, y: main.maxY)
+                }
+                let bounds = CGRect(origin: origin, size: board)
+                if !others.contains(where: { $0.intersects(bounds) && !$0.intersection(bounds).isEmpty }) {
+                    return origin
+                }
+            }
+            return nil
+        }
+    }
+
+    private static weak var source: VirtualMonitorSource?
+
     /// The controller plays VideoStreamController.monitorURL with this source.
     static func install() {
         VideoStreamController.customSource = { url in
-            url == VideoStreamController.monitorURL ? VirtualMonitorSource() : nil
+            guard url == VideoStreamController.monitorURL else { return nil }
+            let monitor = VirtualMonitorSource()
+            source = monitor
+            return monitor
         }
+    }
+
+    /// Move only the board and leave enough room to reach it from the main display.
+    static func arrange(_ placement: Placement) -> String? {
+        guard let id = source?.displayID, CGDisplayIsOnline(id) != 0 else {
+            return L("The board monitor is not online. Keep monitor mode running and try again.")
+        }
+        let main = CGMainDisplayID()
+        guard id != main, CGDisplayIsInMirrorSet(id) == 0 else {
+            return L("Set the board to Extended Display in Displays Settings before arranging it here.")
+        }
+        let others = NSScreen.screens.compactMap { screen -> CGRect? in
+            guard let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+                  displayID != id, displayID != main else { return nil }
+            return CGDisplayBounds(displayID)
+        }
+        guard let origin = placement.origin(main: CGDisplayBounds(main), board: CGDisplayBounds(id).size, avoiding: others)
+        else { return L("There is no room for the board on this edge. Pick another edge or open Displays Settings.") }
+        let failed = L("macOS could not move the board monitor. Try arranging it in Displays Settings.")
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return failed }
+        guard CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y)) == .success else {
+            CGCancelDisplayConfiguration(config)
+            return failed
+        }
+        return CGCompleteDisplayConfiguration(config, .forSession) == .success ? nil : failed
     }
 
     static func openDisplaySettings() {
@@ -52,6 +125,7 @@ final class VirtualMonitorSource: NSObject, VideoFrameSource, SCStreamOutput, SC
     }
 
     private var display: AIFaceVirtualDisplay?
+    fileprivate var displayID: CGDirectDisplayID? { display?.displayID }
     private var stream: SCStream?
     private var stopped = false
     private let queue = DispatchQueue(label: "AIFace.VirtualMonitor")
@@ -85,16 +159,20 @@ final class VirtualMonitorSource: NSObject, VideoFrameSource, SCStreamOutput, SC
 
     /// Waits for the new display to show up in ScreenCaptureKit, then captures all of it.
     private func capture(_ id: CGDirectDisplayID, until deadline: Date) {
-        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, _ in
             DispatchQueue.main.async {
                 guard let self, !self.stopped else { return }
                 guard let screen = content?.displays.first(where: { $0.displayID == id }) else {
-                    if content == nil {
+                    if Date() < deadline {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                            self?.capture(id, until: deadline)
+                        }
+                    } else if !CGPreflightScreenCaptureAccess() {
                         self.onError?(.playbackFailed(ScreenLens.permissionText))
-                    } else if Date() >= deadline {
-                        self.onError?(.playbackFailed(L("The virtual monitor did not come online.")))
                     } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.capture(id, until: deadline) }
+                        let message = CGDisplayIsOnline(id) == 0 ? L("The virtual monitor did not come online.")
+                            : L("The board monitor is online, but macOS could not capture it.")
+                        self.onError?(.playbackFailed(message))
                     }
                     return
                 }

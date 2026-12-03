@@ -55,6 +55,7 @@ protocol FacePanelActions: AnyObject {
     func panelVideoFill(_ fill: Bool)
     func panelMonitor()
     func panelDisplaySettings()
+    func panelArrangeMonitor(_ placement: VirtualMonitor.Placement)
     func panelInstall()
     func panelQuit()
     func panelFaces() -> NSViewController?
@@ -575,7 +576,8 @@ struct FacePanelView: View {
                         panel.actions?.panelMonitor()
                     }
                     .contextMenu {
-                        Button(L("Displays Settings…")) { panel.actions?.panelDisplaySettings() }
+                        if monitorOn { monitorPlacementOptions }
+                        else { Button(L("Displays Settings…")) { panel.actions?.panelDisplaySettings() } }
                     }
                 }
             }
@@ -728,14 +730,30 @@ struct FacePanelView: View {
                 Image(systemName: "stop.fill")
             }
             if model.videoMonitor {   // no sound and nothing to fit: where the screen sits instead
-                cell(L("Place the monitor in System Settings → Displays"), width: 64,
-                     { panel.actions?.panelDisplaySettings() }) {
+                Menu {
+                    monitorPlacementOptions
+                } label: {
                     Text(L("Arrange…")).font(.system(size: 10))
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 64, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                .help(L("Arrange the AI Face board"))
             } else {
                 videoSound
                 videoFramingMenu
             }
+        }
+    }
+
+    private var monitorPlacementOptions: some View {
+        Group {
+            ForEach(VirtualMonitor.Placement.allCases, id: \.self) { placement in
+                Button(placement.title) { panel.actions?.panelArrangeMonitor(placement) }
+            }
+            Divider()
+            Button(L("Displays Settings…")) { panel.actions?.panelDisplaySettings() }
         }
     }
 

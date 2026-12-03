@@ -1,5 +1,6 @@
 // The resolver and decoder run as separate tools. A bounded pipe carries decoded frames,
 // and the existing video renderer and board session handle them like frames from a local file.
+import AppKit
 import CoreMedia
 import CoreVideo
 import Darwin
@@ -11,6 +12,10 @@ enum YouTubeLink {
     /// YouTube Music and the privacy-enhanced embed host.
     static func canonicalURL(_ text: String) -> URL? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An address-bar selection can contain only the watch query.
+        if text.hasPrefix("v=") { text = "www.youtube.com/watch?" + text }
+        if text.hasPrefix("?v=") { text = "www.youtube.com/watch" + text }
+        if text.hasPrefix("watch?v=") { text = "www.youtube.com/" + text }
         if !text.contains("://") { text = "https://" + text }
         guard let input = URLComponents(string: text), ["https", "http"].contains(input.scheme?.lowercased() ?? ""),
               input.user == nil, input.password == nil,
@@ -37,6 +42,45 @@ enum YouTubeLink {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
         }) else { return nil }
         return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    }
+
+    static func pastedURL(url: String?, text: String?) -> String? {
+        for value in [url, text].compactMap({ $0 }) {
+            guard let canonical = canonicalURL(value) else { continue }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Keep the full text visible, including browser query parameters, when available.
+            let fragment = ["v=", "?v=", "watch?v="].contains { trimmed.hasPrefix($0) }
+            return fragment ? canonical.absoluteString : trimmed
+        }
+        return nil
+    }
+}
+
+/// A wrapping editor with a Paste Link action for browser URL and plain-text pasteboard items.
+final class YouTubeLinkEditor: NSTextView {
+    var submit: (() -> Void)?
+
+    override func paste(_ sender: Any?) {
+        if !pasteLink() { super.paste(sender) }
+    }
+
+    override func insertNewline(_ sender: Any?) { submit?() }
+
+    @objc func pasteButton(_ sender: Any?) {
+        if pasteLink() {
+            window?.makeFirstResponder(self)
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    private func pasteLink() -> Bool {
+        let board = NSPasteboard.general
+        guard let link = YouTubeLink.pastedURL(url: board.string(forType: .URL), text: board.string(forType: .string))
+        else { return false }
+        selectAll(nil)
+        insertText(link, replacementRange: selectedRange())
+        return true
     }
 }
 
@@ -66,6 +110,10 @@ struct YouTubeVideoTools {
         }
         return nil
     }
+}
+
+private struct YouTubeAvailability: Decodable {
+    let live_status: String?
 }
 
 /// A single HTTPS video format. Only the resolver can supply a decoder input URL.
@@ -139,6 +187,7 @@ final class YouTubeVideoPlayer: VideoFrameSource {
     private var currentFrame: CVPixelBuffer?
     private var frameIndex: Int64 = 0           // frames shown: the next one's index in the video
     private var decoded = 0                     // frames from the current decoder, for its replacement
+    private var retriedBeforeFirstFrame = false
     private var clock: CFTimeInterval?          // host time of frame 0 at the current pace
     private var run: UInt64 = 0                 // bumped by stop(): late renders of an earlier run are dropped
     private var sequence: UInt64 = 0
@@ -204,6 +253,7 @@ final class YouTubeVideoPlayer: VideoFrameSource {
         nextFrame = nil
         currentFrame = nil
         frameIndex = 0
+        retriedBeforeFirstFrame = false
         run &+= 1
         sequence = 0
     }
@@ -240,7 +290,7 @@ final class YouTubeVideoPlayer: VideoFrameSource {
         guard let tools else { return }
         let args = ["--ignore-config", "--no-plugin-dirs", "--cache-dir", tools.cache.path, "--no-playlist",
                     "--no-js-runtimes", "--js-runtimes", tools.runtime, "--socket-timeout", "8",
-                    "--retries", "1", "--extractor-retries", "1", "--dump-single-json",
+                    "--retries", "1", "--extractor-retries", "1", "--ignore-no-formats-error", "--dump-single-json",
                     "-f", "bv[protocol=https][height<=480][vcodec^=avc1]/bv[protocol=https][height<=480]/b[protocol=https][height<=480]",
                     "--", link.absoluteString]
         do {
@@ -250,15 +300,19 @@ final class YouTubeVideoPlayer: VideoFrameSource {
                 let data = try? output.readToEnd()
                 process.waitUntilExit()
                 let format = data.flatMap { try? JSONDecoder().decode(YouTubeFormat.self, from: $0) }
+                let liveStatus = format?.live_status ?? data.flatMap {
+                    (try? JSONDecoder().decode(YouTubeAvailability.self, from: $0))?.live_status
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.resolution === process else { return }
                     self.resolution = nil
-                    guard process.terminationStatus == 0, let format, format.valid else {
-                        self.fail(L("Could not find a playable YouTube stream. Check the link or update yt-dlp."))
+                    if process.terminationStatus == 0, let liveStatus,
+                       ["is_live", "is_upcoming", "post_live"].contains(liveStatus) {
+                        self.fail(L("Live YouTube streams need to finish processing before AI Face can play the recording."))
                         return
                     }
-                    guard format.onDemand else {
-                        self.fail(L("YouTube playback needs a recorded video."))
+                    guard process.terminationStatus == 0, let format, format.valid, format.onDemand else {
+                        self.fail(L("Could not find a playable YouTube stream. Check the link or update yt-dlp."))
                         return
                     }
                     found(format)
@@ -373,10 +427,18 @@ final class YouTubeVideoPlayer: VideoFrameSource {
         return Double(frameIndex) / Double(Self.fps) < duration - 3
     }
 
-    /// Resolves the link again and decodes on from the frame shown, if the broken decoder made
-    /// progress (so a link that keeps failing ends with an error instead of looping).
+    /// Refreshes the signed URL once before the first frame, then only when the decoder progressed.
+    /// A mid-video retry resumes at the next frame.
     private func replaceDecoder() {
-        guard let url, currentFrame != nil, decoded > 0 else {
+        guard let url else { return }
+        if currentFrame == nil {
+            guard !retriedBeforeFirstFrame else {
+                fail(L("FFmpeg could not read the first frame of this YouTube video."))
+                return
+            }
+            // A signed URL may already be stale when the decoder opens it.
+            retriedBeforeFirstFrame = true
+        } else if decoded == 0 {
             fail(L("The YouTube video stream could not be decoded."))
             return
         }

@@ -178,6 +178,14 @@ do {
                   "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=x", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"] {
         check(YouTubeLink.canonicalURL(alike) == link, "rejected a YouTube link: \(alike)")
     }
+    for fragment in ["v=dQw4w9WgXcQ", "?v=dQw4w9WgXcQ", "watch?v=dQw4w9WgXcQ"] {
+        check(YouTubeLink.canonicalURL(fragment) == link, "address fragment was not recovered")
+    }
+    let browserURL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10"
+    check(YouTubeLink.pastedURL(url: browserURL, text: "v=dQw4w9WgXcQ") == browserURL,
+          "browser URL should be preferred and displayed in full")
+    check(YouTubeLink.pastedURL(url: "https://example.com", text: "?v=dQw4w9WgXcQ") == link.absoluteString,
+          "plain-text address fragment was not recovered")
     for invalid in ["https://www.youtube.com/playlist?list=abc", "https://youtube.com.example/watch?v=dQw4w9WgXcQ",
                     "https://account@www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/too-short",
                     "dQw4w9WgXcQ", "ftp://youtu.be/dQw4w9WgXcQ", "https://www.youtube-nocookie.com/watch?v=dQw4w9WgXcQ"] {
@@ -227,6 +235,16 @@ do {
     check(controller.state == .finished(link, .failed(setup)), "missing tools did not show the setup message")
     check(transport.log.isEmpty, "the board was taken for a link that could not play")
 
+    let live = try tool("resolve-live", #"printf '%s\n' '{"live_status":"is_live"}'"#)
+    let liveController = VideoStreamController(transport: transport, makeSource: { _ in
+        YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: live, decoder: decoder, runtime: "node:/unused"))
+    })
+    liveController.play(link)
+    spin(until: { !liveController.state.active }, "live stream rejected")
+    let liveMessage = L("Live YouTube streams need to finish processing before AI Face can play the recording.")
+    check(liveController.state == .finished(link, .failed(liveMessage)) && transport.log.isEmpty,
+          "live metadata without a playable format should explain the restriction before taking the board")
+
     // The link is resolved before the board is taken; the title stays after the end.
     let slow = try tool("resolve-slow", "sleep 0.3\nexec \"\(resolver.path)\"")
     let tools = YouTubeVideoTools(resolver: slow, decoder: decoder, runtime: "node:/unused")
@@ -261,13 +279,31 @@ do {
     let args = (try? String(contentsOf: flaky.appendingPathExtension("args"), encoding: .utf8)) ?? ""
     check(times == [0, 1, 2, 3, 4] && args.contains("-ss\n0.100\n"), "replaced decoder: \(times) \(args)")
 
-    // One that keeps breaking without a new frame ends with an error instead of looping.
-    let broken = try tool("decode-broken", #"exit 1"#)
+    let retry = try tool("decode-retry", #"""
+        if [ -e "$0.tried" ]; then exec /bin/cat "$0.frames"; fi
+        : > "$0.tried"
+        exit 1
+        """#)
+    try bytes.write(to: retry.appendingPathExtension("frames"))
+    let retrying = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: resolver, decoder: retry, runtime: "node:/unused"))
+    var retryFrames = 0
+    var retryEnd: URL?
+    retrying.onFrame = { _ in retryFrames += 1 }
+    retrying.onEnd = { retryEnd = $0 }
+    retrying.onError = { fail("YouTube first-frame recovery: \($0)") }
+    retrying.open(link, autoPlay: true)
+    spin(until: { retryEnd != nil }, "first-frame recovery")
+    check(retryFrames == 6, "the refreshed link lost frames")
+
+    // A decoder that cannot produce a first frame fails after one fresh media URL.
+    let broken = try tool("decode-broken", #"printf x >> "$0.tries"; exit 1"#)
     let failing = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: resolver, decoder: broken, runtime: "node:/unused"))
     var failure: VideoPlayerError?
     failing.onError = { failure = $0 }
     failing.open(link, autoPlay: true)
     spin(until: { failure != nil }, "error from a decoder that never decodes")
+    let tries = try String(contentsOf: broken.appendingPathExtension("tries"), encoding: .utf8)
+    check(tries == "xx", "first-frame decoder failure should retry once")
 
     // A video stream shorter than the reported length: after one retry finds no more frames it ends,
     // not fails. The resolver gets its own cache folder.

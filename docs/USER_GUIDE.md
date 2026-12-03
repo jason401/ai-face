@@ -182,9 +182,13 @@ Compilation requires Arduino IDE 2 or `arduino-cli`, the ESP32 board package and
 - **One stream at a time.** When another app streams to the board, the video does not start and says who has it; the Streaming test window always takes the board over and the video stops with a note.
 - Needs firmware with JPEG streaming (Update firmware once). Without it the video still plays, but at a few frames per second.
 
+#### YouTube video
+
+Use the same 🎞 button, then paste the YouTube address or select **Paste Link** and choose **Play**. The address wraps in the field. AI Face plays recorded videos, including past livestreams once YouTube has finished processing the recording. Playback sends video to the board without sound and uses `yt-dlp`, `ffmpeg` and a supported JavaScript runtime such as Deno.
+
 #### Board as a monitor
 
-The screen button under 🎞 in the menu bar panel adds a 240×240 monitor called **AI Face board** to macOS; what macOS shows on it goes to the board, the mouse arrow included. It appears in System Settings → Displays like any screen: **Arrange…** in the panel (or right-click the button → **Displays Settings…**) opens it, and you drag the small square to the side of your screen where the board sits. Then drag a window there, or move the pointer across that edge.
+The screen button under 🎞 in the menu bar panel adds a 240×240 monitor called **AI Face board** to macOS; what macOS shows on it goes to the board, the mouse arrow included. With monitor mode running, choose **Arrange…** in the panel and pick the left, right, top or bottom edge of your main display. You can also choose **Displays Settings…** from that menu and drag the small square in macOS **Arrange** for precise placement. Then drag a window there or move the pointer across that edge. AI Face creates the display after it gets the board stream and removes it when monitor mode ends.
 
 - One point is one board pixel, so a window's title bar alone takes about an eighth of the height: small widgets, a clock, a picture or a status window fit best. The board is round: the corners do not show.
 - ⏸ freezes the board on the current picture (the monitor stays); ■ or the button again removes the monitor, and macOS moves its windows back to your other screens. A swipe on the board, unplugging it, a video or the Streaming test window end it the same way.
