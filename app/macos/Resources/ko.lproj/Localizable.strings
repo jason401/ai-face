@@ -650,3 +650,5 @@
 "sync your board expression history across Macs" = "Mac 간 보드 표정 기록 동기화";
 "let the AIs you allow read your messages" = "허용한 AI가 메시지 읽기";
 "show who wrote a message by name instead of number" = "보낸 사람을 번호 대신 이름으로 보여주기";
+"Update failed" = "업데이트 실패";
+"Retry" = "다시 시도";

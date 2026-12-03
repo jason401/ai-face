@@ -110,8 +110,9 @@ final class PanelModel: ObservableObject {
     @Published var videoFill = false
     @Published var videoError = ""          // why it ended, and what to do (orange)
     let videoPreview = PanelVideoPreview()
-    @Published var updateInstall = ""    // "Install new version (a1b2c3d)"; empty: nothing to install now
-    @Published var updateSummary = ""    // "Update · Build · 1 min 12 s elapsed" while one runs
+    @Published var updateProgress: UpdateProgress?   // the install that runs or failed, drawn as Settings' bar
+    @Published var updateOffer = false   // a new version can be installed now (after a failure: retried)
+    @Published var updateNext = ""       // its short hash
     /// Drawn by the 12 fps timer directly, so the face moving does not redraw the whole panel.
     let face = NSImageView()
     var picker: NSViewController?
@@ -513,11 +514,10 @@ struct FacePanelView: View {
                 Divider()
                 FolderShelfView(store: store, panel: panel, compact: false)
             }
-            if !model.updateSummary.isEmpty || !model.updateInstall.isEmpty {
-                Divider()
+            Divider()
+            if model.updateProgress != nil || model.updateOffer {
                 update
             }
-            Divider()
             footer
         }
     }
@@ -800,33 +800,47 @@ struct FacePanelView: View {
         .font(.system(size: 11))
     }
 
-    /// A new version, as in AI Illuminati's panel: its own block above the buttons, so Settings | Quit never move.
-    /// While it installs only the progress line shows; after a failure the install line comes back as the retry.
+    /// The update's own card right above Settings | Quit, as in Cats in Menubar, so those buttons never move:
+    /// Settings' step bar while it installs, and the new version with a small Update pill (Retry after a failure).
+    /// Only the pill takes the click, and like Quit only once the panel is pinned: a passing peek must not install.
     private var update: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if !model.updateSummary.isEmpty {
-                Text(model.updateSummary).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !model.updateInstall.isEmpty {
-                // Like Quit, only once the panel is pinned: a passing peek must not start an install.
-                Button { panel.actions?.panelInstall() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.down.circle").font(.system(size: 11)).foregroundStyle(.secondary)
-                            .frame(width: 16)
-                        Text(model.updateInstall).font(.system(size: 12)).lineLimit(1)
-                        Spacer(minLength: 0)
+        let failed = model.updateProgress?.failed ?? false
+        let offer = model.updateOffer && (model.updateProgress == nil || failed)
+        return VStack(alignment: .leading, spacing: 8) {
+            if let progress = model.updateProgress { UpdateProgressBar(progress: progress) }
+            if offer {
+                HStack(spacing: 8) {
+                    Image(systemName: failed ? "exclamationmark.circle.fill" : "arrow.down.circle.fill")
+                        .font(.system(size: 15)).foregroundStyle(failed ? Color.red : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(failed ? L("Update failed") : L("New version"))
+                            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        if !model.updateNext.isEmpty {
+                            Text(model.updateNext).font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
-                    .frame(minHeight: 24)
-                    .contentShape(Rectangle())   // the whole line takes the click
-                    .opacity(model.pinned ? 1 : 0.4)
+                    Spacer(minLength: 0)
+                    Button { panel.actions?.panelInstall() } label: {
+                        Text(failed ? L("Retry") : L("Update")).font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white).lineLimit(1)
+                            .padding(.horizontal, 12).frame(height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor))
+                            .contentShape(RoundedRectangle(cornerRadius: 6))
+                            .opacity(model.pinned ? 1 : 0.6)   // as Quit: a disabled plain button dims a little more
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.pinned)
+                    .fixedSize()
+                    .help(model.pinned ? L("Install new version") : L("Click the panel once to pin it, then press this."))
+                    .accessibilityLabel(L("Install new version") + (model.updateNext.isEmpty ? "" : " (\(model.updateNext))"))
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.pinned)
-                .help(model.pinned ? L("Install new version") : L("Click the panel once to pin it, then press this."))
-                .accessibilityLabel(model.updateInstall)
             }
         }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08)))
     }
 
     private var footer: some View {

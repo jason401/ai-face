@@ -158,7 +158,8 @@ struct PermissionsCard: View {
     }
 }
 
-private struct UpdateProgressBar: View {
+/// Also drawn in the menu bar panel's update card (FacePanel.swift).
+struct UpdateProgressBar: View {
     let progress: UpdateProgress
 
     var body: some View {

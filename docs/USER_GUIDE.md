@@ -22,7 +22,7 @@ The interface follows the Mac's preferred language: Korean on Korean systems and
 
 Everything is in one panel under the menu bar face.
 
-- **Peek.** Rest the pointer on the face for a moment (0.15 s): the panel appears without taking the keyboard from the app you are typing in, and hides when the pointer leaves. **Quit** and **Install new version** stay dim until the panel is pinned.
+- **Peek.** Rest the pointer on the face for a moment (0.15 s): the panel appears without taking the keyboard from the app you are typing in, and hides when the pointer leaves. **Quit** and the **Update** button stay dim until the panel is pinned.
 - **Pinned.** Click the face, or anywhere in a peek, to pin it. It stays until you click the face again, press Esc or click outside. Use Tab to move between controls, ⌘, to open Settings, and ⌘Q to quit.
 - **Folder drag.** While you drag a folder anywhere, a small panel with only the drop zone and the folder list appears.
 - **Right-click** the face for the classic short menu.
@@ -38,7 +38,7 @@ Inside the panel:
 - **Video** plays a [local file](#local-video) or a [YouTube link](#youtube-video) on the board. YouTube playback requires Beta.
 - **Monitor (Beta)** adds a [240×240 display](#board-as-a-monitor) to the Mac.
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
-- **Settings** and **Quit** share the bottom row. **Install new version** appears above them when an update is available. During installation that line shows progress. After a failure the install button is available again.
+- **Settings** and **Quit** share the bottom row. When an update is available, a card above them shows **New version** with its short hash and a blue **Update** button (the same card as Cats in Menubar; only the button takes the click). During installation the card shows the same four steps as Settings (Fetch, Test, Build, Install). After a failure the bar turns red and **Update failed** with **Retry** appears below it.
 
 Ring colors identify the selecting agent: orange for Claude, green for GPT, gold for AI Illuminati and white for manual selection. A board with firmware older than the gold shows AI Illuminati's faces with a white ring until its firmware is updated. Timers use a progress ring. Expression changes can bounce or shake. Working expressions such as processing and reading return to calm after three minutes without a new expression.
 
@@ -56,7 +56,7 @@ The four tabs are **General** (login, hover, updates, permissions on Beta, folde
 
 **Permissions** (Beta) covers Screen recording (Screen mode and Virtual monitor), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **Open Privacy & Security** opens the main permission settings.
 
-Use **Stable** for regular updates or **Beta (main, for testing)** to follow development. Automatic checks run at startup and every three hours when enabled. To check manually, choose **Check Now**. Install with **Update Now** in Settings or **Install new version** in the pinned panel. The source installer sets up the local signing identity the updater uses. If you still use the ready-made 2.1.0 app, first follow the [source installation guide](INSTALL_RELEASE.md).
+Use **Stable** for regular updates or **Beta (main, for testing)** to follow development. Automatic checks run at startup and every three hours when enabled. To check manually, choose **Check Now**. Install with **Update Now** in Settings or **Update** in the pinned panel. The source installer sets up the local signing identity the updater uses. If you still use the ready-made 2.1.0 app, first follow the [source installation guide](INSTALL_RELEASE.md).
 
 The source updater uses its own checkout under Application Support, runs tests, builds a signed candidate and installs transactionally. Preparation (fetching, tests and building) continues while a timer, keep-awake lease, Calendar approval or firmware operation is active. Only app replacement and restart wait for that work to finish. The prepared candidate is reused while waiting; work-completion signals wake the installer promptly, with a ten-second fallback check and a visible countdown. Changing the update channel or changing/deleting the staged candidate invalidates reuse. A failed install rolls back. It does not modify the developer checkout. Turn off **Check for updates automatically** if you do not use source updates.
 

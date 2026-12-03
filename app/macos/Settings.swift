@@ -148,7 +148,7 @@ enum AIDetailSection: String, Equatable {
 
 
 /// Four real updater stages; timing comes from /update, never from a simulated percentage.
-struct UpdateProgress {
+struct UpdateProgress: Equatable {   // Equatable: the panel redraws only when it changes
     static var names: [String] { [L("Fetch"), L("Test"), L("Build"), L("Install")] }
     static let stages = ["fetch", "test", "build", "install"]
     let stage: Int

@@ -403,8 +403,9 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.set(\.transcribeFailed, transcriber.state == "error")
         m.set(\.transcribeWarning, transcriber.on ? transcriber.warning : "")
         syncVideo(m, video)
-        m.set(\.updateInstall, installTitle ?? "")
-        m.set(\.updateSummary, updateSummary ?? "")
+        m.set(\.updateProgress, updateProgress)
+        m.set(\.updateOffer, installTitle != nil)
+        m.set(\.updateNext, updateNext)
     }
 
     /// Read the current playback when the panel reopens, as well as on its visible ticks.
