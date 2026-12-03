@@ -206,7 +206,7 @@ Click **Video** (film icon) in the menu bar panel. On Stable, choose an MP4 or M
 
 **Requires Beta.** Install the optional tools with `brew install yt-dlp ffmpeg deno` if you use Homebrew. AI Face also accepts a supported Node runtime instead of Deno. It looks in standard Homebrew locations, `~/.local/bin` and its PATH.
 
-Click **Video**, paste a link to one public YouTube video or select **Paste Link**, then choose **Play**. The field wraps long addresses. Recorded videos play as frames arrive. Public livestreams that offer HLS join near the live edge. The panel offers Pause, Resume, Stop, Fit and Fill. YouTube playback sends pictures only. It needs internet access and depends on which media YouTube makes available. Links that require sign-in or have inaccessible streams may fail. Use media you have permission to play.
+Click **Video**, paste a link to one public YouTube video or select **Paste Link**, then choose **Play**. The field wraps long addresses. Recorded videos play as frames arrive. Public livestreams that offer HLS join near the live edge. The panel offers Pause, Resume, Stop, Fit and Fill. Use the speaker button to turn sound on or off. Sound starts muted and plays on the Mac when enabled. It needs internet access and depends on which media YouTube makes available. Links that require sign-in or have inaccessible streams may fail. Use media you have permission to play.
 
 #### Board as a monitor
 

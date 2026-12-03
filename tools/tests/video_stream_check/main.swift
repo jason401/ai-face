@@ -174,17 +174,22 @@ if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--youtube-smok
     else { fail("Public YouTube test needs a video link, yt-dlp, FFmpeg and Deno or Node") }
     tools.cache = URL(fileURLWithPath: CommandLine.arguments[3]).appendingPathComponent("yt-dlp")
     let transport = FakeTransport()
-    let player = VideoStreamController(transport: transport, makeSource: { _ in YouTubeVideoPlayer(tools: tools) })
+    let source = YouTubeVideoPlayer(tools: tools)
+    let player = VideoStreamController(transport: transport, makeSource: { _ in source })
     player.play(link)
     let deadline = Date().addingTimeInterval(110)
-    while player.framesSent < 10, player.state.active, Date() < deadline {
+    while (player.framesSent < 10 || source.audio?.scheduledFrames ?? 0 < 4800),
+          player.state.active, Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
     let sent = player.framesSent, state = player.state
+    let audioFrames = source.audio?.scheduledFrames ?? 0
     player.stop()
     spin(for: 1.1)
-    guard sent >= 10 else { fail("Public YouTube video stopped after \(sent) frames: \(state)") }
-    print("Public YouTube video: OK (\(sent) frames acknowledged)")
+    guard sent >= 10, audioFrames >= 4800 else {
+        fail("Public YouTube playback: \(sent) video frames, \(audioFrames) PCM frames, \(state)")
+    }
+    print("Public YouTube video: OK (\(sent) frames acknowledged, \(audioFrames) PCM frames)")
     exit(0)
 }
 
@@ -266,7 +271,7 @@ do {
 
     let liveHLS = try tool("resolve-live-hls", #"""
         printf '%s\n' "$@" > "$0.args"
-        printf '%s\n' '{"url":"https://manifest.googlevideo.com/api/manifest/hls_playlist/fixture.m3u8","width":8,"height":4,"live_status":"is_live","protocol":"m3u8_native"}'
+        printf '%s\n' '{"url":"https://manifest.googlevideo.com/api/manifest/hls_playlist/fixture.m3u8","width":8,"height":4,"live_status":"is_live","protocol":"m3u8_native","acodec":"aac"}'
         """#)
     do {
         let realDecoder = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : decoder
@@ -276,8 +281,24 @@ do {
         hlsPlayer.onError = { fail("YouTube HLS fixture: \($0)") }
         hlsPlayer.open(link, autoPlay: true)
         spin(until: { hlsFrames >= 3 }, timeout: 10, "FFmpeg frames from a live HLS playlist")
-        hlsPlayer.stop()
-        if CommandLine.arguments.count > 1 { print("YouTube HLS over HTTPS: OK") }
+        if CommandLine.arguments.count > 1 {
+            spin(until: { (hlsPlayer.audio?.scheduledFrames ?? 0) > 4800 }, timeout: 10, "audio from the live HLS playlist")
+            guard let audio = hlsPlayer.audio else { fail("the live playlist lost its audio output") }
+            check(audio.isMuted && audio.isPlaying, "YouTube must start muted with the audio clock running")
+            hlsPlayer.pause()
+            hlsPlayer.isMuted = false
+            check(!audio.isPlaying && !audio.isMuted, "unmuting must not resume a paused video")
+            hlsPlayer.isMuted = true
+            hlsPlayer.resume()
+            spin(until: { audio.isPlaying }, "the audio clock after resume")
+            check(audio.isMuted && hlsPlayer.audio === audio, "mute and resume restarted the decoder")
+            hlsPlayer.stop()
+            check(!audio.isPlaying && !FileManager.default.fileExists(atPath: audio.pipe.path),
+                  "stopping must release the audio output")
+            print("YouTube HLS over HTTPS: OK")
+        } else {
+            hlsPlayer.stop()
+        }
     }
 
     // The link is resolved before the board is taken; the title stays after the end.
@@ -349,7 +370,7 @@ do {
     let fallbackResolver = try tool("resolve-fallback", #"""
         while [ "$#" -gt 0 ] && [ "$1" != "-f" ]; do shift; done
         case "$2" in
-            'bv*[protocol^=m3u8]'*) printf '%s\n' '{"url":"https://manifest.googlevideo.com/fixture.m3u8","width":8,"height":4,"live_status":"not_live","protocol":"m3u8"}' ;;
+            'b[protocol^=m3u8]'*) printf '%s\n' '{"url":"https://manifest.googlevideo.com/fixture.m3u8","width":8,"height":4,"live_status":"not_live","protocol":"m3u8"}' ;;
             *) printf '%s\n' '{"url":"https://r1.googlevideo.com/fixture","width":8,"height":4,"live_status":"not_live","protocol":"https"}' ;;
         esac
         """#)
@@ -370,6 +391,38 @@ do {
     fallback.open(link, autoPlay: true)
     spin(until: { fallbackEnd != nil }, "alternate HLS video format")
     check(fallbackFrames == 6, "recorded HLS fallback returned the wrong number of frames")
+
+    // A direct audio URL can fail even when the corresponding HLS audio rendition is playable.
+    let audioResolver = try tool("resolve-audio-fallback", #"""
+        while [ "$#" -gt 0 ] && [ "$1" != "-f" ]; do shift; done
+        case "$2" in
+            'b[protocol^=m3u8]'*) printf '%s\n' '{"title":"HLS","width":8,"height":4,"live_status":"not_live","requested_formats":[{"url":"https://manifest.googlevideo.com/video.m3u8","protocol":"m3u8_native","acodec":"none"},{"url":"https://manifest.googlevideo.com/audio.m3u8","protocol":"m3u8_native","vcodec":"none"}]}' ;;
+            *) printf '%s\n' '{"title":"HTTPS","width":8,"height":4,"live_status":"not_live","requested_formats":[{"url":"https://r1.googlevideo.com/video","protocol":"https","acodec":"none"},{"url":"https://r1.googlevideo.com/audio","protocol":"https","acodec":"opus"}]}' ;;
+        esac
+        """#)
+    let audioDecoder = try tool("decode-audio-fallback", #"""
+        case " $* " in
+            *" -i https://manifest.googlevideo.com/audio.m3u8 "*" -map 1:a:0 "*)
+                for output in "$@"; do :; done
+                /bin/dd if=/dev/zero of="$output" bs=8192 count=4 2>/dev/null || exit 1
+                exec /bin/cat "$0.frames"
+                ;;
+            *) exit 1 ;;
+        esac
+        """#)
+    try bytes.write(to: audioDecoder.appendingPathExtension("frames"))
+    let audioFallback = YouTubeVideoPlayer(tools: YouTubeVideoTools(resolver: audioResolver, decoder: audioDecoder,
+                                                                   runtime: "node:/unused"))
+    var audioFallbackFrames = 0
+    var receivedFallbackAudio = false
+    audioFallback.onFrame = { [weak audioFallback] _ in
+        audioFallbackFrames += 1
+        receivedFallbackAudio = receivedFallbackAudio || (audioFallback?.audio?.scheduledFrames ?? 0) > 0
+    }
+    audioFallback.onError = { fail("YouTube audio fallback: \($0)") }
+    audioFallback.open(link, autoPlay: true)
+    spin(until: { audioFallbackFrames >= 3 && receivedFallbackAudio }, "separate HLS audio rendition after direct input fails")
+    audioFallback.stop()
 
     // A video stream shorter than the reported length: after one retry finds no more frames it ends,
     // not fails. The resolver gets its own cache folder.

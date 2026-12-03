@@ -1,6 +1,8 @@
 // The resolver and decoder run as separate tools. A bounded pipe carries decoded frames,
 // and the existing video renderer and board session handle them like frames from a local file.
 import AppKit
+import AudioToolbox
+import AVFoundation
 import CoreMedia
 import CoreVideo
 import Darwin
@@ -116,16 +118,15 @@ private struct YouTubeAvailability: Decodable {
     let live_status: String?
 }
 
-/// A single HTTPS video format. Only the resolver can supply a decoder input URL.
-private struct YouTubeFormat: Decodable {
+/// Only the resolver can supply decoder inputs.
+private struct YouTubeMedia: Decodable {
     let url: String
-    let title: String?
-    let width: Int
-    let height: Int
-    let duration: Double?
-    let live_status: String?
     let http_headers: [String: String]?
     let `protocol`: String?
+    let acodec: String?
+    let vcodec: String?
+
+    var hasAudio: Bool { acodec.map { !$0.isEmpty && $0 != "none" } ?? (vcodec == "none") }
 
     enum Transport { case https, hls }
 
@@ -142,24 +143,72 @@ private struct YouTubeFormat: Decodable {
               media.user == nil, media.password == nil, media.port == nil,
               let host = media.host?.lowercased(), host == "googlevideo.com" || host.hasSuffix(".googlevideo.com")
         else { return false }
-        guard (1...16384).contains(width), (1...16384).contains(height), let transport else { return false }
-        return isLive ? transport == .hls : live_status == "not_live" || live_status == "was_live"
+        return transport != nil
     }
 
-    var isLive: Bool { live_status == "is_live" }
-
-    var outputSize: (width: Int, height: Int) {
-        let scale = min(1, 480 / Double(max(width, height)))
-        return (max(1, Int((Double(width) * scale).rounded())),
-                max(1, Int((Double(height) * scale).rounded())))
-    }
-
-    var headers: String {
+    private var headers: String {
         (http_headers ?? [:]).compactMap { key, value in
             guard ["user-agent", "referer", "origin"].contains(key.lowercased()),
                   !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
             return "\(key): \(value)\r\n"
         }.joined()
+    }
+
+    func arguments(from position: Double) -> [String] {
+        let hls = transport == .hls
+        var args = ["-rw_timeout", "15000000", "-protocol_whitelist", hls ? "https,tls,tcp,crypto" : "https,tls,tcp",
+                    "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "3"]
+        if hls { args += ["-f", "hls"] }
+        if !headers.isEmpty { args += ["-headers", headers] }
+        if position > 0 { args += ["-ss", String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), position)] }
+        return args + ["-threads", "1", "-i", url]
+    }
+}
+
+/// yt-dlp reports either a single muxed input or separate video and audio in requested_formats.
+private struct YouTubeFormat: Decodable {
+    let title: String?
+    let width: Int
+    let height: Int
+    let duration: Double?
+    let live_status: String?
+    let video: YouTubeMedia
+    let separateAudio: YouTubeMedia?
+
+    private enum CodingKeys: String, CodingKey {
+        case title, width, height, duration, live_status, requested_formats
+    }
+
+    init(from decoder: Decoder) throws {
+        let info = try decoder.container(keyedBy: CodingKeys.self)
+        title = try info.decodeIfPresent(String.self, forKey: .title)
+        width = try info.decode(Int.self, forKey: .width)
+        height = try info.decode(Int.self, forKey: .height)
+        duration = try info.decodeIfPresent(Double.self, forKey: .duration)
+        live_status = try info.decodeIfPresent(String.self, forKey: .live_status)
+        let inputs = try info.decodeIfPresent([YouTubeMedia].self, forKey: .requested_formats)
+        if let inputs, inputs.count == 2 {
+            video = inputs[0]
+            let audio = inputs[1]
+            separateAudio = audio.valid && audio.transport == inputs[0].transport && audio.hasAudio ? audio : nil
+        } else {
+            video = try YouTubeMedia(from: decoder)
+            separateAudio = nil
+        }
+    }
+
+    var valid: Bool {
+        guard video.valid, (1...16384).contains(width), (1...16384).contains(height) else { return false }
+        return isLive ? video.transport == .hls : live_status == "not_live" || live_status == "was_live"
+    }
+
+    var isLive: Bool { live_status == "is_live" }
+    var hasAudio: Bool { separateAudio != nil || video.hasAudio }
+
+    var outputSize: (width: Int, height: Int) {
+        let scale = min(1, 480 / Double(max(width, height)))
+        return (max(1, Int((Double(width) * scale).rounded())),
+                max(1, Int((Double(height) * scale).rounded())))
     }
 }
 
@@ -214,7 +263,8 @@ final class YouTubeVideoPlayer: VideoFrameSource {
     var onEnd: ((URL) -> Void)?
     var onError: ((VideoPlayerError) -> Void)?
     private(set) var title: String?
-    var isMuted = true  // This source decodes video only; the controller preserves the local sound setting.
+    var isMuted = true { didSet { audio?.isMuted = isMuted } }
+    private(set) var audio: YouTubeAudioPlayback?
     var scaleMode = VideoScaleMode.fit {
         didSet { if paused && oldValue != scaleMode { renderCurrent() } }
     }
@@ -241,6 +291,8 @@ final class YouTubeVideoPlayer: VideoFrameSource {
     private var frameIndex: Int64 = 0           // frames shown: the next one's index in the video
     private var decoded = 0                     // frames from the current decoder, for its replacement
     private var retriedBeforeFirstFrame = false
+    private var triedHLSAudio = false
+    private var retriedWithoutAudio = false
     private var clock: CFTimeInterval?          // host time of frame 0 at the current pace
     private var run: UInt64 = 0                 // bumped by stop(): late renders of an earlier run are dropped
     private var sequence: UInt64 = 0
@@ -281,8 +333,8 @@ final class YouTubeVideoPlayer: VideoFrameSource {
     func pause() {
         paused = true
         clock = nil
-        timer?.invalidate()
-        timer = nil
+        audio?.pause()
+        if currentFrame != nil { stopTimer() }
     }
 
     func resume() {
@@ -294,6 +346,7 @@ final class YouTubeVideoPlayer: VideoFrameSource {
 
     func stop() {
         pause()
+        stopTimer()
         endDecoder()
         if let resolution, resolution.isRunning { Self.end(resolution) }
         resolution = nil
@@ -307,6 +360,8 @@ final class YouTubeVideoPlayer: VideoFrameSource {
         currentFrame = nil
         frameIndex = 0
         retriedBeforeFirstFrame = false
+        triedHLSAudio = false
+        retriedWithoutAudio = false
         run &+= 1
         sequence = 0
     }
@@ -320,6 +375,8 @@ final class YouTubeVideoPlayer: VideoFrameSource {
 
     private func endDecoder() {
         if let decoder, decoder.isRunning { Self.end(decoder) }
+        audio?.stop()
+        audio = nil
         decoder = nil
         decoderReport = nil
         decodingFormat = nil
@@ -343,10 +400,19 @@ final class YouTubeVideoPlayer: VideoFrameSource {
     }
 
     /// Runs yt-dlp for one playable format of `link`; `found` on the main thread, failures to onError.
-    private func resolve(_ link: URL, preferHLS: Bool = false, found: @escaping (YouTubeFormat) -> Void) {
+    private func resolve(_ link: URL, preferHLS: Bool = false, onFailure: ((String) -> Void)? = nil,
+                         found: @escaping (YouTubeFormat) -> Void) {
         guard let tools else { return }
-        let https = "bv[protocol=https][height<=480][vcodec^=avc1]/bv[protocol=https][height<=480]/b[protocol=https][height<=480]"
-        let hls = "bv*[protocol^=m3u8][height<=480][vcodec^=avc1]/bv*[protocol^=m3u8][height<=480]/bv*[protocol^=m3u8][height<=720]"
+        let failed = onFailure ?? { [weak self] message in self?.fail(message) }
+        let avc = "bv[protocol=https][height<=480][vcodec^=avc1]", video = "bv[protocol=https][height<=480]"
+        let audio = "ba[protocol=https]"
+        let https = "\(avc)+\(audio)/\(video)+\(audio)/b[protocol=https][height<=480]/\(avc)/\(video)"
+        let muxedHLS = "b[protocol^=m3u8]"
+        let videoHLS = "bv[protocol^=m3u8][height<=480]"
+        let audioHLS = "ba[protocol^=m3u8]"
+        let hls = ["\(muxedHLS)[height<=480][vcodec^=avc1]", "\(muxedHLS)[height<=480]",
+                   "\(videoHLS)[vcodec^=avc1]+\(audioHLS)", "\(videoHLS)+\(audioHLS)",
+                   "\(muxedHLS)[height<=720]", "bv*[protocol^=m3u8][height<=720]"].joined(separator: "/")
         let selection = (preferHLS ? [hls, https] : [https, hls]).joined(separator: "/")
         let args = ["--ignore-config", "--no-plugin-dirs", "--cache-dir", tools.cache.path, "--no-playlist", "--no-live-from-start",
                     "--no-js-runtimes", "--js-runtimes", tools.runtime, "--socket-timeout", "8",
@@ -371,44 +437,49 @@ final class YouTubeVideoPlayer: VideoFrameSource {
                     if process.terminationStatus == 0, let format, format.valid {
                         found(format)
                     } else if liveStatus == "is_live", !preferHLS {
-                        self.resolve(link, preferHLS: true, found: found)
+                        self.resolve(link, preferHLS: true, onFailure: onFailure, found: found)
                     } else if liveStatus == "is_live" {
-                        self.fail(L("YouTube did not provide a playable live video format."))
+                        failed(L("YouTube did not provide a playable live video format."))
                     } else if liveStatus == "is_upcoming" {
-                        self.fail(L("This YouTube livestream has not started yet."))
+                        failed(L("This YouTube livestream has not started yet."))
                     } else if liveStatus == "post_live" {
-                        self.fail(L("YouTube is still processing the recording of this livestream."))
+                        failed(L("YouTube is still processing the recording of this livestream."))
                     } else {
-                        self.fail(diagnostic ?? L("Could not find a playable YouTube stream. Check the link or update yt-dlp."))
+                        failed(diagnostic ?? L("Could not find a playable YouTube stream. Check the link or update yt-dlp."))
                     }
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self, weak process] in
                 guard let self, let process, self.resolution === process else { return }
-                self.fail(L("Finding the YouTube video took too long."))
+                self.resolution = nil
+                if process.isRunning { Self.end(process) }
+                failed(L("Finding the YouTube video took too long."))
             }
         } catch {
-            fail(L("Could not start yt-dlp."))
+            failed(L("Could not start yt-dlp."))
         }
     }
 
     /// Starts FFmpeg on `format` at `position` seconds (0, or where a broken decoder stopped).
-    private func decode(_ format: YouTubeFormat, from position: Double) {
+    private func decode(_ format: YouTubeFormat, from position: Double, withAudio: Bool = true) {
         guard let tools else { return }
         (width, height) = format.outputSize
         duration = format.isLive ? nil : format.duration
-        let hls = format.transport == .hls
-        var args = ["-nostdin", "-loglevel", "error", "-rw_timeout", "15000000",
-                    "-protocol_whitelist", hls ? "https,tls,tcp,crypto" : "https,tls,tcp",
-                    "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "3"]
-        if hls { args += ["-f", "hls"] }
-        else { args += ["-xerror"] }
-        let headers = format.headers
-        if !headers.isEmpty { args += ["-headers", headers] }
-        if position > 0 && !format.isLive { args += ["-ss", String(format: "%.3f", position)] }
-        args += ["-threads", "1", "-i", format.url, "-map", "0:v:0", "-an", "-sn", "-dn",
-                 "-vf", "fps=\(Self.fps),scale=\(width):\(height),setsar=1", "-pix_fmt", "bgra",
+        let inputPosition = format.isLive ? 0 : position
+        let audio = format.hasAudio && withAudio ? try? YouTubeAudioPlayback(position: position, muted: isMuted) : nil
+        var args = ["-nostdin", "-loglevel", "error", "-y"]
+        if format.video.transport == .https { args += ["-xerror"] }
+        args += format.video.arguments(from: inputPosition)
+        if audio != nil, let input = format.separateAudio { args += input.arguments(from: inputPosition) }
+        // Normalize both outputs to the start of this decode. The app offsets them together on a retry.
+        args += ["-map", "0:v:0", "-an", "-sn", "-dn",
+                 "-vf", "fps=\(Self.fps):start_time=0,scale=\(width):\(height),setsar=1", "-pix_fmt", "bgra",
                  "-flush_packets", "1", "-f", "rawvideo", "pipe:1"]
+        if let audio {
+            args += ["-map", format.separateAudio == nil ? "0:a:0" : "1:a:0", "-vn", "-sn", "-dn",
+                     "-af", "aresample=\(YouTubeAudioPlayback.sampleRate):async=1:first_pts=0",
+                     "-ac", "2", "-c:a", "pcm_s16le", "-flush_packets", "1", "-f", "s16le", audio.pipe.path]
+        }
         var pool: CVPixelBufferPool?
         let attributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -423,6 +494,7 @@ final class YouTubeVideoPlayer: VideoFrameSource {
             let report = YouTubeToolReport()
             let (process, output) = try launch(tools.decoder, args, report: report)
             decoder = process
+            self.audio = audio
             self.output = output
             decoderReport = report
             decodingFormat = format
@@ -441,12 +513,25 @@ final class YouTubeVideoPlayer: VideoFrameSource {
 
     /// Twice the frame rate, as LocalVideoPlayer polls: a frame waits at most half a frame.
     private func startTimer() {
-        guard !paused, timer == nil, decoder != nil || atEnd else { return }
+        guard timer == nil, (!paused || currentFrame == nil), decoder != nil || atEnd else { return }
         let timer = Timer(timeInterval: 1 / Double(Self.fps * 2), repeats: true) { [weak self] _ in
-            self?.advance()
+            self?.tick()
         }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func tick() {
+        if !paused { advance() }
+        let position = Double(max(0, frameIndex - 1)) / Double(Self.fps)
+        // A network stall can leave the board on a still. Hold the audio clock with it.
+        let playing = !paused && clock.map { CACurrentMediaTime() - $0 - position < 0.15 } == true
+        audio?.update(position: position, playing: playing)
     }
 
     /// Shows the next frame once it is due. A frame late from a busy main thread or a slow
@@ -496,7 +581,10 @@ final class YouTubeVideoPlayer: VideoFrameSource {
                 case .success(let frame?):
                     self.decoded += 1
                     self.nextFrame = frame
-                    if self.currentFrame == nil { self.advance() }
+                    if self.currentFrame == nil {
+                        self.advance()
+                        if self.paused { self.stopTimer() }
+                    }
                 case .success(nil) where decoder.terminationStatus == 0 && self.currentFrame != nil
                                         && (!self.endedEarly || self.decoded == 0):   // a replacement past the last frame
                     self.atEnd = true
@@ -517,6 +605,29 @@ final class YouTubeVideoPlayer: VideoFrameSource {
     /// A mid-video retry resumes at the next frame.
     private func replaceDecoder(diagnostic: String?) {
         guard let url, let previous = decodingFormat else { return }
+        let position = Double(frameIndex) / Double(Self.fps)
+        if audio != nil, decoded == 0, !retriedWithoutAudio {
+            endDecoder()
+            let videoOnly = { [weak self] in
+                guard let self else { return }
+                self.retriedWithoutAudio = true
+                self.decode(previous, from: position, withAudio: false)
+            }
+            if !triedHLSAudio, previous.video.transport == .https {
+                // YouTube sometimes serves an accessible HLS audio rendition when its direct audio URL fails.
+                triedHLSAudio = true
+                resolve(url, preferHLS: true, onFailure: { _ in videoOnly() }) { [weak self] format in
+                    if format.video.transport == .hls, format.hasAudio {
+                        self?.decode(format, from: position)
+                    } else {
+                        videoOnly()
+                    }
+                }
+            } else {
+                videoOnly()
+            }
+            return
+        }
         if currentFrame == nil {
             guard !retriedBeforeFirstFrame else {
                 fail(diagnostic ?? L("FFmpeg could not read the first frame of this YouTube video."))
@@ -529,8 +640,7 @@ final class YouTubeVideoPlayer: VideoFrameSource {
             return
         }
         endDecoder()
-        let position = Double(frameIndex) / Double(Self.fps)
-        resolve(url, preferHLS: previous.isLive || previous.transport == .https) { [weak self] format in
+        resolve(url, preferHLS: previous.isLive || previous.video.transport == .https) { [weak self] format in
             guard let self, self.url == url, self.decoder == nil else { return }
             if previous.isLive && !format.isLive && self.currentFrame != nil {
                 self.atEnd = true
@@ -597,5 +707,133 @@ final class YouTubeVideoPlayer: VideoFrameSource {
         let callback = onError
         stop()
         callback?(.playbackFailed(message))
+    }
+}
+
+/// Plays FFmpeg's PCM on the Mac. The FIFO carries raw samples without saving an audio file.
+/// Main-thread updates only. Nonblocking reads let the video hold the audio clock on a stall.
+final class YouTubeAudioPlayback {
+    static let sampleRate: Int32 = 48_000
+    private static let bytesPerFrame = 4 // stereo, 16-bit PCM
+
+    let pipe: URL
+    private let directory: URL
+    private var input: FileHandle?
+    private let format: CMAudioFormatDescription
+    private let renderer = AVSampleBufferAudioRenderer()
+    private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private var sampleIndex: Int64
+    private var bytes = [UInt8](repeating: 0, count: 8192)
+    private var remainder = Data()
+    private(set) var scheduledFrames = 0
+    var isPlaying: Bool { synchronizer.rate > 0 }
+
+    var isMuted: Bool {
+        get { renderer.isMuted }
+        set { renderer.isMuted = newValue }
+    }
+
+    init(position: Double, muted: Bool) throws {
+        var description = AudioStreamBasicDescription(
+            mSampleRate: Double(Self.sampleRate), mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: UInt32(Self.bytesPerFrame), mFramesPerPacket: 1,
+            mBytesPerFrame: UInt32(Self.bytesPerFrame), mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &description,
+                                             layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+                                             extensions: nil, formatDescriptionOut: &format) == noErr,
+              let format else { throw CocoaError(.fileReadUnknown) }
+        self.format = format
+        sampleIndex = Int64((position * Double(Self.sampleRate)).rounded())
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("aiface-audio-\(UUID().uuidString)")
+        pipe = directory.appendingPathComponent("samples")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        do {
+            guard mkfifo(pipe.path, 0o600) == 0 else { throw POSIXError(.EIO) }
+            let fd = Darwin.open(pipe.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw POSIXError(.EIO) }
+            input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        synchronizer.addRenderer(renderer)
+        synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
+        renderer.isMuted = muted
+    }
+
+    deinit { closePipe() }
+
+    func pause() { synchronizer.rate = 0 }
+
+    func stop() {
+        pause()
+        renderer.flush()
+        closePipe()
+    }
+
+    func update(position: Double, playing: Bool) {
+        // Queue at most two seconds ahead of the video. FFmpeg's writes provide backpressure.
+        let limit = Int64((position + 2) * Double(Self.sampleRate))
+        if let input {
+            for _ in 0..<8 {
+                guard sampleIndex < limit, renderer.isReadyForMoreMediaData else { break }
+                let count = bytes.withUnsafeMutableBytes {
+                    Darwin.read(input.fileDescriptor, $0.baseAddress, $0.count)
+                }
+                guard count > 0 else { break }
+                remainder.append(contentsOf: bytes.prefix(count))
+                let size = remainder.count - remainder.count % Self.bytesPerFrame
+                if size > 0 {
+                    enqueue(remainder.prefix(size))
+                    remainder = Data(remainder.dropFirst(size))
+                }
+            }
+        }
+        guard playing, scheduledFrames > 0 else {
+            if isPlaying { pause() }
+            return
+        }
+        let time = CMTime(seconds: position, preferredTimescale: Self.sampleRate)
+        if !isPlaying || abs(synchronizer.currentTime().seconds - position) > 0.25 {
+            synchronizer.setRate(1, time: time)
+        }
+    }
+
+    private func enqueue(_ data: Data) {
+        let frames = data.count / Self.bytesPerFrame
+        var block: CMBlockBuffer?, sample: CMSampleBuffer?
+        var bytesPerFrame = Self.bytesPerFrame
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Self.sampleRate),
+                                        presentationTimeStamp: CMTime(value: sampleIndex, timescale: Self.sampleRate),
+                                        decodeTimeStamp: .invalid)
+        sampleIndex += Int64(frames)
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+                                                 blockLength: data.count, blockAllocator: kCFAllocatorDefault,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: data.count,
+                                                 flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr,
+              let block else { return }
+        let copied = data.withUnsafeBytes {
+            CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block,
+                                          offsetIntoDestination: 0, dataLength: $0.count)
+        }
+        guard copied == noErr,
+              CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
+                                        formatDescription: format, sampleCount: frames,
+                                        sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                        sampleSizeEntryCount: 1, sampleSizeArray: &bytesPerFrame,
+                                        sampleBufferOut: &sample) == noErr,
+              let sample else { return }
+        renderer.enqueue(sample)
+        scheduledFrames += frames
+    }
+
+    private func closePipe() {
+        guard let input else { return }
+        try? input.close()
+        self.input = nil
+        try? FileManager.default.removeItem(at: directory)
     }
 }

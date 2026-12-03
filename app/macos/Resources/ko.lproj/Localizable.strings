@@ -512,7 +512,6 @@
 "Paste a YouTube link or choose a local video file." = "YouTube 링크를 붙여넣거나 로컬 동영상 파일을 선택해 주세요.";
 "Local File…" = "로컬 파일…";
 "Enter a link to a single YouTube video." = "YouTube 동영상 한 개의 링크를 입력해 주세요.";
-"YouTube playback on the board is video only" = "YouTube는 보드에서 영상만 재생돼요";
 "Install the YouTube playback tools in Terminal: brew install yt-dlp ffmpeg deno" = "터미널에서 YouTube 재생 도구를 설치해 주세요. brew install yt-dlp ffmpeg deno";
 "Finding the YouTube video took too long." = "YouTube 동영상을 찾는 데 시간이 너무 오래 걸렸어요.";
 "Could not start yt-dlp." = "yt-dlp를 시작하지 못했어요.";

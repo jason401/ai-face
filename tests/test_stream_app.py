@@ -136,7 +136,8 @@ class VideoStreamChecks(unittest.TestCase):
         media_dir.mkdir()
         made = subprocess.run([
             ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=30:d=9',
-            '-c:v', 'mpeg2video', '-g', '90', '-f', 'hls', '-hls_time', '3',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=9',
+            '-c:v', 'mpeg2video', '-g', '90', '-c:a', 'aac', '-f', 'hls', '-hls_time', '3',
             '-hls_flags', 'omit_endlist', str(media_dir / 'live.m3u8'),
         ], capture_output=True, text=True, timeout=30)
         self.assertEqual(made.returncode, 0, made.stderr)

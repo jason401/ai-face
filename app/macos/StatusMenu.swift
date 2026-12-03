@@ -413,7 +413,6 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.videoPreview.update(video.previewImage)
         m.set(\.videoName, video.displayName)
         m.set(\.videoActive, state.active)
-        m.set(\.videoYouTube, video.isYouTube)
         m.set(\.videoMonitor, video.isMonitor)
         m.set(\.videoMuted, video.muted)
         m.set(\.videoFill, video.scaleMode == .fill)

@@ -103,7 +103,6 @@ final class PanelModel: ObservableObject {
     @Published var videoName = ""           // the file's name, once one was chosen
     @Published var videoLine = ""           // "Playing", "Paused", "Finished"…
     @Published var videoActive = false      // starting, playing or paused: Stop works
-    @Published var videoYouTube = false
     @Published var videoMonitor = false     // the board as a monitor (VirtualMonitor.swift), played as a video
     @Published var videoCanPlay = false     // ▶ resumes, starts a paused start, or plays the file again
     @Published var videoCanPause = false
@@ -774,14 +773,11 @@ struct FacePanelView: View {
     }
 
     private var videoSound: some View {
-        let muted = model.videoMuted || model.videoYouTube
-        let label = model.videoYouTube ? L("YouTube playback on the board is video only")
-            : muted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute")
+        let muted = model.videoMuted
+        let label = muted ? L("Sound off · click to play it on this Mac") : L("Sound on this Mac · click to mute")
         return cell(label, width: 20, on: !muted, { panel.actions?.panelVideoMuted(!muted) }) {
             Image(systemName: muted ? "speaker.slash" : "speaker.wave.2")
         }
-        .disabled(model.videoYouTube)
-        .opacity(model.videoYouTube ? 0.45 : 1)
     }
 
     private var videoFraming: some View {

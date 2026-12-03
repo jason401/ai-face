@@ -32,7 +32,7 @@ Use a Seeed XIAO ESP32S3 and GC9A01 round SPI LCD. A compatible CST816 touch pan
 | Weather-aware campfire | Daylight, clouds, rain, snow, fog and wind based on a selected city. |
 | Local video | Play compatible MP4/MOV files from the panel. Choose Fit or Fill. Optional sound plays on the Mac. |
 | Screen capture | Send a movable screen region from the built-in Streaming test. Requires macOS Screen Recording permission. |
-| YouTube video **(Beta)** | Paste a link to a public recording or supported HLS livestream. Video only. Requires optional playback tools. |
+| YouTube video **(Beta)** | Paste a link to a public recording or supported HLS livestream. Optional sound plays on the Mac. Requires playback tools. |
 | Board as a monitor **(Beta)** | Add a 240×240 virtual display and move a window onto it. Requires macOS Screen Recording permission. |
 | Other apps | Send frames from same-Mac apps through the [local Streaming API](docs/STREAMING_API.md). |
 
