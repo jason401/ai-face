@@ -110,6 +110,15 @@ class VideoStreamChecks(unittest.TestCase):
                 str(ROOT / 'tools/tests/video_stream_check/main.swift'),
             ], capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            if youtube := os.environ.get('AIFACE_YOUTUBE_SMOKE'):
+                for url in youtube.split():
+                    with self.subTest(url=url):
+                        run = subprocess.run([str(binary), '--youtube-smoke', url, tmp],
+                                             capture_output=True, text=True, timeout=125)
+                        print(run.stdout, end='')
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertIn('Public YouTube video: OK', run.stdout)
+                return
             ffmpeg = shutil.which('ffmpeg')
             openssl = shutil.which('openssl')
             if ffmpeg and openssl:

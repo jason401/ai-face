@@ -169,6 +169,25 @@ final class SourceBox {
 
 // MARK: - Checks
 
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--youtube-smoke" {
+    guard let link = YouTubeLink.canonicalURL(CommandLine.arguments[2]), var tools = YouTubeVideoTools.installed()
+    else { fail("Public YouTube test needs a video link, yt-dlp, FFmpeg and Deno or Node") }
+    tools.cache = URL(fileURLWithPath: CommandLine.arguments[3]).appendingPathComponent("yt-dlp")
+    let transport = FakeTransport()
+    let player = VideoStreamController(transport: transport, makeSource: { _ in YouTubeVideoPlayer(tools: tools) })
+    player.play(link)
+    let deadline = Date().addingTimeInterval(110)
+    while player.framesSent < 10, player.state.active, Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    let sent = player.framesSent, state = player.state
+    player.stop()
+    spin(for: 1.1)
+    guard sent >= 10 else { fail("Public YouTube video stopped after \(sent) frames: \(state)") }
+    print("Public YouTube video: OK (\(sent) frames acknowledged)")
+    exit(0)
+}
+
 // The browser-free source runs the two tools, paces their raw frames, and can redraw while paused.
 do {
     let link = YouTubeLink.canonicalURL("  https://youtu.be/dQw4w9WgXcQ?list=ignored  ")!
