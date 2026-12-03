@@ -1,6 +1,6 @@
 # Third-party components and asset provenance
 
-Reviewed 2026-10-31. The project's MIT license covers material the project owns; it does not replace any third-party license. No vendored third-party library implementation or font file was found in the tracked tree. This inventory describes referenced dependencies, not a complete bill of materials for a future compiled distribution.
+The project's MIT license covers material the project owns; it does not replace any third-party license. No vendored third-party library implementation or font file was found in the tracked tree. This inventory describes referenced dependencies, not a complete bill of materials for a future compiled distribution.
 
 ## Desktop app and development tools
 
@@ -11,6 +11,21 @@ Reviewed 2026-10-31. The project's MIT license covers material the project owns;
 | Pillow | Optional icon and face-preview generation | [MIT-CMU](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
 
 Python, SDKs and Pillow are not bundled library distributions in this source tree. If a later installer embeds a runtime or its dependencies, retain the notices for the exact versions and their transitive dependencies. The current app uses externally installed Python.
+
+## Optional transcription and video tools
+
+The setup command for Transcribe installs whisper.cpp and downloads the speech and voice activity models on the user’s Mac. YouTube playback uses separately installed executables. These optional tools and models are outside the source installation archive.
+
+| Component | Use | Upstream license or source |
+| --- | --- | --- |
+| whisper.cpp | Local speech-to-text executable | [MIT license](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE) |
+| Whisper large-v3-turbo, quantized GGML model | Transcribe speech model | [OpenAI Whisper license](https://github.com/openai/whisper/blob/main/LICENSE) and [GGML distribution](https://huggingface.co/ggerganov/whisper.cpp) |
+| Silero VAD | Detects speech in captured audio | [MIT license](https://github.com/snakers4/silero-vad/blob/master/LICENSE) and [GGML distribution](https://huggingface.co/ggml-org/whisper-vad) |
+| yt-dlp | Resolves public YouTube media | [Upstream license and distribution notes](https://github.com/yt-dlp/yt-dlp#license) |
+| FFmpeg | Decodes YouTube video | [FFmpeg license terms](https://ffmpeg.org/legal.html), which depend on build configuration |
+| Deno or Node.js | Optional JavaScript runtime used by yt-dlp | [Deno source and notices](https://github.com/denoland/deno) or [Node.js license and notices](https://github.com/nodejs/node/blob/main/LICENSE) |
+
+Open-Meteo supplies weather and geocoding data over the network. See [weather data attribution](docs/USER_GUIDE.md#weather-aware-campfire).
 
 ## Fonts and images
 
@@ -29,10 +44,6 @@ These dependencies are installed separately by the Arduino toolchain. They are n
 | Adafruit BusIO (transitive dependency) | [MIT](https://github.com/adafruit/Adafruit_BusIO/blob/master/LICENSE) |
 | Arduino-ESP32 core | [LGPL-2.1-or-later declaration](https://github.com/espressif/arduino-esp32/blob/master/package.json); included SDK components have their own notices |
 
-Keeping project-owned sources MIT does not remove the firmware dependencies' obligations. Before publishing compiled `.bin` files, inventory the exact core, ESP-IDF, libraries and transitive components; provide their required notices, corresponding source and any relinking materials required by the applicable licenses. No compiled firmware is prepared for release by this documentation update.
-
-## Assessment
-
-No confirmed license conflict with publishing the project-owned source under MIT was found in this review. This is not a blanket clearance of a future app/firmware bundle of external material added later. Non-runtime housing materials and personal development notes have been excluded from this publication. Binary dependencies must still be checked for each release; runtime code and libraries were not removed.
+Keeping project-owned sources MIT does not remove the firmware dependencies' obligations. Before publishing compiled `.bin` files, inventory the exact core, ESP-IDF, libraries and transitive components; provide their required notices, corresponding source and any relinking materials required by the applicable licenses. GitHub Releases distribute source installation packages.
 
 Claude, ChatGPT, Codex, Apple and other product names remain their owners' trademarks. This project is not affiliated with or endorsed by those companies.

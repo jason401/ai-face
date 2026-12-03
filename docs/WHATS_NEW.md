@@ -1,0 +1,38 @@
+# What's new in AI Face
+
+Changes since the [v2.2.0 source installation release](https://github.com/jason401/ai-face/releases/tag/v2.2.0). Install from GitHub Releases, then update from **Settings → General → Updates**.
+
+## Available on Beta (main)
+
+- **YouTube on the board.** The same Video button handles local files and YouTube links. Paste a single public video URL with ⌘V or **Paste Link**. Long links wrap. Recorded videos and public HLS livestreams play without sound. You need yt-dlp, FFmpeg and a supported JavaScript runtime. See [setup and limits](USER_GUIDE.md#youtube-video).
+- **Board as a monitor.** Add a separate 240×240 macOS display, then move a clock, widget or small window onto it. Arrange it beside your main display from the panel or use macOS Displays settings. The round display crops the corners. See [requirements and controls](USER_GUIDE.md#board-as-a-monitor).
+- **Centralized macOS permissions.** The General tab lists permissions used by screen capture, Transcribe, Calendar, Mail, Messages and folders, with controls for opening the corresponding System Settings page.
+
+## Available through the Stable in-app update
+
+### Menu bar and updates
+
+- A single hover or click panel brings together the expression picker, timer, clock, campfire, Transcribe and shared folders. Drag a folder anywhere to reveal the drop panel. Click to pin the full panel.
+- **Settings** and **Quit** share the bottom row. The available update or installation progress appears directly above them. A failed installation offers a retry.
+- **Stable** is the default update channel. **Beta (main, for testing)** follows development. Once you choose to install, AI Face prepares the update while you work and waits to replace the app while a supported activity is active.
+
+### Transcribe, Messages and AI controls
+
+- **Transcribe** turns system audio and microphone input into time-stamped Markdown on the Mac. It needs macOS 14.2 or later and everyone’s agreement. Audio stays in memory. Choose the save folder and open it from the app. Optionally let selected AIs list, search and read the saved transcripts.
+- **Messages** lets selected AIs list, read and search Messages (iMessage, SMS and RCS) on this Mac. Full Disk Access is required and Contacts is optional for name lookup. It supports hidden chats, an option to omit groups, and default masking for common verification codes and links. See [permissions and limits](USER_GUIDE.md#messages-read-only).
+- **AI settings** give Calendar, Mail, Messages, shared folders and transcripts their own access switches and detailed controls. Keep awake appears in the panel once it is set up.
+- **Mail** reuses a recent inbox listing in memory, refreshes it in the background under the documented conditions, and bounds the wait for a message body.
+
+### Round display
+
+- **Local video** plays compatible MP4 and MOV files. Pause, resume, stop, and choose Fit or Fill from the menu bar. Sound can play on the Mac.
+- **Screen mode** in the Streaming test window captures the area inside a movable, resizable ring. It can follow the pointer. The test window also includes a drawing pad.
+- **Streaming API v2** supports JPEG frames alongside the existing raw RGB565 format. Apps take turns using a session and lease. See the [API guide](STREAMING_API.md) and [firmware measurements](STREAMING_V3.md).
+- **Campfire weather** reduces background polling and reuses render colors.
+
+### History
+
+- Optional **iCloud Drive sync** combines expression history from your Macs using the same account. View All devices, This Mac or an individual device. Your Mac can keep recording offline.
+- The history chart comes before the owner breakdown. Large counts stay on one line, and the Stance category uses silver to distinguish it from Calm & rest.
+
+Features involving the round display require compatible hardware and firmware. See [board setup](USER_GUIDE.md#optional-board-and-firmware).

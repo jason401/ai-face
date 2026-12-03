@@ -2,11 +2,13 @@
 
 AI Face shows an animated face in the macOS menu bar. Connected AIs choose expressions through a local MCP connection. An optional ESP32 round LCD can show the same face on your desk.
 
+This guide describes the main branch. Features labeled **Beta** are available on that update channel. See [what’s new](WHATS_NEW.md) for Stable availability.
+
 ## Install and connect
 
-Follow the [release installation guide](INSTALL_RELEASE.md) for downloads, prerequisites, macOS security prompts and uninstalling. Downloaded apps do not require the maintainer's signing key. Source builds are a separate developer workflow that requires an existing local signing identity.
+Follow the [release installation guide](INSTALL_RELEASE.md) for downloads, prerequisites, macOS security prompts and uninstalling. The release installer creates or reuses the local signing identity on your Mac.
 
-Open **Settings → AI**, connect the desired AI app, then completely quit and reopen it. Start a new Claude Code session after registering Claude Code. **AI Illuminati** (shown only when it is installed) needs no restart: it picks up Connect or Disconnect within 30 seconds, and its plain chat shows up as its own AI, whichever model answers inside it. It may only change the face; it gets no calendar, mail or folder tools. The conversation must support the local MCP connection; registering Codex does not connect every ChatGPT mode, web chat or mobile app.
+Open **Settings → AI**, connect the desired AI app, then completely quit and reopen it. Start a new Claude Code session after registering Claude Code. **AI Illuminati** (shown only when it is installed) needs no restart: it picks up Connect or Disconnect within 30 seconds, and its plain chat shows up as its own AI, whichever model answers inside it. Optional data tools depend on the feature’s AI access setting and the AIs you allow. The conversation must support the local MCP connection; registering Codex does not connect every ChatGPT mode, web chat or mobile app.
 
 AI Face must be running for expressions to change. The tool returns `ok` when displayed, `app_not_running` when closed, or `error: ...` on failure. A powered LCD can continue its last animation after the app closes.
 
@@ -20,11 +22,11 @@ The interface follows the Mac's preferred language: Korean on Korean systems and
 
 Everything is in one panel under the menu bar face.
 
-- **Peek.** Rest the pointer on the face for a moment (0.15 s): the panel appears without taking the keyboard from the app you are typing in, and hides when the pointer leaves. **Quit** and **Update** stay dim until the panel is pinned.
-- **Pinned.** Click the face, or anywhere in a peek, to pin it. It stays until you click the face again, press Esc or click outside. Tab, Esc, ⌘, and ⌘Q work.
+- **Peek.** Rest the pointer on the face for a moment (0.15 s): the panel appears without taking the keyboard from the app you are typing in, and hides when the pointer leaves. **Quit** and **Install new version** stay dim until the panel is pinned.
+- **Pinned.** Click the face, or anywhere in a peek, to pin it. It stays until you click the face again, press Esc or click outside. Use Tab to move between controls, ⌘, to open Settings, and ⌘Q to quit.
 - **Folder drag.** While you drag a folder anywhere, a small panel with only the drop zone and the folder list appears.
 - **Right-click** the face for the classic short menu.
-- Turn off **Settings → AI → Shared folders → Show on hover over the face** to open the panel only by clicking (folder drags still show it).
+- Turn off **Settings → General → Show on hover over the face** to open the panel only by clicking (folder drags still show it).
 
 Inside the panel:
 
@@ -33,16 +35,16 @@ Inside the panel:
 - **Timer** offers 5, 25 or 50 minutes; **Custom…** asks for the minutes right in the panel. **Cancel timer** appears while one runs.
 - **Keep awake** offers 1, 2 or 4 hours. Active sessions show remaining time and a small sun above the face. It appears only after keep awake is set up in Settings.
 - **Transcribe** (macOS 14.2+) writes down what this Mac plays and what the microphone hears, as text only. See [Transcribe](#transcribe-text-only).
-- **Video** plays a local video on the board (needs the board; see [Local video](#local-video)).
-- **Monitor** (the screen button under 🎞) makes the board a small monitor of the Mac (see [Board as a monitor](#board-as-a-monitor)).
+- **Video** plays a [local file](#local-video) or a [YouTube link](#youtube-video) on the board. YouTube playback requires Beta.
+- **Monitor (Beta)** adds a [240×240 display](#board-as-a-monitor) to the Mac.
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
-- A row of buttons at the bottom: **Settings**, **Update** (when a new version is found) and **Quit**.
+- **Settings** and **Quit** share the bottom row. **Install new version** appears above them when an update is available. During installation that line shows progress. After a failure the install button is available again.
 
 Ring colors identify the selecting agent: orange for Claude, green for GPT, gold for AI Illuminati and white for manual selection. A board with firmware older than the gold shows AI Illuminati's faces with a white ring until its firmware is updated. Timers use a progress ring. Expression changes can bounce or shake. Working expressions such as processing and reading return to calm after three minutes without a new expression.
 
 ## Settings
 
-The four tabs are **General** (login, updates, permissions, folders, keep awake), **Appearance** (face, campfire weather, board), **AI** and **History**. Hover over controls for more detail.
+The four tabs are **General** (login, hover, updates, permissions on Beta, folders), **Appearance** (face, campfire weather, board), **AI** and **History**. Hover over controls for more detail.
 
 ### Appearance
 
@@ -52,11 +54,11 @@ The four tabs are **General** (login, updates, permissions, folders, keep awake)
 
 **Open at login** launches the menu bar app at sign-in. Folder controls open the app and local data locations in Finder.
 
-**Permissions** covers Screen recording (Screen mode and Virtual monitor), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **All permissions** opens Privacy & Security.
+**Permissions** (Beta) covers Screen recording (Screen mode and Virtual monitor), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **Open Privacy & Security** opens the main permission settings.
 
-Downloaded-app users should update manually through GitHub Releases. The in-app updater checks the stable source branch at startup and every three hours, but installs only after **Update now** (Settings) or **Update** (menu bar panel) is selected. Source updates require a local signing identity, Python and Command Line Tools.
+Use **Stable** for regular updates or **Beta (main, for testing)** to follow development. Automatic checks run at startup and every three hours when enabled. To check manually, choose **Check Now**. Install with **Update Now** in Settings or **Install new version** in the pinned panel. The source installer sets up the local signing identity the updater uses. If you still use the ready-made 2.1.0 app, first follow the [source installation guide](INSTALL_RELEASE.md).
 
-The source updater uses its own checkout under Application Support, runs tests, builds a signed candidate and installs transactionally. Preparation (fetching, tests and building) continues while a timer, keep-awake lease, Calendar approval or firmware operation is active. Only app replacement and restart wait for that work to finish. The prepared candidate is reused while waiting; work-completion signals wake the installer promptly, with a ten-second fallback check and a visible countdown. Changing the update channel or changing/deleting the staged candidate invalidates reuse. A failed install rolls back. It does not modify the developer checkout. Turn off **Auto check** if you do not use source updates.
+The source updater uses its own checkout under Application Support, runs tests, builds a signed candidate and installs transactionally. Preparation (fetching, tests and building) continues while a timer, keep-awake lease, Calendar approval or firmware operation is active. Only app replacement and restart wait for that work to finish. The prepared candidate is reused while waiting; work-completion signals wake the installer promptly, with a ten-second fallback check and a visible countdown. Changing the update channel or changing/deleting the staged candidate invalidates reuse. A failed install rolls back. It does not modify the developer checkout. Turn off **Check for updates automatically** if you do not use source updates.
 
 ### Keep awake
 
@@ -80,15 +82,33 @@ After the configured idle interval, choose sleepy → sleeping, analog clock, th
 
 A new expression or timer completion restores the face. Photo modes can overlay clock hands. The menu bar uses local copies of board photos and falls back to a sleeping face if none exist. Settings are also stored on the board, which can continue independently while powered.
 
+### Weather-aware campfire
+
+Open **Settings → Appearance → Campfire weather** to search for a city and show current weather automatically or preview a selected date and city-local hour. Select **Apply** to open the campfire. Return to **Automatic** to use current conditions. Forecast availability limits future dates to at most 15 days ahead. Older dates use historical reanalysis.
+
+The firmware can show clear or cloudy skies, rain, snow, fog, daylight and wind. Weather comes from [Open-Meteo](https://open-meteo.com/) and is a model estimate. City lookup uses its [GeoNames-based geocoding](https://open-meteo.com/en/docs/geocoding-api). The city selection is stored on the Mac and the city coordinates are sent to the service. Automatic mode refreshes weather about every four hours. On a lookup failure, AI Face can reuse the last successful weather scene for up to 12 hours from the last successful lookup, then returns to the original campfire. Update the board firmware for these effects.
+
+![Firmware-rendered campfire weather examples](images/campfire-weather.png)
+
+Weather data is attributed to Open-Meteo under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its free endpoint is for non-commercial use. See [Open-Meteo’s service terms](https://open-meteo.com/en/terms).
+
 ### Photos (Appearance → Board → Details…)
 
 Drag photos into the library or use **Add photos…**. JPG, PNG and HEIC are supported. Originals stay in the local library and duplicates are avoided. Select a photo to fit it to the 240×240 LCD. Store up to ten photos on the board; select one to show it or use its context menu to delete it. A new expression replaces a manual photo; use a photo screen saver for longer display.
 
 ### History
 
-Only timestamps, expression IDs and the selecting agent are recorded, never conversation text. Records older than 400 days are pruned. Choose day, week, month or year; weeks run Monday through Sunday. Charts show owner totals, expression groups, frequent expressions and changes over time. Browse previous periods with the arrows. **Delete all history…** removes local history.
+Only timestamps, expression IDs and the selecting agent are recorded, never conversation text. Records older than 400 days are pruned. Choose day, week, month or year; weeks run Monday through Sunday. Charts show owner totals, expression groups, frequent expressions and changes over time. Browse previous periods with the arrows. **Delete this Mac’s history…** removes this Mac’s records. Records from other Macs remain available.
 
-The AI's `get_expression` tool can read the current face and history. That result becomes part of its AI conversation.
+The AI’s `get_expression` tool reads the current face and local expression history. That result becomes part of its AI conversation.
+
+#### History across Macs
+
+Open **Settings → History → Saved history** and turn on **Sync history** on each Mac using the same iCloud Drive account. While offline, AI Face continues recording and shows the last verified copies of records from other Macs. Use **Sync now** to request another check. With multiple devices, choose **All devices**, **This Mac** or an individual Mac. Dates use the viewing Mac’s time zone.
+
+On first enable, choose whether to import existing records. If you manually copied the same history to more than one Mac, use **Import existing** on one and **New records only** on the others. Turning sync off keeps saved local and cloud copies. Deleting this Mac’s history propagates when sync is enabled again. History sync copies expression records, including timestamps and who selected the expression, plus a generated device ID and the Mac’s network name, which labels the device in History. These are stored in your iCloud Drive. Conversation text stays out of history.
+
+The sync code stores date-based JSONL files and a versioned, checksummed manifest for each Mac. It replaces its cache of another Mac only after verifying a complete generation. Missing files and failed downloads preserve the last verified copy.
 
 ### AI connections
 
@@ -118,9 +138,9 @@ Mail needs 15-20 seconds to list an inbox, so AI Face keeps the last 60 days' li
 
 The AIs you allow can read the Messages history on this Mac (iMessage, SMS and RCS): list recent chats, read one chat and search the texts. Set it up in **Settings → AI → Messages → ⋯**.
 
-- **Full Disk Access.** macOS keeps the Messages history behind Full Disk Access, and no app can ask for it. Click **Open System Settings** (shown while access is missing), turn on **AI Face** under **Privacy & Security → Full Disk Access**, and come back: AI Face checks again. If AI Face is not in the list, add it with **+** from Applications. Updates built on this Mac with the same signing identity keep the permission; if Messages says there is no access after an update or reinstall, turn AI Face off and on again in that list.
-- **What Full Disk Access covers.** It applies to AI Face **and every process it starts**: its Python server, the update builds and the Listener helper. They could read every file Full Disk Access protects (Mail, Safari and other apps' data), not only Messages. AI Face itself opens only the Messages history, read only, but give the permission only if you trust this build, and keep updates on the Stable channel. Turning it off in System Settings stops all Messages access at once.
-- **Contacts (optional).** **Contacts → Allow…** lets AI Face turn numbers into names. Only names reach the AIs; phone numbers and email addresses never do, also inside message text (`[전화번호]`, `[이메일]`; dates, times and amounts such as `2026-12-05` or `1500000원` stay). Without Contacts, or for someone not in it, a person shows as `모르는 번호 (…1234)` (the last four digits) or `모르는 이메일 (…@domain)`. All numbers and addresses on one contact card count as one person; different people with the same name show as `Name (2)`. If you denied it once, the button opens System Settings → Privacy & Security → Contacts.
+- **Full Disk Access.** macOS keeps the Messages history behind Full Disk Access, and no app can ask for it. Click **Open System Settings** (shown while access is missing), turn on **AI Face** under **Privacy & Security → Full Disk Access**, and come back: AI Face checks again. If AI Face is not in the list, add it with **+** from Applications. After an update or reinstall, if Messages reports that access is missing, check the AI Face entry in System Settings and turn it off and on again if needed.
+- **What Full Disk Access covers.** It applies to AI Face **and every process it starts**: its Python server, the update builds and the Listener helper. They could read every file Full Disk Access protects (Mail, Safari and other apps' data), not only Messages. The Messages integration opens Messages history read-only. Grant Full Disk Access only to a build you trust. Turning it off in System Settings stops all Messages access at once.
+- **Contacts (optional).** **Contacts → Allow…** lets AI Face turn numbers into names. Contact names replace known handles. AI Face masks phone numbers and email addresses it recognizes inside text, while preserving common date, time and amount formats. Without Contacts, or for someone not in it, a person shows as `모르는 번호 (…1234)` (the last four digits) or `모르는 이메일 (…@domain)`. All numbers and addresses on one contact card count as one person; different people with the same name show as `Name (2)`. If you denied it once, the button opens System Settings → Privacy & Security → Contacts.
 - **Read only.** The AIs cannot send, delete or change messages, and reading never marks anything as read. Attachments show only their name and type and are never opened. Reactions are left out; group changes and unsent messages are shown as short notes, and edited messages are marked [edited].
 - **Which AIs.** **AI access** turns Messages off for every AI at once and keeps the choices below it. **Can read** picks the AIs (Claude only by default). After a change, quit that AI app (⌘Q) and open it again; AIs that may not read never see the Messages tools.
 - **Hide a chat.** **Recent chats** lists up to 30 chats of the last 60 days; untick **Read** to hide one. A hidden chat is left out of the list, of reading and of search, as if it did not exist. **Include group chats** (on by default) hides or shows all group chats.
@@ -150,9 +170,9 @@ Tools are `folders_list`, `folder_files`, `folder_search` and `folder_read`. Fil
 **Transcribe** in the menu bar panel writes down a meeting, a call or a talk: what this Mac plays (every app: Zoom, Meet in a browser, FaceTime, a video) and what your microphone hears. It keeps text only. The sound lives in memory until its line is written and is then dropped; no audio file is made.
 
 - **Set up once.** The first **Start transcribing…** offers **Set Up…**, which opens Terminal: it installs whisper.cpp with Homebrew and downloads the Whisper large-v3-turbo model (about 550 MB) and a small voice detector into `~/Library/Application Support/AI Face/Listener/models`. Speech is turned into text on this Mac only.
-- **Start.** Give an optional title and the language (**Automatic** decides per line; pick **Korean** or **English** when you know it), and tick **Everyone in the conversation agreed**: Start stays off until then, and the Listener does not start without it. The time is written at the top of the transcript. In California every person in a conversation must agree before it is recorded or listened to, also when only text is kept; if someone joins later, stop until they agree too. Everything the Mac plays is written (videos, notifications too), and the microphone hears people near you.
+- **Start.** Give an optional title and the language (**Automatic** decides per line; pick **Korean** or **English** when you know it), and tick **Everyone in the conversation agreed**: Start stays off until then, and the Listener does not start without it. The time is written at the top of the transcript. If someone joins later, stop and get their agreement before resuming. Everything the Mac plays is written (videos, notifications too), and the microphone hears people near you.
 - **While it runs** the menu bar face has a red dot, macOS shows its orange microphone dot, and the panel shows minutes and lines. **Stop transcribing** closes both inputs at once and then writes the lines still waiting (at most 3 minutes).
-- **Where.** `~/Meetings/<date>_<time>_<title>/transcript.md` in your home folder (change it in **Settings → AI → Transcribe → ⋯**): not in Documents, which iCloud may sync, so transcripts stay on this Mac.
+- **Where.** `~/Meetings/<date>_<time>_<title>/transcript.md` in your home folder by default. Change or open it in **Settings → AI → Transcribe → ⋯**. If you choose a synced folder, its sync provider handles the saved Markdown.
 - **AI access.** **Settings → AI → Transcribe** has the same switch as Calendar, Mail and Shared folders: on, the AIs you allow under **⋯ → Can read** (Claude by default) can list, search and read saved transcripts with `transcripts_list`, `transcript_search` and `transcript_read`; off, no AI can. Read only: AIs never start, stop or change transcription. Hidden and secret files are never shown, paths never leave the transcript folder, and each read is logged (who, when, which transcript; never the text) in `transcript-access.jsonl`. Restart the AI app after a change.
 - **What a line looks like.** `[00:12:05] **Them:** …` for what the Mac played, `**Me:**` for the microphone. **⚑** marks a line with a number (check it: a misheard number reads as well as a right one); **(?)** follows a word Whisper was unsure of. With speakers instead of headphones the microphone hears the other side too; such lines are kept and marked **Me (echo?)**. If Whisper fails or falls more than 10 minutes of speech behind, the line says **not transcribed** with its length, so you know what is missing.
 - **Names and terms.** Put names and terms Whisper should spell right, one per line, in `~/Library/Application Support/AI Face/Listener/glossary.txt`. It helps but does not force a spelling.
@@ -169,13 +189,13 @@ A round GC9A01 module with a CST816 touch chip (S/T/D) adds swipes: swipe left o
 
 Compilation requires Arduino IDE 2 or `arduino-cli`, the ESP32 board package and Adafruit GFX / GC9A01A libraries. Desktop downloads do not include these external tools or precompiled firmware. Close AI Face before uploading directly through Arduino IDE to release its serial connection.
 
-**Streaming test** (Appearance → Board → Details… → Streaming **Test…**) shows pictures drawn on the Mac live on the board: move the mouse over the round pad for an arrow and trail, drag to draw. The number at the bottom is what the board really receives (frames per second, KB/s). Only changed 16×16 tiles go over USB, as raw RGB565 or color runs. Stop streaming, closing the window, a swipe, or a few seconds without data returns the board to its previous screen; faces chosen meanwhile show in the menu bar at once and on the board when it is back on the face. Needs a firmware update once. Other apps can stream too, one at a time; see [STREAMING_API.md](STREAMING_API.md). The test window always takes the board from them, and AI Face waits with updates while anything streams.
+**Streaming test** (Appearance → Board → Details… → Streaming **Test…**) shows pictures drawn on the Mac live on the board: move the mouse over the round pad for an arrow and trail, drag to draw. The number at the bottom is what the board really receives (frames per second, KB/s). The test can send changed 16×16 tiles as RGB565 or color runs, or use JPEG on compatible firmware for busier frames. Stop streaming, closing the window, a swipe, or a few seconds without data returns the board to its previous screen; faces chosen meanwhile show in the menu bar at once and on the board when it is back on the face. Needs a firmware update once. Other apps can stream too, one at a time; see [STREAMING_API.md](STREAMING_API.md). The test window always takes the board from them, and The updater can prepare a build while the board streams and waits to replace the app until streaming ends.
 
-**Screen** mode (top of the Streaming test window) puts a pink ring on the screen whose inside starts at 240×240 real screen pixels; whatever is visible inside it (windows, video, the mouse arrow) streams to the board. Drag the ring's edge to move it; clicks inside go through to the window below. **Follow the mouse** makes the ring follow the pointer. **Size** (or scrolling on the ring) resizes it from 120 to 960 screen pixels: smaller magnifies like a loupe (up to ×2), bigger shrinks a wider area; 240 is 1:1. Uses ScreenCaptureKit and needs the Screen Recording permission once (System Settings → Privacy & Security → Screen & System Audio Recording, then reopen AI Face); the ring itself is left out of the picture. Busy content (video) means more USB data and fewer frames per second.
+**Screen** mode (top of the Streaming test window) puts a pink ring on the screen whose inside starts at 240×240 real screen pixels; whatever is visible inside it (windows, video, the mouse arrow) streams to the board. Drag the ring's edge to move it; clicks inside go through to the window below. **Follow the mouse** makes the ring follow the pointer. **Size** (or scrolling on the ring) resizes it from 120 to 960 screen pixels: smaller magnifies like a loupe (up to ×2), bigger shrinks a wider area; 240 is 1:1. Uses ScreenCaptureKit and needs the Screen Recording permission once (System Settings → Privacy & Security → Screen & System Audio Recording, then reopen AI Face); the ring itself is left out of the picture. The achieved frame rate depends on the content, hardware and streaming format.
 
 #### Local video
 
-**Video** in the menu bar panel: 🎞 chooses an MP4 or MOV file and starts it on the board; ⏯ pauses and resumes, ■ stops, the speaker turns the sound on (it plays on the Mac; muted at first). **Fit** shows the whole picture inside the circle, **Fill** fills the circle and crops the sides. Phone videos turn upright by their rotation tag. The panel can close: the video keeps playing while you use other apps. Stop, the end of the file, a swipe on the board or unplugging it returns the board to the screen it showed before; a pause can last as long as you like. Choosing another file replaces the current one.
+Click **Video** (film icon) in the menu bar panel. On Stable, choose an MP4 or MOV file. On Beta, choose **Local File…** in the video dialog. The file starts on the board. ⏯ pauses and resumes, ■ stops, the speaker turns the sound on (it plays on the Mac; muted at first). **Fit** shows the whole picture inside the circle, **Fill** fills the circle and crops the sides. Phone videos turn upright by their rotation tag. The panel can close: the video keeps playing while you use other apps. Stop, the end of the file, a swipe on the board or unplugging it returns the board to the screen it showed before; a pause can last as long as you like. Choosing another file replaces the current one.
 
 - **Formats.** What macOS itself plays in MP4/MOV: H.264, HEVC (`hvc1`), ProRes, MPEG-4 Part 2, Motion JPEG, AV1 (on Macs with an AV1 decoder; checked on Apple M-series with one). Not: HEVC tagged `hev1`, VP9, MKV/WebM files; the panel says "macOS cannot play this video's format." Convert with e.g. `ffmpeg -i in.mkv -c:v libx264 -pix_fmt yuv420p out.mp4`. HDR (HLG/PQ) plays with SDR colors.
 - **Frame rate.** Up to 30 fps on the board (a 60 fps file shows every second frame; 24 fps stays 24). A 4K HEVC file can drop to ~23 fps on the Mac side; 1080p or smaller is smoothest.
@@ -184,20 +204,22 @@ Compilation requires Arduino IDE 2 or `arduino-cli`, the ESP32 board package and
 
 #### YouTube video
 
-Use the same 🎞 button, then paste the YouTube address or select **Paste Link** and choose **Play**. The address wraps in the field. AI Face plays recorded videos and joins public livestreams near the live edge when YouTube provides an HLS stream. Playback sends video to the board without sound and uses `yt-dlp`, `ffmpeg` and a supported JavaScript runtime such as Deno.
+**Requires Beta.** Install the optional tools with `brew install yt-dlp ffmpeg deno` if you use Homebrew. AI Face also accepts a supported Node runtime instead of Deno. It looks in standard Homebrew locations, `~/.local/bin` and its PATH.
+
+Click **Video**, paste a link to one public YouTube video or select **Paste Link**, then choose **Play**. The field wraps long addresses. Recorded videos play as frames arrive. Public livestreams that offer HLS join near the live edge. The panel offers Pause, Resume, Stop, Fit and Fill. YouTube playback sends pictures only. It needs internet access and depends on which media YouTube makes available. Links that require sign-in or have inaccessible streams may fail. Use media you have permission to play.
 
 #### Board as a monitor
 
-The screen button under 🎞 in the menu bar panel adds a 240×240 monitor called **AI Face board** to macOS; what macOS shows on it goes to the board, the mouse arrow included. With monitor mode running, choose **Arrange…** in the panel and pick the left, right, top or bottom edge of your main display. You can also choose **Displays Settings…** from that menu and drag the small square in macOS **Arrange** for precise placement. Then drag a window there or move the pointer across that edge. AI Face creates the display after it gets the board stream and removes it when monitor mode ends.
+**Requires Beta.** The display button in the menu bar panel adds a 240×240 monitor called **AI Face board** to macOS; what macOS shows on it goes to the board, the mouse arrow included. With monitor mode running, choose **Arrange…** in the panel and pick the left, right, top or bottom edge of your main display. You can also choose **Displays Settings…** from that menu and drag the small square in macOS **Arrange** for precise placement. Then drag a window there or move the pointer across that edge. AI Face creates the display after it gets the board stream and removes it when monitor mode ends.
 
 - One point is one board pixel, so a window's title bar alone takes about an eighth of the height: small widgets, a clock, a picture or a status window fit best. The board is round: the corners do not show.
 - ⏸ freezes the board on the current picture (the monitor stays); ■ or the button again removes the monitor, and macOS moves its windows back to your other screens. A swipe on the board, unplugging it, a video or the Streaming test window end it the same way.
 - With **Displays have separate Spaces** on (System Settings → Desktop & Dock → Mission Control) the monitor gets its own menu bar across the top of the circle; with it off, the menu bar stays on your main screen. The Dock can move there when the pointer rests at the monitor's bottom edge.
-- Needs the Screen Recording permission (the same as Screen mode). It uses macOS's private virtual display interface (as BetterDisplay and DeskPad do), checked on macOS 27.2; a later macOS may change it, and the panel then says it could not make the monitor.
+- Needs the Screen Recording permission (the same as Screen mode). It uses a private macOS virtual display interface. Availability can vary with macOS version. The panel reports when it cannot create the display.
 
 The current protocol is FACE8; older firmware needs an update before connecting. Use the default partition scheme containing SPIFFS for photo storage. `ESP32_FQBN` can override board configuration. The app retains timer state across board restarts.
 
-See the [English expression preview](faces-en.png). `tools/make_preview.py` regenerates the preview sheets; the Korean preview and UI translations are retained as localization resources.
+See the [English expression preview](faces-en.png) and [Korean expression preview](faces-ko.png). `tools/make_preview.py` regenerates the preview sheets; the Korean preview and UI translations are retained as localization resources.
 
 ## Settings previews
 

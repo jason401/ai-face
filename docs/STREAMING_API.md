@@ -5,8 +5,8 @@ a menu bar app, a status card from an AI app, a video. The app draws 240×240 pi
 sends them to AI Face, which forwards only the changed parts over USB, or sends JPEG
 pictures, which go to the board as they are. One app streams at a time. A working client: [`tools/stream_example.py`](../tools/stream_example.py).
 
-API version 2 (`"api": 2` in `/stream/info`). Needs a board with the streaming firmware
-(Settings → Board → Details → update the firmware once). Version 2 adds JPEG pictures
+API version 2 (`"api": 2` in `/stream/info`). Update the board once in
+**Settings → Appearance → Board → Details… → Update firmware**. Version 2 adds JPEG pictures
 (see [JPEG pictures](#jpeg-pictures)); everything from version 1 works as before.
 
 ## Connecting
@@ -31,7 +31,7 @@ port and the token from
 1. **Check**: `GET /stream/info` (no token). Is a board connected (`board`), does its
    firmware stream (`supported`: `true`, `false` or `null` = not asked yet), is someone else
    streaming (`busy_by`)?
-2. **Start**: `POST /stream/start` with `{"app": "Cats in Menubar", "lease": 5}`. You get a
+2. **Start**: `POST /stream/start` with `{"app": "Example stream", "lease": 5}`. You get a
    `session`. If another app is streaming you get 409 with `busy_by`; try again later.
 3. **Send pictures**: `POST /stream/frame` with the picture as the body and
    `X-Stream-Session: <session>`: raw pixels, or a JPEG with `Content-Type: image/jpeg`.
@@ -88,7 +88,7 @@ token or host; 409 another app streams (`busy_by`); 503 AI Face is installing an
 - Speed: only the changed 16×16 tiles go over USB, as raw pixels or color runs, whichever
   is smaller. Small changes (a moving sprite, a counter, text) run at the rate you send;
   pictures that change everywhere (video) are limited by USB and the board to a few frames
-  per second. The Streaming test window (Settings → Board → Details) shows the real rate.
+  per second. The Streaming test window (**Settings → Appearance → Board → Details…**) shows the real rate.
 - ffmpeg writes this format directly:
   `ffmpeg -re -i in.mp4 -vf "scale=240:240:force_original_aspect_ratio=increase,crop=240:240" -pix_fmt rgb565le -f rawvideo - | python3 tools/stream_example.py --raw`
 
@@ -128,28 +128,19 @@ You may mix both in one stream, picture by picture.
   `-pix_fmt yuvj420p` matters: for RGB input (pictures, screen captures) ffmpeg otherwise
   writes 4:4:4. Raise `-q:v` (lower quality) when pictures come out larger than 32768 bytes
   (the example skips those and says so once).
-- A YouTube video, with [yt-dlp](https://github.com/yt-dlp/yt-dlp) giving ffmpeg the video's
-  address (`-f 'best[height<=480]'`: one file with picture and sound, so `-g` prints one
-  address). Downloading this way is a gray area under YouTube's terms of service: use it only
-  for videos you may watch like this.
-  ```
-  ffmpeg -re -i "$(yt-dlp -g -f 'best[height<=480]' 'https://www.youtube.com/watch?v=…')" \
-         -vf "fps=30,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \
-         -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
-  ```
+## Built-in playback
 
-### YouTube from the menu bar
+For local files, supported public YouTube videos and virtual monitor setup, see
+the [user guide](USER_GUIDE.md#local-video).
 
-Install the playback tools with `brew install yt-dlp ffmpeg deno`, then click the Video
-button and paste a link to one recorded video. Choose **Local File…** in the same dialog to
-play an MP4 or MOV file. AI Face looks for the tools in the standard
-Homebrew locations, in `~/.local/bin`, or on its PATH. A supported Node runtime can be used
-in place of Deno.
+To try the command-line MJPEG client with a public YouTube recording you have permission
+to play, use [yt-dlp](https://github.com/yt-dlp/yt-dlp) to resolve a single media URL.
 
-The Mac resolves the link with yt-dlp, decodes the picture with FFmpeg, and sends it through
-the same board session as local video. Playback starts as the frames arrive. The video preview,
-Pause/Resume, Stop, and Fit/Fill work from the menu bar. This source plays without sound.
-It relays the media frames as received. Sponsorships recorded into the video remain in the picture.
+```sh
+ffmpeg -re -i "$(yt-dlp -g -f 'best[height<=480]' 'https://www.youtube.com/watch?v=VIDEO_ID')" \
+  -vf "fps=30,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \
+  -pix_fmt yuvj420p -c:v mjpeg -q:v 5 -f image2pipe - | python3 tools/stream_example.py --mjpeg
+```
 
 ## Who gets the board
 
@@ -162,12 +153,13 @@ It relays the media frames as received. Sponsorships recorded into the video rem
   (`app/macos/VideoStream.swift`): a paused video keeps its last frame on the board with
   `/stream/keepalive`, Stop gives the board back, and the Streaming test window takes over
   from it like from any app (the video then ends; Play starts a new session).
+- The built-in virtual monitor uses a board session. Stopping monitor mode releases the stream and removes its macOS display. See [Board as a monitor](USER_GUIDE.md#board-as-a-monitor).
 - Faces an AI sets while an app streams show in the menu bar at once and on the board when
   it is back on the face screen.
-- AI Face does not install an update while an app streams.
+- AI Face can prepare an update while streaming. It waits to replace and restart the app until streaming ends.
 
-## Planned
+## Scope
 
-- A token per app that only allows streaming, given after the user approves the app in AI
-  Face (today the token in `controller.json` allows everything).
-- Touch positions from the board, for apps that react to taps.
+Stream sessions assign use of one board. Every authenticated streaming request uses
+the same runtime token issued to the local AI Face app. There is no per-app streaming token.
+The HTTP API does not expose board touch events. See [streaming design and measurements](STREAMING_V3.md).

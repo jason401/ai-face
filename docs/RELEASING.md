@@ -1,19 +1,16 @@
 # Release maintenance
 
-Releases are **source installation packages**, like AI Illuminati's: the ZIP holds the tagged source and `Install AI Face.command`, which clones that tag, creates or reuses the user's own **AI Face Local Signing** identity (`tools/setup_signing.sh`), prepares the app's private stable checkout (`tools/prepare_update_source.py`), builds and installs (`tools/first_install.py`). Because each Mac signs with its own identity, the in-app updater (stable branch, Update now) works on every installation. No signing key is ever distributed.
+GitHub Releases distribute a source installation ZIP. The installer downloads the tagged source, creates or reuses the user’s **AI Face Local Signing** identity, prepares an update checkout and builds on that Mac. The in-app updater follows **Stable** by default and **Beta** when selected. The release ZIP and in-app update channel are separate delivery paths.
 
-Steps:
+## Prepare and verify a release
 
-1. Set the version in `tools/build_app.sh` (`CFBundleShortVersionString`) and `RELEASE_TAG` in `Install AI Face.command`; update README download links.
-2. Run the unit tests and the firmware simulator on a clean commit; push `main` (and `stable` when it is the shipped version).
-3. Tag that commit (`git tag vX.Y.Z && git push origin vX.Y.Z`).
-4. `zsh tools/package_release.sh vX.Y.Z` writes `release-artifacts/AI-Face-X.Y.Z-source.zip` (git archive of the tag: no `.git`, ignored or locally excluded files) and `SHA256SUMS.txt`, after checking the tag's installer and version and scanning for secrets.
-5. Publish the release with those two files. Mark it as a source installation; state that signing is local, not Apple notarized, and what was actually tested (fixture tests vs a real fresh Mac).
+1. Choose the candidate commit. Set `CFBundleShortVersionString` in `tools/build_app.sh` and `RELEASE_TAG` in `Install AI Face.command` to the release version and tag. Update the version-specific download text in [README](../README.md) and the [install guide](INSTALL_RELEASE.md). Use [the release template](RELEASE_TEMPLATE.md) to prepare the release description.
+2. Run the unit tests, firmware simulator and staged signed build for that candidate. Record the actual host architectures and macOS versions used. Verify fresh source installation and migration from the previous installation where available.
+3. Verify user-visible features you plan to list. Use a generated clip for physical LCD playback. Check local and public YouTube playback separately, including a live HLS stream if listed. Check virtual display creation, arrangement and removal. For Transcribe and Messages, distinguish fixture coverage from microphone/system audio capture and Full Disk Access tests on a real Mac.
+4. Push the verified source to `main`. Publish that candidate to the Stable channel through the project’s release workflow when authorized. Create the matching version tag and package it with `zsh tools/package_release.sh vX.Y.Z`.
+5. Verify the ZIP and `SHA256SUMS.txt`. The ZIP comes from the Git tag. Inspect the actual archive for signing material, controller settings, logs, local paths, backups, or personal data. Use generated or fixture assets and check labels and metadata. Leave optional app dependencies outside the archive.
+6. Publish the GitHub release using the source ZIP and checksums. State what was verified on this candidate and any remaining limits. Confirm that the release page points to the intended tag and assets and that the README’s channel labels match the published branches.
 
-`tools/first_install.py`: no app → install; an app signed by another identity (the old 2.1.0 download) → quit, move to the Trash, install; an app signed with this Mac's identity → left alone (it changes only through its own updates).
+The installer installs a first copy or replaces a copy signed elsewhere. It leaves an app signed on the same Mac alone so that the app can update itself. Keep the signing key in the local login keychain.
 
-After an authorized Git privacy-history rewrite, existing developer and updater clones cannot simply pull the new history. Back up local work, verify the rewritten remote, and align those clones deliberately. An already-installed app may still reference an old source commit; preserve a local-only ancestry bridge when migrating its source updater, or migrate through the signed transactional installer. Never push the original private history back to the public remote.
-
-Only tracked project files belong in the ZIP. Never package `.git`, personal support data, photos, logs, signing private keys, local privacy backups or development memos. Optional external firmware libraries/core are not bundled. A future compiled firmware release needs its own exact-version SDK/license inventory.
-
-The packaging script does not install Python, enable Calendar/Mail/keep-awake, flash firmware, or alter login items. Those remain optional user-controlled features.
+Archives contain tagged project files. The source package includes the app and firmware source and excludes compiled firmware. A firmware binary release needs an inventory of its exact SDK, Arduino core and libraries, along with their required notices and source.
