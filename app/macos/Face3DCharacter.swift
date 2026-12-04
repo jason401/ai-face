@@ -16,7 +16,14 @@ enum Face3DLook: String, CaseIterable {
     }
 
     /// How large the head is drawn, leaving room for the ring (and the monkey's ears).
-    var scale: Float { self == .youngil ? 0.66 : vrm != nil ? 0.8 : 0.78 }
+    var scale: Float {
+        switch self {
+        case .round: 0.78
+        case .youngil: 0.66
+        case .sol: 0.82
+        case .vroid, .seed: 0.8
+        }
+    }
     var drop: Float { self == .youngil ? 6 : vrm != nil ? 2 : 8 }
     var vrm: VRMCharacter? { VRMCharacter.of(self) }
 
