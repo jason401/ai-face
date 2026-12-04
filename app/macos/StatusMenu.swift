@@ -160,6 +160,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
                     if let id = mood["id"] as? String { map[id] = mood }
                 }
                 self.moods = map
+                Face3D.moods = map
                 self.moodList = list
                 self.icons = [:]
                 self.loadRecent()
@@ -311,6 +312,9 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         lastChange = change
         name = (v["name"] as? String) ?? ""
         board = (v["board"] as? Bool) ?? false
+        Face3D.view = view
+        Face3D.emotion = pendingEmotion
+        Face3D.keepUp(board: board, now: now)
         item.button?.toolTip = "AI Face · \(name) · \(ownerName(view.owner))"
     }
 
@@ -414,7 +418,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         m.videoPreview.update(video.previewImage)
         m.set(\.videoName, video.displayName)
         m.set(\.videoActive, state.active)
-        m.set(\.videoMonitor, video.isMonitor)
+        m.set(\.videoFace3D, video.isFace3D)
         m.set(\.videoMuted, video.muted)
         m.set(\.videoFill, video.scaleMode == .fill)
         var line = "", error = "", canPlay = false, canPause = false
@@ -426,18 +430,18 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             canPlay = video.startPaused
             canPause = !video.startPaused
         case .playing:
-            line = video.previewImage == nil ? L("Starting…") : video.isMonitor ? L("Showing") : L("Playing")
+            line = video.previewImage == nil ? L("Starting…") : video.isFace3D ? L("Showing") : L("Playing")
             canPause = true
         case .paused:
             line = L("Paused")
             canPlay = true
         case .finished(let url, let end):
-            canPlay = url != nil
+            canPlay = url != nil && url != VideoStreamController.face3dURL   // the 3D face has its own button
             switch end {
             case .stopped, .ended:
                 break
             case .boardLeft:
-                error = video.isMonitor ? L("The board stopped showing the monitor.")
+                error = video.isFace3D ? L("The board stopped showing the 3D face.")
                     : L("Video playback on the board was interrupted.")
             case .busy(let app):
                 error = (video.message ?? String(format: L("%@ is streaming to the board."), app))
@@ -668,6 +672,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     // MARK: - Panel buttons
 
     func panelMode(_ mode: String) {
+        Face3D.wanted = false   // another screen picked: the 3D face stays off
         VideoStreamController.shared.stopForModeChange { [weak self] done in
             API.shared.call("mode", ["mode": mode]) { ok, reply in
                 done()
@@ -786,6 +791,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     }
 
     func panelVideoStop() {
+        if VideoStreamController.shared.isFace3D { Face3D.turnOff() }
         VideoStreamController.shared.stop()
         syncPanel(Date.timeIntervalSinceReferenceDate)
     }
@@ -800,32 +806,22 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         syncPanel(Date.timeIntervalSinceReferenceDate)
     }
 
-    /// The board as a monitor, on or off (VirtualMonitor.swift); it replaces a video that plays.
-    func panelMonitor() {
+    /// The 3D face on the board, on or off (Face3D.swift); it replaces a video that plays.
+    func panelFace3D() {
         let video = VideoStreamController.shared
-        if video.isMonitor && video.state.active {
-            video.stop()
+        if video.isFace3D && video.state.active {
+            Face3D.turnOff()
+        } else if Face3D.supported {
+            Face3D.turnOn()
         } else {
-            video.play(VideoStreamController.monitorURL)
+            panel.hide()
+            let alert = NSAlert()
+            alert.messageText = L("3D face")
+            alert.informativeText = L("The 3D face needs macOS 15 or later.")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
         syncPanel(Date.timeIntervalSinceReferenceDate)
-    }
-
-    func panelArrangeMonitor(_ placement: VirtualMonitor.Placement) {
-        guard let message = VirtualMonitor.arrange(placement) else { return }
-        panel.hide()
-        let alert = NSAlert()
-        alert.messageText = L("Arrange the AI Face board")
-        alert.informativeText = message
-        alert.addButton(withTitle: L("Displays Settings…"))
-        alert.addButton(withTitle: L("Close"))
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { VirtualMonitor.openDisplaySettings() }
-    }
-
-    func panelDisplaySettings() {
-        panel.hide()
-        VirtualMonitor.openDisplaySettings()
     }
 
     func panelInstall() {

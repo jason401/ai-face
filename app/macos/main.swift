@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fail(L("The bundled AI Face server is missing. Rebuild the app."))
             return
         }
-        VirtualMonitor.install()
+        Face3D.install()
         let face = StatusController()
         face.openSettings = { [weak self] in self?.settings.show() }
         status = face

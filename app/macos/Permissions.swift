@@ -144,10 +144,7 @@ enum Permission: CaseIterable {
     /// Each feature of AI Face that needs it, and what for.
     var features: [(name: String, use: String)] {
         switch self {
-        case .screen: return [
-            (L("Screen"), L("show the part of the screen around the pointer on the board")),
-            (L("Virtual monitor"), L("send the board's own monitor to the board")),
-        ]
+        case .screen: return [(L("Screen"), L("show the part of the screen around the pointer on the board"))]
         case .systemAudio: return [(L("Transcribe"), L("write down what this Mac plays"))]
         case .microphone: return [(L("Transcribe"), L("write down what you say"))]
         case .calendar: return [(L("AI access") + " › " + L("Calendar"), L("let the AIs you allow see and plan your schedule"))]

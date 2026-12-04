@@ -800,21 +800,21 @@ do {
     check(rig.transport.requests("stream/stats").isEmpty, "stats read without AIFACE_VIDEO_STATS")
 }
 
-// The board as a monitor: the default factory takes customSource's source for its link, and the
+// The 3D face: the default factory takes customSource's source for its link, and the
 // controller tells it apart from a YouTube link.
 do {
     let box = SourceBox()
-    VideoStreamController.customSource = { $0 == VideoStreamController.monitorURL ? box.make() : nil }
+    VideoStreamController.customSource = { $0 == VideoStreamController.face3dURL ? box.make() : nil }
     defer { VideoStreamController.customSource = nil }
     let transport = FakeTransport()
     let controller = VideoStreamController(transport: transport, tick: 0.02)
-    controller.play(VideoStreamController.monitorURL)
-    spin(until: { controller.state == .playing(VideoStreamController.monitorURL) }, "monitor start")
-    check(box.sources.count == 1 && controller.isMonitor && !controller.isYouTube, "the monitor is not its own source")
+    controller.play(VideoStreamController.face3dURL)
+    spin(until: { controller.state == .playing(VideoStreamController.face3dURL) }, "3D face start")
+    check(box.sources.count == 1 && controller.isFace3D && !controller.isYouTube, "the 3D face is not its own source")
     controller.stop()
-    spin(until: { transport.requests("stream/stop").count == 1 }, "monitor stop")
-    check(box.sources[0].stopped, "the monitor source was not stopped")
-    check(!controller.state.active, "the monitor still active")
+    spin(until: { transport.requests("stream/stop").count == 1 }, "3D face stop")
+    check(box.sources[0].stopped, "the 3D face source was not stopped")
+    check(!controller.state.active, "the 3D face still active")
 }
 
 print("video stream: OK")

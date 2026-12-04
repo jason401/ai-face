@@ -106,15 +106,15 @@ final class VideoStreamController {
     static let app = "AI Face Video"   // not stream.USER_APP: that name belongs to the Streaming test window
     static let lease: Double = 5       // the board comes back this long after the app stops answering
     static let maxResends = 2          // a held frame lost or refused while paused goes again this often
-    /// The board as a monitor (VirtualMonitor.swift): played like a video, with the source below.
-    static let monitorURL = URL(string: "aiface-monitor:board")!
+    /// The 3D face (Face3D.swift): played like a video, with the source below.
+    static let face3dURL = URL(string: "aiface-face3d:board")!
     /// Sources for links that are neither files nor YouTube; set once at launch.
     static var customSource: ((URL) -> VideoFrameSource?)?
 
     var onStateChange: ((VideoStreamState) -> Void)?
     private(set) var state: VideoStreamState = .idle
-    var isYouTube: Bool { state.url.map { !$0.isFileURL && $0 != VideoStreamController.monitorURL } ?? false }
-    var isMonitor: Bool { state.url == VideoStreamController.monitorURL }
+    var isYouTube: Bool { state.url.map { !$0.isFileURL && $0 != VideoStreamController.face3dURL } ?? false }
+    var isFace3D: Bool { state.url == VideoStreamController.face3dURL }
     var displayName: String {
         title ?? (isYouTube ? "YouTube" : state.url?.lastPathComponent ?? "")
     }

@@ -11,10 +11,9 @@ for SOURCE in app/macos/*.swift; do
   SOURCES+=("$SOURCE")
 done
 xcrun clang -target "$(uname -m)-apple-macos13.0" -fobjc-arc -c app/macos/MessagesArchive.m -o "$WORK/MessagesArchive.o"
-xcrun clang -target "$(uname -m)-apple-macos13.0" -fobjc-arc -c app/macos/VirtualDisplay.m -o "$WORK/VirtualDisplay.o"
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -module-cache-path "$WORK/cache" \
-  -import-objc-header app/macos/Bridge.h "$WORK/MessagesArchive.o" "$WORK/VirtualDisplay.o" \
-  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage \
+  -import-objc-header app/macos/Bridge.h "$WORK/MessagesArchive.o" \
+  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage -framework Metal -framework RealityKit \
   -o "$WORK/render" "${SOURCES[@]}" tools/tests/render_settings.swift
 # Localizable.strings next to the binary, so L() finds them as in the app bundle.
 cp -R app/macos/Resources/*.lproj "$WORK/"

@@ -51,8 +51,8 @@ expect(Permission.allCases.allSatisfy { p in
     !p.features.isEmpty && p.features.allSatisfy { p.info.contains("• \($0.name) — \($0.use)") }
         && p.info.hasPrefix(p.allows) && p.info.contains(p.place())
 }, "each permission's info says what it allows, the features that use it, and where to turn it off")
-expect(Permission.screen.features.map(\.name) == [L("Screen"), L("Virtual monitor")]
+expect(Permission.screen.features.map(\.name) == [L("Screen")]
        && Permission.screen.info.contains(L("After a change, quit and reopen AI Face.")),
-       "Screen recording lists Screen and the virtual monitor, and says to restart")
+       "Screen recording lists Screen, and says to restart")
 expect(Set(Permission.allCases.map(\.title)).count == Permission.allCases.count, "row titles differ")
 print("permissions checks: OK")

@@ -11,7 +11,7 @@ The round 240×240 display accepts RGB565 tiles and, on supported firmware, full
 
 ## Mac app
 
-The built-in drawing test, Screen mode, video player and virtual monitor use the same board streaming service. The app prefers JPEG for busy frames when the board advertises it. The server accepts the current frame and the app keeps the newest frame while it waits for an acknowledgment. Live playback can drop late frames instead of building up a queue. Small changes can use raw tiles. The board is shared by one source at a time.
+The built-in drawing test, Screen mode, video player and 3D face use the same board streaming service. The app prefers JPEG for busy frames when the board advertises it. The server accepts the current frame and the app keeps the newest frame while it waits for an acknowledgment. Live playback can drop late frames instead of building up a queue. Small changes can use raw tiles. The board is shared by one source at a time.
 
 See the [user guide](USER_GUIDE.md#optional-board-and-firmware) for modes and controls and the [API](STREAMING_API.md#jpeg-pictures) for frame formatting and fallback.
 
@@ -29,6 +29,6 @@ These runs used a Seeed XIAO ESP32-S3 and GC9A01 240×240 display. Counts and ra
 
 ### Local video
 
-A generated 720p H.264 clip at 30 fps sent **1,860 of 1,860 frames** to the LCD, or **29.94 fps** over 62.13 seconds. The playback benchmark exercised the app’s video controller and stream encoder through the physical board. Rates vary with the source codec, resolution, scene and host. The measurement applies to that local file. YouTube and virtual monitor modes have separate capture and decode paths.
+A generated 720p H.264 clip at 30 fps sent **1,860 of 1,860 frames** to the LCD, or **29.94 fps** over 62.13 seconds. The playback benchmark exercised the app’s video controller and stream encoder through the physical board. Rates vary with the source codec, resolution, scene and host. The measurement applies to that local file. YouTube and the 3D face have separate decode and render paths.
 
 Developer tools are under [tools/stream_bench](../tools/stream_bench). Use generated images or video for benchmarks. Run the firmware benches only on a disposable test setup: some replace the sketch temporarily.

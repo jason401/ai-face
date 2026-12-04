@@ -578,28 +578,13 @@
 "No chats in the last 60 days." = "최근 60일 동안 대화가 없어요.";
 "Group chat" = "그룹 대화";
 "Group chats are off above." = "위에서 그룹 대화가 꺼져 있어요.";
-"Use the board as a monitor" = "보드를 모니터로 쓰기";
-"Stop using the board as a monitor" = "보드 모니터 끄기";
-"Displays Settings…" = "디스플레이 설정…";
-"Place the monitor in System Settings → Displays" = "시스템 설정 → 디스플레이에서 모니터 위치 정하기";
-"Arrange…" = "배치…";
-"Stop" = "끄기";
+"3D face" = "3D 얼굴";
+"Show the 3D face on the board" = "보드에 3D 얼굴 띄우기";
+"Stop the 3D face" = "3D 얼굴 끄기";
+"The board stopped showing the 3D face." = "보드에서 3D 얼굴 표시가 중단됐어요.";
+"The 3D face needs macOS 15 or later." = "3D 얼굴은 macOS 15 이상에서 쓸 수 있어요.";
+"This Mac could not draw the 3D face." = "이 Mac에서 3D 얼굴을 그리지 못했어요.";
 "Showing" = "표시 중";
-"Virtual monitor" = "가상 모니터";
-"AI Face board" = "AI Face 보드";
-"The board stopped showing the monitor." = "보드에서 모니터 표시가 중단됐어요.";
-"This macOS did not make the virtual monitor." = "이 macOS에서 가상 모니터를 만들지 못했어요.";
-"The virtual monitor did not come online." = "가상 모니터가 켜지지 않았어요.";
-"Arrange the AI Face board" = "AI Face 보드 배치";
-"Left of Main Display" = "메인 디스플레이 왼쪽";
-"Right of Main Display" = "메인 디스플레이 오른쪽";
-"Above Main Display" = "메인 디스플레이 위";
-"Below Main Display" = "메인 디스플레이 아래";
-"The board monitor is not online. Keep monitor mode running and try again." = "보드 모니터가 아직 연결되지 않았어요. 모니터 모드를 켜 둔 채 다시 시도해 주세요.";
-"Set the board to Extended Display in Displays Settings before arranging it here." = "디스플레이 설정에서 보드를 확장 디스플레이로 지정한 뒤 배치해 주세요.";
-"There is no room for the board on this edge. Pick another edge or open Displays Settings." = "이쪽은 다른 디스플레이가 차지하고 있어요. 다른 방향을 고르거나 디스플레이 설정을 열어 주세요.";
-"macOS could not move the board monitor. Try arranging it in Displays Settings." = "macOS가 보드 모니터를 옮기지 못했어요. 디스플레이 설정에서 배치해 주세요.";
-"The board monitor is online, but macOS could not capture it." = "보드 모니터가 연결됐지만 macOS가 화면을 캡처하지 못했어요.";
 
 /* Permissions (General) */
 "Permissions" = "권한";
@@ -639,7 +624,6 @@
 "Features" = "쓰는 기능";
 "Turn it on or off in %@." = "%@에서 켜거나 끌 수 있어요.";
 "show the part of the screen around the pointer on the board" = "포인터 주변 화면을 보드에 보여주기";
-"send the board's own monitor to the board" = "보드용 가상 모니터 화면을 보드로 보내기";
 "write down what this Mac plays" = "이 Mac에서 나는 소리를 글로 받아쓰기";
 "write down what you say" = "내가 말하는 걸 글로 받아쓰기";
 "let the AIs you allow see and plan your schedule" = "허용한 AI가 일정을 보고 정리하기";

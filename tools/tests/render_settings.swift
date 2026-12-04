@@ -113,7 +113,7 @@ import SwiftUI
         precondition(building != testFailed && building == UpdateProgress(["stage": "build", "started": NSNumber(value: clock - 72),
             "expected": ["build": NSNumber(value: 150)], "line": "Compiling FacePanel.swift (12/48)",
             "output_at": NSNumber(value: clock - 2)]), "The panel redraws only when the progress changes")
-        func panelView(pinned: Bool, compact: Bool = false, awake: Bool = true, video: Bool = false, monitor: Bool = false,
+        func panelView(pinned: Bool, compact: Bool = false, awake: Bool = true, video: Bool = false, face3D: Bool = false,
                        progress: UpdateProgress? = nil, offer: Bool = true) -> AnyView {
             let panel = FacePanel(store: store)
             let m = panel.model
@@ -130,11 +130,11 @@ import SwiftUI
             m.updateProgress = progress; m.updateOffer = offer; m.updateNext = "a1b2c3d"
             m.face.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
             if video {
-                m.videoName = monitor ? L("Virtual monitor") : "Ocean.mp4"
+                m.videoName = face3D ? L("3D face") : "Ocean.mp4"
                 m.videoActive = true
-                m.videoMonitor = monitor
+                m.videoFace3D = face3D
                 m.videoCanPause = true
-                m.videoLine = monitor ? L("Showing") : L("Playing")
+                m.videoLine = face3D ? L("Showing") : L("Playing")
                 let image = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -173,7 +173,7 @@ import SwiftUI
             ("2ai-shelf", { AnyView(FolderShelfView(store: store, panel: FacePanel(store: store)).padding(12).frame(width: FacePanel.width).background(Color(nsColor: .windowBackgroundColor))) }),
             ("5panel-peek", { panelView(pinned: false) }), ("5panel-noawake", { panelView(pinned: false, awake: false) }), ("6ai-off", { AnyView(AITab(store: noAwakeStore)) }), ("5panel-pinned", { panelView(pinned: true) }), ("5panel-drag", { panelView(pinned: false, compact: true) }),
             ("5panel-video", { panelView(pinned: true, video: true) }),
-            ("5panel-monitor", { panelView(pinned: true, video: true, monitor: true) }),
+            ("5panel-face3d", { panelView(pinned: true, video: true, face3D: true) }),
             ("5panel-updating", { panelView(pinned: true, progress: building, offer: false) }),
             ("5panel-update-failed", { panelView(pinned: true, progress: testFailed) }),
             ("2detail-folders", { aiDetail(.sharedFolders) }),

@@ -567,43 +567,48 @@ func renderFace(side: CGFloat, inset: CGFloat, view v: FaceView, pose p: Pose, f
         }
         NSGraphicsContext.restoreGraphicsState()
         if !isClock && !isFire && !isPhoto { drawExtraEffects(p, now) }
-        // Border ring: the timer, or who chose the face (faces only: the campfire, clock and
-        // photos are not anyone's answer, as on the board).
-        let RW = 12.0   // thin, so the face itself stays the main thing
-        let circle = NSBezierPath(ovalIn: NSRect(x: RW / 2, y: RW / 2, width: 240 - RW, height: 240 - RW))
-        circle.lineWidth = CGFloat(RW)
-        if v.timerEnd > 0 {
-            let left = max(0, v.timerEnd - now), frac = left / max(1, v.timerTotal)
-            let c = v.mono ? PALETTE[0] : PALETTE[max(0, min(7, v.timerColor))]
-            rgb(c[0] / 4, c[1] / 4, c[2] / 4).setStroke()
-            circle.stroke()
-            if left > 0 || fmod(now, 0.8) < 0.4 {   // blink when time is up
-                let arc = NSBezierPath()
-                // Remaining part, ending at 12 o'clock (y is down: angles run clockwise).
-                arc.appendArc(withCenter: pt(120, 120), radius: CGFloat(120 - RW / 2),
-                              startAngle: CGFloat(-90 - 360 * (left > 0 ? frac : 1)), endAngle: -90, clockwise: false)
-                arc.lineWidth = CGFloat(RW)
-                rgb(c[0], c[1], c[2]).setStroke()
-                arc.stroke()
-            }
-        } else if isClock || isFire || isPhoto {
-            // no owner ring
-        } else if v.mono {
-            NSColor.white.setStroke()
-            if let dash = ownerDash(v.owner) { circle.setLineDash(dash, count: dash.count, phase: 0) }
-            circle.stroke()
-        } else {
-            ownerColor(v.owner).setStroke()
-            circle.stroke()
-        }
-        if v.awake {   // keep awake: a small sun on the ring, top right
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 168, y: 2, width: 70, height: 70)).fill()
-            rgb(255, 200, 60).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 180, y: 14, width: 46, height: 46)).fill()
-        }
+        drawFaceRing(v, now: now, owned: !isClock && !isFire && !isPhoto)
         return true
     }
     img.isTemplate = false   // keep the colors
     return img
+}
+
+/// The border ring in 240 space (y down): the timer, or who chose the face when `owned` (the
+/// campfire, clock and photos are not anyone's answer, as on the board), and the keep awake sun.
+/// Shared by the menu bar face and the 3D face (Face3D.swift).
+func drawFaceRing(_ v: FaceView, now: Double, owned: Bool) {
+    let RW = 12.0   // thin, so the face itself stays the main thing
+    let circle = NSBezierPath(ovalIn: NSRect(x: RW / 2, y: RW / 2, width: 240 - RW, height: 240 - RW))
+    circle.lineWidth = CGFloat(RW)
+    if v.timerEnd > 0 {
+        let left = max(0, v.timerEnd - now), frac = left / max(1, v.timerTotal)
+        let c = v.mono ? PALETTE[0] : PALETTE[max(0, min(7, v.timerColor))]
+        rgb(c[0] / 4, c[1] / 4, c[2] / 4).setStroke()
+        circle.stroke()
+        if left > 0 || fmod(now, 0.8) < 0.4 {   // blink when time is up
+            let arc = NSBezierPath()
+            // Remaining part, ending at 12 o'clock (y is down: angles run clockwise).
+            arc.appendArc(withCenter: pt(120, 120), radius: CGFloat(120 - RW / 2),
+                          startAngle: CGFloat(-90 - 360 * (left > 0 ? frac : 1)), endAngle: -90, clockwise: false)
+            arc.lineWidth = CGFloat(RW)
+            rgb(c[0], c[1], c[2]).setStroke()
+            arc.stroke()
+        }
+    } else if !owned {
+        // no owner ring
+    } else if v.mono {
+        NSColor.white.setStroke()
+        if let dash = ownerDash(v.owner) { circle.setLineDash(dash, count: dash.count, phase: 0) }
+        circle.stroke()
+    } else {
+        ownerColor(v.owner).setStroke()
+        circle.stroke()
+    }
+    if v.awake {   // keep awake: a small sun on the ring, top right
+        NSColor.black.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 168, y: 2, width: 70, height: 70)).fill()
+        rgb(255, 200, 60).setFill()
+        NSBezierPath(ovalIn: NSRect(x: 180, y: 14, width: 46, height: 46)).fill()
+    }
 }

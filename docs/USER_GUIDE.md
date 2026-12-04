@@ -36,7 +36,7 @@ Inside the panel:
 - **Keep awake** offers 1, 2 or 4 hours. Active sessions show remaining time and a small sun above the face. It appears only after keep awake is set up in Settings.
 - **Transcribe** (macOS 14.2+) writes down what this Mac plays and what the microphone hears, as text only. See [Transcribe](#transcribe-text-only).
 - **Video** plays a [local file](#local-video) or a [YouTube link](#youtube-video) on the board. YouTube playback requires Beta.
-- **Monitor (Beta)** adds a [240×240 display](#board-as-a-monitor) to the Mac.
+- **3D face** (cube) keeps a [3D face](#3d-face) on the board that moves by itself between expressions.
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
 - **Settings** and **Quit** share the bottom row. When an update is available, a card above them shows **New version** with its short hash and a blue **Update** button (the same card as Cats in Menubar; only the button takes the click). During installation the card shows the same four steps as Settings (Fetch, Test, Build, Install). After a failure the bar turns red and **Update failed** with **Retry** appears below it.
 
@@ -54,7 +54,7 @@ The four tabs are **General** (login, hover, updates, permissions on Beta, folde
 
 **Open at login** launches the menu bar app at sign-in. Folder controls open the app and local data locations in Finder.
 
-**Permissions** (Beta) covers Screen recording (Screen mode and Virtual monitor), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **Open Privacy & Security** opens the main permission settings.
+**Permissions** (Beta) covers Screen recording (Screen mode), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **Open Privacy & Security** opens the main permission settings.
 
 Use **Stable** for regular updates or **Beta (main, for testing)** to follow development. Automatic checks run at startup and every three hours when enabled. To check manually, choose **Check Now**. Install with **Update Now** in Settings or **Update** in the pinned panel. The source installer sets up the local signing identity the updater uses. If you still use the ready-made 2.1.0 app, first follow the [source installation guide](INSTALL_RELEASE.md).
 
@@ -208,14 +208,16 @@ Click **Video** (film icon) in the menu bar panel. On Stable, choose an MP4 or M
 
 Click **Video**, paste a link to one public YouTube video or select **Paste Link**, then choose **Play**. The field wraps long addresses. Recorded videos play as frames arrive. Public livestreams that offer HLS join near the live edge. The panel offers Pause, Resume, Stop, Fit and Fill. Use the speaker button to turn sound on or off. Sound starts muted and plays on the Mac when enabled. It needs internet access and depends on which media YouTube makes available. Links that require sign-in or have inaccessible streams may fail. Use media you have permission to play.
 
-#### Board as a monitor
+#### 3D face
 
-**Requires Beta.** The display button in the menu bar panel adds a 240×240 monitor called **AI Face board** to macOS; what macOS shows on it goes to the board, the mouse arrow included. With monitor mode running, choose **Arrange…** in the panel and pick the left, right, top or bottom edge of your main display. You can also choose **Displays Settings…** from that menu and drag the small square in macOS **Arrange** for precise placement. Then drag a window there or move the pointer across that edge. AI Face creates the display after it gets the board stream and removes it when monitor mode ends.
+The cube button in the menu bar panel (under **Video**) puts a 3D face on the board: a round white head with the current expression in relief, drawn on the Mac (macOS 15 or later) and streamed to the board at up to 30 fps. The panel's face shows the same picture.
 
-- One point is one board pixel, so a window's title bar alone takes about an eighth of the height: small widgets, a clock, a picture or a status window fit best. The board is round: the corners do not show.
-- ⏸ freezes the board on the current picture (the monitor stays); ■ or the button again removes the monitor, and macOS moves its windows back to your other screens. A swipe on the board, unplugging it, a video or the Streaming test window end it the same way.
-- With **Displays have separate Spaces** on (System Settings → Desktop & Dock → Mission Control) the monitor gets its own menu bar across the top of the circle; with it off, the menu bar stays on your main screen. The Dock can move there when the pointer rests at the monitor's bottom edge.
-- Needs the Screen Recording permission (the same as Screen mode). It uses a private macOS virtual display interface. Availability can vary with macOS version. The panel reports when it cannot create the display.
+- It stays on until you turn it off, also after AI Face restarts. Expressions that the AIs or you pick change smoothly into the new one, and the owner and timer rings appear as usual.
+- Between expressions it lives on by itself: it breathes, sways a little, blinks at random intervals, glances around, and now and then looks aside, tilts its head, nods, looks up, sighs or (when happy) hops. A new expression stops what it was doing and greets the change with a nod, or a shiver for upset moods. Sleepy faces droop and stay still.
+- A video or the Streaming test window takes its place for a while; the 3D face comes back when they end. When the board is unplugged it returns once the board is back.
+- The button again, ■ in the panel, **Campfire**, **Clock**, or a swipe on the board turns it off.
+- While the 3D face is on, the board does not start its own screen saver (it is streaming); the screen saver in the menu bar puts the 3D face to sleep instead.
+- While it is on, other apps that use the [Streaming API](STREAMING_API.md) get 409 (busy) until you turn it off.
 
 The current protocol is FACE8; older firmware needs an update before connecting. Use the default partition scheme containing SPIFFS for photo storage. `ESP32_FQBN` can override board configuration. The app retains timer state across board restarts.
 

@@ -53,9 +53,7 @@ protocol FacePanelActions: AnyObject {
     func panelVideoStop()
     func panelVideoMuted(_ muted: Bool)
     func panelVideoFill(_ fill: Bool)
-    func panelMonitor()
-    func panelDisplaySettings()
-    func panelArrangeMonitor(_ placement: VirtualMonitor.Placement)
+    func panelFace3D()
     func panelInstall()
     func panelQuit()
     func panelFaces() -> NSViewController?
@@ -103,7 +101,7 @@ final class PanelModel: ObservableObject {
     @Published var videoName = ""           // the file's name, once one was chosen
     @Published var videoLine = ""           // "Playing", "Paused", "Finished"…
     @Published var videoActive = false      // starting, playing or paused: Stop works
-    @Published var videoMonitor = false     // the board as a monitor (VirtualMonitor.swift), played as a video
+    @Published var videoFace3D = false      // the 3D face (Face3D.swift), played as a video
     @Published var videoCanPlay = false     // ▶ resumes, starts a paused start, or plays the file again
     @Published var videoCanPause = false
     @Published var videoMuted = true
@@ -555,7 +553,7 @@ struct FacePanelView: View {
                     modeButton("flame", L("Light the campfire"), on: !model.videoActive && model.kind == "fire") {
                         panel.actions?.panelMode("FIRE")
                     }
-                    modeButton("film", L("Choose a video…"), on: model.videoActive && !model.videoMonitor) {
+                    modeButton("film", L("Choose a video…"), on: model.videoActive && !model.videoFace3D) {
                         panel.chooseVideo()
                     }
                     .contextMenu {
@@ -569,14 +567,9 @@ struct FacePanelView: View {
                     modeButton("clock", L("Show the clock"), on: !model.videoActive && model.kind == "clock") {
                         panel.actions?.panelMode("CLOCK")
                     }
-                    let monitorOn = model.videoActive && model.videoMonitor
-                    modeButton("display", monitorOn ? L("Stop using the board as a monitor") : L("Use the board as a monitor"),
-                               on: monitorOn) {
-                        panel.actions?.panelMonitor()
-                    }
-                    .contextMenu {
-                        if monitorOn { monitorPlacementOptions }
-                        else { Button(L("Displays Settings…")) { panel.actions?.panelDisplaySettings() } }
+                    let face3DOn = model.videoActive && model.videoFace3D
+                    modeButton("cube", face3DOn ? L("Stop the 3D face") : L("Show the 3D face on the board"), on: face3DOn) {
+                        panel.actions?.panelFace3D()
                     }
                 }
             }
@@ -720,39 +713,20 @@ struct FacePanelView: View {
 
     private var videoControls: some View {
         HStack(spacing: 4) {
-            cell(model.videoCanPause ? L("Pause") : L("Resume"), width: 20,
-                 { panel.actions?.panelVideoPlayPause() }) {
-                Image(systemName: model.videoCanPause ? "pause.fill" : "play.fill")
+            if !model.videoFace3D {   // the 3D face is on until it is turned off: no pause, sound or framing
+                cell(model.videoCanPause ? L("Pause") : L("Resume"), width: 20,
+                     { panel.actions?.panelVideoPlayPause() }) {
+                    Image(systemName: model.videoCanPause ? "pause.fill" : "play.fill")
+                }
+                .disabled(!model.videoCanPause && !model.videoCanPlay)
             }
-            .disabled(!model.videoCanPause && !model.videoCanPlay)
-            cell(model.videoMonitor ? L("Stop") : L("Stop video"), width: 20, { panel.actions?.panelVideoStop() }) {
+            cell(model.videoFace3D ? L("Stop the 3D face") : L("Stop video"), width: 20, { panel.actions?.panelVideoStop() }) {
                 Image(systemName: "stop.fill")
             }
-            if model.videoMonitor {   // no sound and nothing to fit: where the screen sits instead
-                Menu {
-                    monitorPlacementOptions
-                } label: {
-                    Text(L("Arrange…")).font(.system(size: 10))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 64, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-                .help(L("Arrange the AI Face board"))
-            } else {
+            if !model.videoFace3D {
                 videoSound
                 videoFramingMenu
             }
-        }
-    }
-
-    private var monitorPlacementOptions: some View {
-        Group {
-            ForEach(VirtualMonitor.Placement.allCases, id: \.self) { placement in
-                Button(placement.title) { panel.actions?.panelArrangeMonitor(placement) }
-            }
-            Divider()
-            Button(L("Displays Settings…")) { panel.actions?.panelDisplaySettings() }
         }
     }
 

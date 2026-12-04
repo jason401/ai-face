@@ -130,7 +130,7 @@ You may mix both in one stream, picture by picture.
   (the example skips those and says so once).
 ## Built-in playback
 
-For local files, supported public YouTube videos and virtual monitor setup, see
+For local files, supported public YouTube videos and the 3D face, see
 the [user guide](USER_GUIDE.md#local-video).
 
 To try the command-line MJPEG client with a public YouTube recording you have permission
@@ -153,7 +153,7 @@ ffmpeg -re -i "$(yt-dlp -g -f 'best[height<=480]' 'https://www.youtube.com/watch
   (`app/macos/VideoStream.swift`): a paused video keeps its last frame on the board with
   `/stream/keepalive`, Stop gives the board back, and the Streaming test window takes over
   from it like from any app (the video then ends; Play starts a new session).
-- The built-in virtual monitor uses a board session. Stopping monitor mode releases the stream and removes its macOS display. See [Board as a monitor](USER_GUIDE.md#board-as-a-monitor).
+- The built-in 3D face streams the same way, through the video player's session. While it is on, other apps get 409 until the user turns it off. See [3D face](USER_GUIDE.md#3d-face).
 - Faces an AI sets while an app streams show in the menu bar at once and on the board when
   it is back on the face screen.
 - AI Face can prepare an update while streaming. It waits to replace and restart the app until streaming ends.
