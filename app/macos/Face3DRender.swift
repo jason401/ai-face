@@ -145,7 +145,7 @@ final class Face3DRenderer {
             drawExtraEffects(p, now)
             NSGraphicsContext.restoreGraphicsState()
         }
-        drawFaceRing(view, now: now, owned: true)
+        drawFaceRing(view, now: now, owned: true, width: 6, inset: 1)   // same as the board's own ring
         MONO = false
         NSGraphicsContext.current = previous
         return ctx.makeImage()
