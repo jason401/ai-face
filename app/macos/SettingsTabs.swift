@@ -251,6 +251,14 @@ struct AppearanceTab: View {
                                  selection: Binding(get: { store.clockStyle }, set: { store.setClockStyle($0) }))
                         .help(L("How the clock looks on the board (clock screen and clock screen saver). The menu bar keeps the simple clock."))
                 }
+                if Face3D.supported {
+                    Divider()
+                    SettingsRow(title: L("3D face")) {
+                        SettingsMenu(options: [(L("Round face"), "round"), (L("Youngil (monkey)"), "youngil")],
+                                     selection: $store.face3dLook)
+                            .help(L("The character of the 3D face on the board (the cube button in the panel)."))
+                    }
+                }
                 if store.saverType == "photo" || store.saverType == "slideshow" {
                     Divider()
                     SettingsRow(title: L("Photos")) {

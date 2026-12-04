@@ -212,6 +212,8 @@ Click **Video**, paste a link to one public YouTube video or select **Paste Link
 
 The cube button in the menu bar panel (under **Video**) puts a 3D face on the board: a round white head with the current expression in relief, drawn on the Mac (macOS 15 or later) and streamed to the board at up to 30 fps. The panel's face shows the same picture.
 
+**Settings → Appearance → Face → 3D face** picks the character: the round face, or Youngil, a cartoon monkey with a peach face, big ears and a blue cap worn backwards. Both wear every expression; a change shows at once.
+
 - It stays on until you turn it off, also after AI Face restarts. Expressions that the AIs or you pick change smoothly into the new one, and the owner and timer rings appear as usual.
 - Between expressions it lives on by itself: it breathes, sways a little, blinks at random intervals, glances around, and now and then looks aside, tilts its head, nods, looks up, sighs or (when happy) hops. A new expression stops what it was doing and greets the change with a nod, or a shiver for upset moods. Sleepy faces droop and stay still.
 - A video or the Streaming test window takes its place for a while; the 3D face comes back when they end. When the board is unplugged it returns once the board is back.

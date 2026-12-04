@@ -320,6 +320,9 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var transcriptMissing = false
     var foldersChanged: ((String) -> Void)?   // the menu refreshes its list (and shows errors)
     var openBoard: (() -> Void)?        // opens the board details window
+    @Published var face3dLook = Face3DLook.current.rawValue {   // the 3D face's character
+        didSet { Face3DLook.current = Face3DLook(rawValue: face3dLook) ?? .round }
+    }
     var openStream: (() -> Void)?       // opens the streaming test window
     var openAIDetail: ((AIDetailSection) -> Void)?   // opens the AI details auxiliary window
     @Published var activeAIDetail: AIDetailSection?

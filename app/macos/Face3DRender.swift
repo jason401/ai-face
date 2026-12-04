@@ -19,8 +19,6 @@ final class Face3DRenderer {
     static let n = 240                // the board's pixels; also the mesh grid
     static let ss = 2                 // the 2D drawing is made at 480x480 for clean edges
     static let headRadius: Float = 112
-    static let headScale: Float = 0.78   // leaves room for the ring
-    static let headDrop: Float = 8       // the head sits a little low, like a face on the LCD
 
     private let renderer: RealityRenderer
     private let target: MTLTexture
@@ -31,8 +29,10 @@ final class Face3DRenderer {
     private var featuresKey = ""
     private var rendering = false
     private(set) var rebuilds = 0
+    let look: Face3DLook
 
-    init() throws {
+    init(look: Face3DLook = .current) throws {
+        self.look = look
         guard let device = MTLCreateSystemDefaultDevice() else { throw Face3DError.noGPU }
         renderer = try RealityRenderer()
         renderer.cameraSettings.colorBackground = .color(CGColor(gray: 0, alpha: 1))
@@ -51,23 +51,31 @@ final class Face3DRenderer {
         renderer.entities.append(world)
         world.addChild(pivot)
 
-        var skin = PhysicallyBasedMaterial()
-        skin.baseColor = .init(tint: NSColor(white: 0.93, alpha: 1))
-        skin.roughness = 0.42
-        skin.clearcoat = .init(floatLiteral: 0.4)
-        skin.clearcoatRoughness = 0.3
-        let r = Face3DRenderer.headRadius
-        pivot.addChild(ModelEntity(mesh: .generateSphere(radius: r), materials: [skin]))
-        for side: Float in [-1, 1] {
-            let ear = ModelEntity(mesh: .generateSphere(radius: 30), materials: [skin])
-            ear.position = [side * 104, 4, -18]
-            ear.scale = [0.55, 1, 1]
-            pivot.addChild(ear)
+        if look == .youngil {
+            try Youngil.build(on: pivot, radius: Face3DRenderer.headRadius)
+            let fill = DirectionalLight()   // fur is dark: light its shadow side too
+            fill.light.intensity = 2600
+            fill.look(at: .zero, from: [320, 40, 300], relativeTo: nil)
+            renderer.entities.append(fill)
+        } else {
+            var skin = PhysicallyBasedMaterial()
+            skin.baseColor = .init(tint: NSColor(white: 0.93, alpha: 1))
+            skin.roughness = 0.42
+            skin.clearcoat = .init(floatLiteral: 0.4)
+            skin.clearcoatRoughness = 0.3
+            let r = Face3DRenderer.headRadius
+            pivot.addChild(ModelEntity(mesh: .generateSphere(radius: r), materials: [skin]))
+            for side: Float in [-1, 1] {
+                let ear = ModelEntity(mesh: .generateSphere(radius: 30), materials: [skin])
+                ear.position = [side * 104, 4, -18]
+                ear.scale = [0.55, 1, 1]
+                pivot.addChild(ear)
+            }
+            let tuft = ModelEntity(mesh: .generateSphere(radius: 26), materials: [skin])
+            tuft.position = [6, r - 2, 4]
+            tuft.scale = [1.1, 0.8, 1]
+            pivot.addChild(tuft)
         }
-        let tuft = ModelEntity(mesh: .generateSphere(radius: 26), materials: [skin])
-        tuft.position = [6, r - 2, 4]
-        tuft.scale = [1.1, 0.8, 1]
-        pivot.addChild(tuft)
 
         let n = Face3DRenderer.n
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: n, height: n, mipmapped: false)
@@ -95,9 +103,9 @@ final class Face3DRenderer {
         pivot.orientation = simd_quatf(angle: Float(m.yaw) * deg, axis: [0, 1, 0])
             * simd_quatf(angle: Float(m.pitch) * deg, axis: [1, 0, 0])
             * simd_quatf(angle: Float(m.roll) * deg, axis: [0, 0, 1])
-        let s = Face3DRenderer.headScale * (1 + 0.012 * Float(m.breath))
+        let s = look.scale * (1 + 0.012 * Float(m.breath))
         world.scale = SIMD3(repeating: s)
-        world.position = [0, -Face3DRenderer.headDrop + Float(m.rise), 0]
+        world.position = [0, -look.drop + Float(m.rise), 0]
 
         rendering = true
         do {
@@ -136,7 +144,7 @@ final class Face3DRenderer {
         MONO = view.mono
         if p.fx & Face3DRenderer.flatEffects != 0 {   // where the head is now, without its turn
             NSGraphicsContext.saveGraphicsState()
-            let k = CGFloat(Face3DRenderer.headScale), lift = CGFloat(Face3DRenderer.headDrop - Float(m.rise))
+            let k = CGFloat(look.scale), lift = CGFloat(look.drop - Float(m.rise))
             let t = NSAffineTransform()
             t.translateX(by: 120 + CGFloat(m.yaw) * 1.5, yBy: 120 + lift + CGFloat(m.pitch) * 1.5)
             t.scale(by: k)
@@ -164,10 +172,10 @@ final class Face3DRenderer {
         guard key != featuresKey || Face3DRenderer.animated(p) else { return }
         featuresKey = key
         MONO = mono
-        let drawing = Face3DRenderer.draw2D(p, now)
+        let drawing = Face3DRenderer.draw2D(p, now, look: look)
         MONO = false
         let (h, rgb) = Face3DRenderer.inflate(drawing)
-        let entity = try Face3DRenderer.featuresEntity(h, rgb)
+        let entity = try Face3DRenderer.featuresEntity(h, rgb, look: look)
         features?.removeFromParent()
         pivot.addChild(entity)
         features = entity
@@ -177,7 +185,7 @@ final class Face3DRenderer {
     // MARK: - From the 2D drawing to relief
 
     /// The face's own features (no ring, no flat effects) at 480x480, y down, transparent elsewhere.
-    static func draw2D(_ p: Pose, _ now: Double) -> CGImage {
+    static func draw2D(_ p: Pose, _ now: Double, look: Face3DLook = .round) -> CGImage {
         let w = n * ss
         let ctx = CGContext(data: nil, width: w, height: w, bitsPerComponent: 8, bytesPerRow: w * 4,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -186,6 +194,7 @@ final class Face3DRenderer {
         ctx.scaleBy(x: CGFloat(ss), y: -CGFloat(ss))
         let previous = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        if look == .youngil { Youngil.drawUnder(p) }
         drawFaceFeatures(p, now)
         NSGraphicsContext.current = previous
         return ctx.makeImage()!
@@ -248,7 +257,7 @@ final class Face3DRenderer {
 
     /// The relief as a mesh lying on the head's surface (only the cells that touch a shape),
     /// colored by the drawing.
-    static func featuresEntity(_ h: [Float], _ rgb: [SIMD3<Float>]) throws -> ModelEntity {
+    static func featuresEntity(_ h: [Float], _ rgb: [SIMD3<Float>], look: Face3DLook = .round) throws -> ModelEntity {
         var positions: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [], indices: [UInt32] = []
         var map = [Int32](repeating: -1, count: n * n)
         let r = headRadius
@@ -257,7 +266,7 @@ final class Face3DRenderer {
             if map[i] < 0 {
                 map[i] = Int32(positions.count)
                 let X = Float(x) - 120, Y = 120 - Float(y)
-                let surface = sqrt(max(0, r * r - X * X - Y * Y)) + 0.8
+                let surface = sqrt(max(0, r * r - X * X - Y * Y)) + look.bump(X, Y) + 0.8
                 positions.append([X, Y, surface + h[i] * 1.3])
                 uv.append([(Float(x) + 0.5) / Float(n), 1 - (Float(y) + 0.5) / Float(n)])
             }

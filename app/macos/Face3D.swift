@@ -148,7 +148,12 @@ final class Face3DSource: VideoFrameSource {
     }
 
     private func tick() {
-        guard #available(macOS 15.0, *), !paused, !stopped, let renderer = renderer as? Face3DRenderer else { return }
+        guard #available(macOS 15.0, *), !paused, !stopped, var renderer = renderer as? Face3DRenderer else { return }
+        if renderer.look != Face3DLook.current,   // another character picked in Settings
+           let other = try? MainActor.assumeIsolated({ try Face3DRenderer() }) {
+            self.renderer = other
+            renderer = other
+        }
         let now = Date.timeIntervalSinceReferenceDate
         let view = Face3D.view
         // The board's screen saver (clock, campfire, photos) has the 3D face asleep instead.

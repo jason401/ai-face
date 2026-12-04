@@ -85,7 +85,7 @@ if #available(macOS 15.0, *), args.count > 1 {
     for m in list { if let id = m["id"] as? String { moods[id] = m } }
     let out = args.count > 2 ? URL(fileURLWithPath: args[2]) : nil
     MainActor.assumeIsolated {
-        let renderer = try! Face3DRenderer()
+        let renderer = try! Face3DRenderer(look: .round)
         var view = FaceView()
         view.owner = "claude"
         var times: [Double] = []
@@ -115,6 +115,21 @@ if #available(macOS 15.0, *), args.count > 1 {
         renderer.render(poseOf(framesOf(moods["sleeping"]!).last!), motion: Face3DMotion(), view: view, now: 0) { _ in finished = true }
         while !finished { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) }
         check(renderer.rebuilds == before, "an unchanged face reuses its mesh")
+        // Youngil, the monkey: brown fur at the sides, the peach mask in the middle, the cap on top.
+        let monkey = try! Face3DRenderer(look: .youngil)
+        var picture: CGImage?
+        finished = false
+        monkey.render(poseOf(framesOf(moods["happy"]!).last!), motion: Face3DMotion(), view: view, now: 0) { picture = $0; finished = true }
+        while !finished { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) }
+        if let picture {
+            let rep = NSBitmapImageRep(cgImage: picture)
+            func color(_ x: Int, _ y: Int) -> NSColor { rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)! }
+            let mask = color(120, 140), cap = color(120, 50), cheek = color(62, 150)
+            check(mask.redComponent > 0.6 && mask.redComponent > mask.blueComponent + 0.15, "youngil: a peach face")
+            check(cap.blueComponent > cap.redComponent + 0.2, "youngil: a blue cap")
+            check(cheek.redComponent > cheek.blueComponent && cheek.brightnessComponent < mask.brightnessComponent, "youngil: brown fur")
+            if let out { try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("youngil-happy.png")) }
+        } else { check(false, "youngil: no picture") }
         let warm = times.dropFirst()
         print(String(format: "3D renders: first %.0f ms, then %.1f ms on average", times.first! * 1000, warm.reduce(0, +) / Double(warm.count) * 1000))
     }

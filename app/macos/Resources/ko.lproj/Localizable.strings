@@ -636,3 +636,8 @@
 "show who wrote a message by name instead of number" = "보낸 사람을 번호 대신 이름으로 보여주기";
 "Update failed" = "업데이트 실패";
 "Retry" = "다시 시도";
+
+/* 3D face characters */
+"Round face" = "동그란 얼굴";
+"Youngil (monkey)" = "영일 (원숭이)";
+"The character of the 3D face on the board (the cube button in the panel)." = "보드에 띄우는 3D 얼굴의 캐릭터 (패널의 큐브 버튼).";

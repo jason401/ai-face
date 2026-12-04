@@ -27,7 +27,7 @@ class Face3DChecks(unittest.TestCase):
             built = subprocess.run([
                 'xcrun', 'swiftc', '-swift-version', '5', '-Onone', '-target', f'{ARCH}-apple-macos13.0',
                 '-framework', 'Cocoa', '-framework', 'Metal', '-framework', 'RealityKit', '-o', str(binary),
-                *(str(ROOT / 'app/macos' / name) for name in ('Face.swift', 'Face3DLife.swift', 'Face3DRender.swift')),
+                *(str(ROOT / 'app/macos' / name) for name in ('Face.swift', 'Face3DLife.swift', 'Face3DRender.swift', 'Face3DCharacter.swift')),
                 str(ROOT / 'tools/tests/face3d_check/main.swift'),
             ], capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-2000:])
