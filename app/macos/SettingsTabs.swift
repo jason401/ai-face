@@ -255,9 +255,10 @@ struct AppearanceTab: View {
                     Divider()
                     SettingsRow(title: L("3D face")) {
                         SettingsMenu(options: [(L("Round face"), "round"), (L("Youngil (monkey)"), "youngil"),
-                                               (L("VRoid sample (VRM)"), "vroid"), (L("Seed-san (VRM)"), "seed")],
+                                               (L("VRoid sample (VRM)"), "vroid"), (L("Seed-san (VRM)"), "seed"),
+                                               ("Sol (VRM)", "sol")],
                                      selection: $store.face3dLook)
-                            .help(L("The character of the 3D face on the board (the cube button in the panel). A VRM character is downloaded once (about 11 MB) from its authors' repository."))
+                            .help(L("The character of the 3D face on the board (the cube button in the panel). The VRoid and Seed-san samples download on first use (about 11 MB each)."))
                         if let c = Face3DLook(rawValue: store.face3dLook)?.vrm {
                             Group {
                                 switch VRMStore.state(c) {

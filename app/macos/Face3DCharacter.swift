@@ -1,13 +1,13 @@
 // The 3D face's characters. "Round" is the white head (ears and a tuft). "Youngil" (영일) is a
 // cartoon monkey: brown fur, a peach face mask with a muzzle, big round ears, white eyes and a
 // blue cap worn backwards. Both wear the same expressions: the 2D drawing inflated into relief
-// (Face3DRender.swift), lying on the character's face surface. "VRoid" and "Seed-san" are VRM
+// (Face3DRender.swift), lying on the character's face surface. Sol, VRoid and Seed-san are VRM
 // models (Face3DVRM.swift) whose own expressions follow the mood.
 import Cocoa
 import RealityKit
 
 enum Face3DLook: String, CaseIterable {
-    case round, youngil, vroid, seed
+    case round, youngil, vroid, seed, sol
 
     static let key = "face3dLook"
     static var current: Face3DLook {

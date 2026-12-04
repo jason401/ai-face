@@ -37,7 +37,7 @@ final class Face3DRenderer {
     /// download) before anything heavy is made.
     init(look: Face3DLook = .current) throws {
         self.look = look
-        if let c = look.vrm, !VRMStore.ready(c) {
+        if let c = look.vrm, case .download = c.source, !VRMStore.ready(c) {
             VRMStore.fetch(c)
             throw Face3DError.notDownloaded
         }

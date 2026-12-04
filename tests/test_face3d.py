@@ -1,8 +1,8 @@
-"""The 3D face (app/macos/Face3D*.swift): its idle life with a seeded random source, and real
-offscreen renders of a few moods (tools/tests/face3d_check). AIFACE_VRM_DIR=<folder with the .vrm
-files> also renders the VRM characters."""
+"""Seeded idle motion and offscreen renders of the built-in 3D faces.
+AIFACE_VRM_DIR=<folder with the .vrm files> also renders the downloaded samples."""
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -24,7 +24,17 @@ ARCH = os.uname().machine
 class Face3DChecks(unittest.TestCase):
     def test_swift_face3d(self):
         with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / 'face3d_check'
+            contents = Path(tmp) / 'Face3DCheck.app' / 'Contents'
+            binary = contents / 'MacOS' / 'face3d_check'
+            binary.parent.mkdir(parents=True)
+            resources = contents / 'Resources'
+            resources.mkdir()
+            (contents / 'Info.plist').write_bytes(plistlib.dumps({
+                'CFBundleIdentifier': 'local.aiface.face3dcheck',
+                'CFBundleExecutable': binary.name,
+                'CFBundlePackageType': 'APPL',
+            }))
+            shutil.copyfile(ROOT / 'app/macos/Resources/Sol.vrm', resources / 'Sol.vrm')
             built = subprocess.run([
                 'xcrun', 'swiftc', '-swift-version', '5', '-Onone', '-target', f'{ARCH}-apple-macos13.0',
                 '-framework', 'Cocoa', '-framework', 'Metal', '-framework', 'RealityKit', '-o', str(binary),
@@ -35,7 +45,7 @@ class Face3DChecks(unittest.TestCase):
             moods = Path(tmp) / 'moods.json'
             moods.write_text(json.dumps(face_modes.emotions()))
             out = os.environ.get('AIFACE_FACE3D_PNGS', '')
-            # VRM characters render only from a folder that has them (AIFACE_VRM_DIR); never a download.
+            # Downloadable samples render only from the supplied fixture directory.
             env = {k: v for k, v in os.environ.items() if k != 'AIFACE_CHARACTERS_DIR'}
             if os.environ.get('AIFACE_VRM_DIR'):
                 env['AIFACE_CHARACTERS_DIR'] = os.environ['AIFACE_VRM_DIR']

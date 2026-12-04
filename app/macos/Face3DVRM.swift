@@ -5,8 +5,8 @@
 // expressions (VRMFace.expressions), so every mood, also new ones, has a face without a table
 // per mood; Face3DLife's blinks, glances and head moves drive the blink, lookAt and neck/head.
 //
-// The sample characters are not shipped with the app: the first pick downloads the .vrm from
-// its authors' repository once (VRMStore), checked by SHA-256.
+// Sol ships with the app. The first pick of a sample character downloads its .vrm from the
+// authors' repository (VRMStore), checked by SHA-256.
 import Cocoa
 import CryptoKit
 import RealityKit
@@ -14,37 +14,51 @@ import simd
 
 /// A VRM character of the 3D face, and where its file comes from.
 struct VRMCharacter {
+    enum Source {
+        case bundled
+        case download(url: URL, sha256: String)
+    }
+
     let file: String
-    let url: URL
-    let sha256: String
-    let bytes: Int
+    let source: Source
     let credit: String
 
     static func of(_ look: Face3DLook) -> VRMCharacter? {
         switch look {
+        case .sol:
+            return VRMCharacter(file: "Sol.vrm", source: .bundled, credit: "AI Face")
         case .vroid:
             return VRMCharacter(file: "VRM1_Constraint_Twist_Sample.vrm",
-                                url: URL(string: "https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm")!,
-                                sha256: "12c2b97e95e700783a6a550dc0eee2d7880aeedccef9ae67bc4c5a2f0f2631a2",
-                                bytes: 10_776_032, credit: "VRoid sample (c) 2022 pixiv Inc.")
+                                source: .download(
+                                    url: URL(string: "https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm")!,
+                                    sha256: "12c2b97e95e700783a6a550dc0eee2d7880aeedccef9ae67bc4c5a2f0f2631a2"),
+                                credit: "VRoid sample (c) 2022 pixiv Inc.")
         case .seed:
             return VRMCharacter(file: "Seed-san.vrm",
-                                url: URL(string: "https://raw.githubusercontent.com/vrm-c/vrm-specification/master/samples/Seed-san/vrm/Seed-san.vrm")!,
-                                sha256: "624d0d554bc205bbdc33e22a68a2c3c20edebb3e573011ead8878a65e5329b23",
-                                bytes: 10_917_800, credit: "Seed-san (c) VirtualCast, Inc.")
+                                source: .download(
+                                    url: URL(string: "https://raw.githubusercontent.com/vrm-c/vrm-specification/master/samples/Seed-san/vrm/Seed-san.vrm")!,
+                                    sha256: "624d0d554bc205bbdc33e22a68a2c3c20edebb3e573011ead8878a65e5329b23"),
+                                credit: "Seed-san (c) VirtualCast, Inc.")
         default:
             return nil
         }
     }
 }
 
-/// The downloaded characters, in Application Support (AIFACE_CHARACTERS_DIR for tests).
+/// Bundled characters live in the app. Downloaded characters live in Application Support.
 enum VRMStore {
     static var directory: URL {
         if let dir = ProcessInfo.processInfo.environment["AIFACE_CHARACTERS_DIR"] { return URL(fileURLWithPath: dir) }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/AI Face/Characters")
     }
-    static func file(_ c: VRMCharacter) -> URL { directory.appendingPathComponent(c.file) }
+    static func file(_ c: VRMCharacter) -> URL {
+        switch c.source {
+        case .bundled:
+            return (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent(c.file)
+        case .download:
+            return directory.appendingPathComponent(c.file)
+        }
+    }
     static func ready(_ c: VRMCharacter) -> Bool { FileManager.default.fileExists(atPath: file(c).path) }
 
     enum State: Equatable { case idle, downloading, failed(String) }
@@ -57,11 +71,11 @@ enum VRMStore {
 
     /// Downloads the character once (main thread). A failure waits a minute before it tries again.
     static func fetch(_ c: VRMCharacter) {
-        guard !ready(c), state(c) != .downloading,
+        guard case let .download(url, sha256) = c.source, !ready(c), state(c) != .downloading,
               Date.timeIntervalSinceReferenceDate - (failedAt[c.file] ?? -1e9) > 60 else { return }
         states[c.file] = .downloading
         NotificationCenter.default.post(name: changed, object: nil)
-        URLSession.shared.downloadTask(with: c.url) { temp, response, error in
+        URLSession.shared.downloadTask(with: url) { temp, response, error in
             var problem: String?
             if let error { problem = error.localizedDescription }
             else if let code = (response as? HTTPURLResponse)?.statusCode, code != 200 { problem = "HTTP \(code)" }
@@ -69,7 +83,7 @@ enum VRMStore {
                 do {
                     let data = try Data(contentsOf: temp, options: .mappedIfSafe)
                     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                    if digest != c.sha256 { problem = "the file is not the expected one" }
+                    if digest != sha256 { problem = "the file is not the expected one" }
                     else {
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                         let part = directory.appendingPathComponent(c.file + ".part")

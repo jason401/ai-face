@@ -38,6 +38,7 @@ mkdir -p "$LISTENER/Contents/MacOS"
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos14.2" -framework Cocoa -framework AVFoundation -framework CoreAudio \
   -o "$LISTENER/Contents/MacOS/AIFaceListener" app/listener/*.swift >>"$LOG" 2>&1
 cp -R app/macos/Resources/*.lproj "$CANDIDATE/Contents/Resources/"
+cp app/macos/Resources/Sol.vrm "$CANDIDATE/Contents/Resources/"
 # Copy only runtime resources, never the developer git checkout or tests.
 mkdir -p "$CANDIDATE/Contents/Resources/core" "$CANDIDATE/Contents/Resources/tools"
 cp core/*.py "$CANDIDATE/Contents/Resources/core/"

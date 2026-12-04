@@ -134,11 +134,16 @@ if #available(macOS 15.0, *), args.count > 1 {
         let warm = times.dropFirst()
         print(String(format: "3D renders: first %.0f ms, then %.1f ms on average", times.first! * 1000, warm.reduce(0, +) / Double(warm.count) * 1000))
 
-        // VRM characters (downloaded ones, from AIFACE_CHARACTERS_DIR): drawn, framed on the face, quick.
-        for look in [Face3DLook.vroid, .seed] {
-            guard let c = look.vrm, ProcessInfo.processInfo.environment["AIFACE_CHARACTERS_DIR"] != nil, VRMStore.ready(c) else {
-                print("vrm \(look.rawValue): not downloaded, skipped")
-                continue
+        // Sol comes from the test bundle. Downloadable samples require local fixtures.
+        for look in [Face3DLook.sol, .vroid, .seed] {
+            let c = look.vrm!
+            if case .download = c.source {
+                guard ProcessInfo.processInfo.environment["AIFACE_CHARACTERS_DIR"] != nil, VRMStore.ready(c) else {
+                    print("vrm \(look.rawValue): not downloaded, skipped")
+                    continue
+                }
+            } else {
+                check(VRMStore.ready(c), "vrm \(look.rawValue): bundled model exists")
             }
             let vrm = try! Face3DRenderer(look: look)
             var picture: CGImage?, spent: [Double] = []
