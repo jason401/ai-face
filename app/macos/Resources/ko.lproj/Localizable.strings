@@ -642,6 +642,9 @@
 "Youngil (monkey)" = "영일 (원숭이)";
 "VRoid sample (VRM)" = "VRoid 샘플 (VRM)";
 "Seed-san (VRM)" = "Seed-san (VRM)";
+"My character (from a photo)" = "내 캐릭터 (사진으로 만든)";
+"Made from a photo on this Mac" = "이 Mac에서 사진으로 만듦";
+"Not made yet: tools/facefit makes it from a photo." = "아직 없어: tools/facefit가 사진으로 만들어.";
 "The character of the 3D face on the board (the cube button in the panel). The VRoid and Seed-san samples download on first use (about 11 MB each)." = "보드에 띄우는 3D 얼굴의 캐릭터 (패널의 큐브 버튼). VRoid와 Seed-san 샘플은 처음 선택할 때 내려받아 (각 약 11 MB).";
 "Downloading…" = "내려받는 중…";
 "Download failed: %@" = "내려받기 실패: %@";

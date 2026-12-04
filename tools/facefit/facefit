@@ -1,0 +1,11 @@
+#!/bin/zsh
+# facefit <photo> [options]: makes "My character" from a photo (see facefit.py). Sets itself up once.
+HERE="${0:A:h}"
+W="${FACEFIT_HOME:-$HOME/Library/Caches/AI Face/facefit}"
+[[ -x "$W/.venv/bin/python" && -f "$W/models/face_landmarker.task" ]] || "$HERE/setup.sh" || exit 1
+"$HERE/build_render.sh" "$W/bin" >/dev/null || exit 1
+export GLOG_minloglevel=2 TF_CPP_MIN_LOG_LEVEL=2
+case "$1" in
+  calibrate|reference|fit) exec "$W/.venv/bin/python" "$HERE/facefit.py" "$@" 2> >(grep -v -E "^(W|I|E)0000|^INFO: |Source Location|engine_factory|inference_feedback|^$" >&2) ;;
+  *) exec "$W/.venv/bin/python" "$HERE/facefit.py" fit "$@" 2> >(grep -v -E "^(W|I|E)0000|^INFO: |Source Location|engine_factory|inference_feedback|^$" >&2) ;;
+esac

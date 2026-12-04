@@ -152,7 +152,7 @@ final class Face3DSource: VideoFrameSource {
 
     private func tick() {
         guard #available(macOS 15.0, *), !paused, !stopped, var renderer = renderer as? Face3DRenderer else { return }
-        if renderer.look != Face3DLook.current,   // another character picked in Settings (or downloaded)
+        if renderer.look != Face3DLook.current || (ticks % 30 == 0 && renderer.stale),   // another character picked in Settings (or downloaded, or made again)
            let other = try? MainActor.assumeIsolated({ try Face3DRenderer() }) {
             self.renderer = other
             renderer = other

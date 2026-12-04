@@ -170,6 +170,38 @@ if #available(macOS 15.0, *), args.count > 1 {
     }
 }
 
+// "My character" (tools/facefit's Mine.vrm, here a copy of Sol): waits like a download until the
+// file is there, draws once it is, and is loaded again when the file is made again.
+if #available(macOS 15.0, *) {
+    MainActor.assumeIsolated {
+        let saved = ProcessInfo.processInfo.environment["AIFACE_CHARACTERS_DIR"]
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("face3d-mine-\(getpid())")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        setenv("AIFACE_CHARACTERS_DIR", dir.path, 1)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            if let saved { setenv("AIFACE_CHARACTERS_DIR", saved, 1) } else { unsetenv("AIFACE_CHARACTERS_DIR") }
+        }
+        let mine = Face3DLook.mine.vrm!
+        do { _ = try Face3DRenderer(look: .mine); check(false, "mine: no file, yet a renderer") }
+        catch Face3DError.notDownloaded {} catch { check(false, "mine: \(error)") }
+        let file = VRMStore.file(mine)
+        try? FileManager.default.copyItem(at: Bundle.main.resourceURL!.appendingPathComponent("Sol.vrm"), to: file)
+        guard let r = try? Face3DRenderer(look: .mine) else { check(false, "mine: not drawn from its file"); return }
+        check(!r.stale, "mine: fresh after loading")
+        let view = FaceView()
+        var picture: CGImage?, finished = false
+        r.render(openEyes, motion: Face3DMotion(), view: view, now: 0) { picture = $0; finished = true }
+        while !finished { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) }
+        if let picture {
+            let skin = NSBitmapImageRep(cgImage: picture).colorAt(x: 120, y: 150)!.usingColorSpace(.sRGB)!
+            check(skin.redComponent > 0.6 && skin.redComponent > skin.blueComponent + 0.1, "mine: a face in the middle")
+        } else { check(false, "mine: no picture") }
+        try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+        check(r.stale, "mine: made again, so loaded again")
+    }
+}
+
 // The mood's pose in VRM terms (no model needed).
 if #available(macOS 15.0, *) {
     MainActor.assumeIsolated {

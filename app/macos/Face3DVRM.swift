@@ -17,6 +17,7 @@ struct VRMCharacter {
     enum Source {
         case bundled
         case download(url: URL, sha256: String)
+        case local   // made on this Mac (tools/facefit), in VRMStore.directory
     }
 
     let file: String
@@ -39,6 +40,8 @@ struct VRMCharacter {
                                     url: URL(string: "https://raw.githubusercontent.com/vrm-c/vrm-specification/master/samples/Seed-san/vrm/Seed-san.vrm")!,
                                     sha256: "624d0d554bc205bbdc33e22a68a2c3c20edebb3e573011ead8878a65e5329b23"),
                                 credit: "Seed-san (c) VirtualCast, Inc.")
+        case .mine:
+            return VRMCharacter(file: "Mine.vrm", source: .local, credit: "Made from a photo on this Mac")
         default:
             return nil
         }
@@ -55,11 +58,15 @@ enum VRMStore {
         switch c.source {
         case .bundled:
             return (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent(c.file)
-        case .download:
+        case .download, .local:
             return directory.appendingPathComponent(c.file)
         }
     }
     static func ready(_ c: VRMCharacter) -> Bool { FileManager.default.fileExists(atPath: file(c).path) }
+    /// When the file last changed: a character made again on this Mac is loaded again.
+    static func stamp(_ c: VRMCharacter) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file(c).path))?[.modificationDate] as? Date
+    }
 
     enum State: Equatable { case idle, downloading, failed(String) }
     private(set) static var states: [String: State] = [:]
@@ -542,9 +549,10 @@ final class VRMFace {
 
     init(_ c: VRMCharacter) throws {
         let url = VRMStore.file(c)
-        if let m = VRMFace.loaded[c.file] { model = m } else {
+        let key = c.file + "@\(VRMStore.stamp(c)?.timeIntervalSinceReferenceDate ?? 0)"
+        if let m = VRMFace.loaded[key] { model = m } else {
             model = try VRMModel(url)
-            VRMFace.loaded[c.file] = model
+            VRMFace.loaded[key] = model
         }
         let materials = try model.materials()
         entities = model.prims.map { pr in

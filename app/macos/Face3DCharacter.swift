@@ -2,12 +2,13 @@
 // cartoon monkey: brown fur, a peach face mask with a muzzle, big round ears, white eyes and a
 // blue cap worn backwards. Both wear the same expressions: the 2D drawing inflated into relief
 // (Face3DRender.swift), lying on the character's face surface. Sol, VRoid and Seed-san are VRM
-// models (Face3DVRM.swift) whose own expressions follow the mood.
+// models (Face3DVRM.swift) whose own expressions follow the mood. "Mine" is Sol fitted to the user's
+// photo on this Mac by tools/facefit.
 import Cocoa
 import RealityKit
 
 enum Face3DLook: String, CaseIterable {
-    case round, youngil, vroid, seed, sol
+    case round, youngil, vroid, seed, sol, mine   // mine: made from the user's photo (tools/facefit)
 
     static let key = "face3dLook"
     static var current: Face3DLook {
@@ -20,7 +21,7 @@ enum Face3DLook: String, CaseIterable {
         switch self {
         case .round: 0.78
         case .youngil: 0.66
-        case .sol: 0.82
+        case .sol, .mine: 0.82
         case .vroid, .seed: 0.8
         }
     }

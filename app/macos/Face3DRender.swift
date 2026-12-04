@@ -32,15 +32,19 @@ final class Face3DRenderer {
     private var rendering = false
     private(set) var rebuilds = 0
     let look: Face3DLook
+    private let stamp: Date?
+    /// The character's file changed since this renderer loaded it (Mine made again).
+    nonisolated var stale: Bool { look.vrm.flatMap(VRMStore.stamp) != stamp }
 
     /// A VRM character that is not downloaded yet throws `.notDownloaded` (and starts the
     /// download) before anything heavy is made.
     init(look: Face3DLook = .current) throws {
         self.look = look
-        if let c = look.vrm, case .download = c.source, !VRMStore.ready(c) {
+        if let c = look.vrm, !VRMStore.ready(c) {   // Mine before tools/facefit made it: the same wait
             VRMStore.fetch(c)
             throw Face3DError.notDownloaded
         }
+        stamp = look.vrm.flatMap(VRMStore.stamp)
         guard let device = MTLCreateSystemDefaultDevice() else { throw Face3DError.noGPU }
         renderer = try RealityRenderer()
         // VRM: unlit colors as painted, on a dark slate so dark hair stays apart from the bezel.
