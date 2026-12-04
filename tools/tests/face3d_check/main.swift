@@ -1,5 +1,6 @@
 // Checks of the 3D face (tests/test_face3d.py): Face3DLife's idle motion with a seeded random
-// source, then (macOS 15+) real offscreen renders of a few moods with Face3DRenderer.
+// source, then (macOS 15+) real offscreen renders of a few moods with Face3DRenderer, the VRM
+// characters if AIFACE_CHARACTERS_DIR has them, and the mapping of poses to VRM expressions.
 // Run: face3d_check <moods.json> [<folder for PNGs>]
 import Cocoa
 
@@ -132,6 +133,65 @@ if #available(macOS 15.0, *), args.count > 1 {
         } else { check(false, "youngil: no picture") }
         let warm = times.dropFirst()
         print(String(format: "3D renders: first %.0f ms, then %.1f ms on average", times.first! * 1000, warm.reduce(0, +) / Double(warm.count) * 1000))
+
+        // VRM characters (downloaded ones, from AIFACE_CHARACTERS_DIR): drawn, framed on the face, quick.
+        for look in [Face3DLook.vroid, .seed] {
+            guard let c = look.vrm, ProcessInfo.processInfo.environment["AIFACE_CHARACTERS_DIR"] != nil, VRMStore.ready(c) else {
+                print("vrm \(look.rawValue): not downloaded, skipped")
+                continue
+            }
+            let vrm = try! Face3DRenderer(look: look)
+            var picture: CGImage?, spent: [Double] = []
+            for (i, id) in ["happy", "laughing", "surprised", "sad"].enumerated() {
+                let pose = poseOf(framesOf(moods[id]!).last!)
+                for k in 0..<4 {
+                    let start = Date()
+                    finished = false
+                    vrm.render(pose, motion: Face3DMotion(), view: view, now: Double(i) + Double(k) * 0.05, mood: id) { picture = $0; finished = true }
+                    while !finished { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) }
+                    spent.append(Date().timeIntervalSince(start))
+                }
+            }
+            guard let picture else { check(false, "vrm \(look.rawValue): no picture"); continue }
+            let rep = NSBitmapImageRep(cgImage: picture)
+            let skin = rep.colorAt(x: 120, y: 150)!.usingColorSpace(.sRGB)!, back = rep.colorAt(x: 12, y: 120)!.usingColorSpace(.sRGB)!
+            check(skin.redComponent > 0.6 && skin.redComponent > skin.blueComponent + 0.1, "vrm \(look.rawValue): a face in the middle")
+            check(back.blueComponent > back.redComponent, "vrm \(look.rawValue): the slate backdrop at the side")
+            let average = spent.dropFirst().reduce(0, +) / Double(spent.count - 1)
+            check(average < 0.05, "vrm \(look.rawValue): a frame in under 50 ms")
+            print(String(format: "vrm %@: %.1f ms per frame", look.rawValue, average * 1000))
+            if let out { try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("vrm-\(look.rawValue)-sad.png")) }
+        }
+    }
+}
+
+// The mood's pose in VRM terms (no model needed).
+if #available(macOS 15.0, *) {
+    MainActor.assumeIsolated {
+        func pose(_ s: Double, brow: Double = 0, open: Double = 0, eyes: Int = Eye.normal, left: Double = 100, right: Double = 100) -> Pose {
+            var p = Pose()
+            p.v[P.smile] = s; p.v[P.brow] = brow; p.v[P.open] = open; p.v[P.left] = left; p.v[P.right] = right
+            p.eyes = eyes
+            return p
+        }
+        func expr(_ p: Pose, _ mood: String = "") -> [String: Float] { VRMFace.expressions(p, mood: mood, model: nil).expr }
+        let laughing = expr(pose(26, open: 20, eyes: Eye.happy))
+        check((laughing["happy"] ?? 0) > 0.9 && (laughing["aa"] ?? 0) > 0.5 && laughing["blink"] == nil, "vrm: laughing is happy with an open mouth")
+        let angry = expr(pose(-22, brow: -8.5, left: 30, right: 30))
+        check((angry["angry"] ?? 0) > 0.7 && (angry["sad"] ?? 0) < 0.2, "vrm: angry")
+        let sad = expr(pose(-22, brow: 7.5))
+        check((sad["sad"] ?? 0) > 0.7 && angry["angry"] != nil && sad["angry"] == nil, "vrm: sad")
+        check(expr(pose(18, left: 0, right: 0))["blink"] == 1, "vrm: shut eyes blink")
+        let wink = expr(pose(24, left: 0, right: 100))
+        check(wink["blinkRight"] == 1 && wink["blink"] == nil && wink["blinkLeft"] == nil, "vrm: the drawing's left eye is the character's right")
+        check((expr(pose(0, open: 20), "surprised")["surprised"] ?? 0) > 0.9, "vrm: surprised")
+        check((expr(pose(10, open: 20), "talking")["surprised"] ?? 0) < 0.3, "vrm: talking is not surprise")
+        check(expr(pose(-3, open: 18), "singing")["oh"] != nil, "vrm: singing rounds the mouth")
+        var look = pose(18)
+        look.v[P.x] = 9
+        look.v[P.y] = 4
+        let gaze = VRMFace.expressions(look, mood: "", model: nil)
+        check(gaze.gazeYaw > 15 && gaze.gazePitch < -5, "vrm: eyes to the viewer's right are the character's left, + y looks down")
     }
 }
 

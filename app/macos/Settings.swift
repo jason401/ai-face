@@ -321,8 +321,12 @@ final class SettingsStore: NSObject, ObservableObject {
     var foldersChanged: ((String) -> Void)?   // the menu refreshes its list (and shows errors)
     var openBoard: (() -> Void)?        // opens the board details window
     @Published var face3dLook = Face3DLook.current.rawValue {   // the 3D face's character
-        didSet { Face3DLook.current = Face3DLook(rawValue: face3dLook) ?? .round }
+        didSet {
+            Face3DLook.current = Face3DLook(rawValue: face3dLook) ?? .round
+            if let c = Face3DLook.current.vrm { VRMStore.fetch(c) }   // a VRM character comes down once
+        }
     }
+    @Published var face3dDownloads = 0   // a VRM character's download started or ended (Settings redraws)
     var openStream: (() -> Void)?       // opens the streaming test window
     var openAIDetail: ((AIDetailSection) -> Void)?   // opens the AI details auxiliary window
     @Published var activeAIDetail: AIDetailSection?

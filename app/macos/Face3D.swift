@@ -126,7 +126,10 @@ final class Face3DSource: VideoFrameSource {
         paused = !autoPlay
         guard #available(macOS 15.0, *) else { return }
         do {
-            renderer = try MainActor.assumeIsolated { try Face3DRenderer() }
+            renderer = try MainActor.assumeIsolated {
+                do { return try Face3DRenderer() }
+                catch Face3DError.notDownloaded { return try Face3DRenderer(look: .round) }   // until the character is here
+            }
         } catch {
             onError?(.playbackFailed(L("This Mac could not draw the 3D face.")))
             return
@@ -149,7 +152,7 @@ final class Face3DSource: VideoFrameSource {
 
     private func tick() {
         guard #available(macOS 15.0, *), !paused, !stopped, var renderer = renderer as? Face3DRenderer else { return }
-        if renderer.look != Face3DLook.current,   // another character picked in Settings
+        if renderer.look != Face3DLook.current,   // another character picked in Settings (or downloaded)
            let other = try? MainActor.assumeIsolated({ try Face3DRenderer() }) {
             self.renderer = other
             renderer = other
@@ -170,7 +173,7 @@ final class Face3DSource: VideoFrameSource {
         ticks += 1
         guard motion.fast || moving || ticks % 2 == 0 || now - started < 1 else { return }
         MainActor.assumeIsolated {
-            renderer.render(pose, motion: motion, view: view, now: now) { [weak self] image in
+            renderer.render(pose, motion: motion, view: view, now: now, mood: id) { [weak self] image in
                 guard let self, !self.stopped, !self.paused, let image, let rgb565 = Face3DSource.rgb565(image) else { return }
                 self.sequence &+= 1
                 self.onFrame?(VideoFrame(image: image, rgb565: rgb565, presentationTime: CMTime(seconds: now, preferredTimescale: 600),

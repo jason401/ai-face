@@ -25,6 +25,15 @@ The setup command for Transcribe installs whisper.cpp and downloads the speech a
 | FFmpeg | Decodes YouTube video | [FFmpeg license terms](https://ffmpeg.org/legal.html), which depend on build configuration |
 | Deno or Node.js | Optional JavaScript runtime used by yt-dlp | [Deno source and notices](https://github.com/denoland/deno) or [Node.js license and notices](https://github.com/nodejs/node/blob/main/LICENSE) |
 
+## Optional 3D face characters
+
+Picking a VRM character for the 3D face downloads its model once from the authors' repository into `~/Library/Application Support/AI Face/Characters`, checked by SHA-256. The models are not in this repository or the app.
+
+| Character | File | License / source |
+| --- | --- | --- |
+| VRoid sample | `VRM1_Constraint_Twist_Sample.vrm`, (c) 2022 pixiv Inc. | [VRM Public License 1.0](https://vrm.dev/licenses/1.0/) as set in the model (redistribution and modification allowed, credit not required); [pixiv/three-vrm](https://github.com/pixiv/three-vrm/tree/dev/packages/three-vrm/examples/models) |
+| Seed-san | `Seed-san.vrm`, (c) VirtualCast, Inc. | [VRM Public License 1.0](https://vrm.dev/licenses/1.0/) as set in the model (redistribution and modification allowed, **credit required**); [vrm-c/vrm-specification](https://github.com/vrm-c/vrm-specification/tree/master/samples/Seed-san) |
+
 Open-Meteo supplies weather and geocoding data over the network. See [weather data attribution](docs/USER_GUIDE.md#weather-aware-campfire).
 
 ## Fonts and images

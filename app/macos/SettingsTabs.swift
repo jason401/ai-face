@@ -254,10 +254,23 @@ struct AppearanceTab: View {
                 if Face3D.supported {
                     Divider()
                     SettingsRow(title: L("3D face")) {
-                        SettingsMenu(options: [(L("Round face"), "round"), (L("Youngil (monkey)"), "youngil")],
+                        SettingsMenu(options: [(L("Round face"), "round"), (L("Youngil (monkey)"), "youngil"),
+                                               (L("VRoid sample (VRM)"), "vroid"), (L("Seed-san (VRM)"), "seed")],
                                      selection: $store.face3dLook)
-                            .help(L("The character of the 3D face on the board (the cube button in the panel)."))
+                            .help(L("The character of the 3D face on the board (the cube button in the panel). A VRM character is downloaded once (about 11 MB) from its authors' repository."))
+                        if let c = Face3DLook(rawValue: store.face3dLook)?.vrm {
+                            Group {
+                                switch VRMStore.state(c) {
+                                case .downloading: Text(L("Downloading…"))
+                                case .failed(let why): Text(String(format: L("Download failed: %@"), why)).foregroundStyle(.red)
+                                case .idle: Text(VRMStore.ready(c) ? c.credit : "")
+                                }
+                            }
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                            .id(store.face3dDownloads)
+                        }
                     }
+                    .onReceive(NotificationCenter.default.publisher(for: VRMStore.changed)) { _ in store.face3dDownloads += 1 }
                 }
                 if store.saverType == "photo" || store.saverType == "slideshow" {
                     Divider()

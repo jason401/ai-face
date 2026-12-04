@@ -6,7 +6,8 @@
 //
 // The features' mesh is rebuilt only when the drawing changes; the head turning, the breathing
 // and the hops are only a transform. Effects off the face (waving hand, light bulb, praying
-// hands…) and the ring are drawn flat over the picture afterwards.
+// hands…) and the ring are drawn flat over the picture afterwards. A VRM character
+// (Face3DVRM.swift) takes the head's and the features' place.
 import Cocoa
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -26,17 +27,26 @@ final class Face3DRenderer {
     private let ci: CIContext
     private let world = Entity(), pivot = Entity()
     private var features: ModelEntity?
+    private var vrm: VRMFace?
     private var featuresKey = ""
     private var rendering = false
     private(set) var rebuilds = 0
     let look: Face3DLook
 
+    /// A VRM character that is not downloaded yet throws `.notDownloaded` (and starts the
+    /// download) before anything heavy is made.
     init(look: Face3DLook = .current) throws {
         self.look = look
+        if let c = look.vrm, !VRMStore.ready(c) {
+            VRMStore.fetch(c)
+            throw Face3DError.notDownloaded
+        }
         guard let device = MTLCreateSystemDefaultDevice() else { throw Face3DError.noGPU }
         renderer = try RealityRenderer()
-        renderer.cameraSettings.colorBackground = .color(CGColor(gray: 0, alpha: 1))
-        renderer.cameraSettings.isToneMappingEnabled = true
+        // VRM: unlit colors as painted, on a dark slate so dark hair stays apart from the bezel.
+        renderer.cameraSettings.colorBackground = .color(look.vrm == nil ? CGColor(gray: 0, alpha: 1)
+                                                                          : CGColor(srgbRed: 0.42, green: 0.45, blue: 0.55, alpha: 1))
+        renderer.cameraSettings.isToneMappingEnabled = look.vrm == nil
         renderer.lighting.resource = try Face3DRenderer.studio()
         renderer.lighting.intensityExponent = 2.4
         let camera = PerspectiveCamera()
@@ -51,7 +61,11 @@ final class Face3DRenderer {
         renderer.entities.append(world)
         world.addChild(pivot)
 
-        if look == .youngil {
+        if let c = look.vrm {
+            let face = try VRMFace(c)
+            pivot.addChild(face.root)
+            vrm = face
+        } else if look == .youngil {
             try Youngil.build(on: pivot, radius: Face3DRenderer.headRadius)
             let fill = DirectionalLight()   // fur is dark: light its shadow side too
             fill.light.intensity = 2600
@@ -90,19 +104,24 @@ final class Face3DRenderer {
     /// One picture of `pose` (the mood's, from FaceAnimator) moved by `motion`, with `view`'s
     /// ring; `done` on the main thread (nil if the GPU failed). One render at a time: a call while
     /// one runs is answered nil at once.
-    func render(_ pose: Pose, motion m: Face3DMotion, view: FaceView, now: Double, done: @escaping (CGImage?) -> Void) {
+    /// `mood` is the mood's id (VRM characters tell surprise from talking by it).
+    func render(_ pose: Pose, motion m: Face3DMotion, view: FaceView, now: Double, mood: String = "",
+                done: @escaping (CGImage?) -> Void) {
         guard !rendering else { return done(nil) }
         var p = pose
         p.v[P.left] *= 1 - m.blink
         p.v[P.right] *= 1 - m.blink
         p.v[P.x] += m.gazeX
         p.v[P.y] += m.gazeY
-        do { try updateFeatures(p, now: now, mono: view.mono) } catch { return done(nil) }
-
-        let deg = Float.pi / 180
-        pivot.orientation = simd_quatf(angle: Float(m.yaw) * deg, axis: [0, 1, 0])
-            * simd_quatf(angle: Float(m.pitch) * deg, axis: [1, 0, 0])
-            * simd_quatf(angle: Float(m.roll) * deg, axis: [0, 0, 1])
+        if let vrm {   // the neck and head joints turn, not the stage
+            do { try vrm.update(vrm.pose(p, motion: m, mood: mood, now: now)) } catch { return done(nil) }
+        } else {
+            do { try updateFeatures(p, now: now, mono: view.mono) } catch { return done(nil) }
+            let deg = Float.pi / 180
+            pivot.orientation = simd_quatf(angle: Float(m.yaw) * deg, axis: [0, 1, 0])
+                * simd_quatf(angle: Float(m.pitch) * deg, axis: [1, 0, 0])
+                * simd_quatf(angle: Float(m.roll) * deg, axis: [0, 0, 1])
+        }
         let s = look.scale * (1 + 0.012 * Float(m.breath))
         world.scale = SIMD3(repeating: s)
         world.position = [0, -look.drop + Float(m.rise), 0]
@@ -324,4 +343,4 @@ final class Face3DRenderer {
     }
 }
 
-enum Face3DError: Error { case noGPU }
+enum Face3DError: Error { case noGPU, notDownloaded }

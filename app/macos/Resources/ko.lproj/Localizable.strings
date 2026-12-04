@@ -640,4 +640,8 @@
 /* 3D face characters */
 "Round face" = "동그란 얼굴";
 "Youngil (monkey)" = "영일 (원숭이)";
-"The character of the 3D face on the board (the cube button in the panel)." = "보드에 띄우는 3D 얼굴의 캐릭터 (패널의 큐브 버튼).";
+"VRoid sample (VRM)" = "VRoid 샘플 (VRM)";
+"Seed-san (VRM)" = "Seed-san (VRM)";
+"The character of the 3D face on the board (the cube button in the panel). A VRM character is downloaded once (about 11 MB) from its authors' repository." = "보드에 띄우는 3D 얼굴의 캐릭터 (패널의 큐브 버튼). VRM 캐릭터는 처음 한 번 제작사 저장소에서 내려받아 (약 11 MB).";
+"Downloading…" = "내려받는 중…";
+"Download failed: %@" = "내려받기 실패: %@";
