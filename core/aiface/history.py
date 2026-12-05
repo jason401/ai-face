@@ -114,7 +114,7 @@ def recent(n=20, now=None):
 
 
 def picks(n=5, known=None, now=None, days=60):
-    """Moods the user picked by hand, newest first, each once (the menu's "Recent" list).
+    """Moods the user picked by hand, newest first, each once (the face picker's "Recent" list).
     AI choices are left out: they would fill the list with working moods. known: ids still
     in the catalog."""
     now = time.time() if now is None else now

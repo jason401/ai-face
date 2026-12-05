@@ -1,7 +1,7 @@
 // The panel under the menu bar face: the face, timer, keep awake, video, shared folders, Settings and Quit
-// in one place (it replaces the old click menu; right-click on the face still opens that menu).
+// in one place (it replaced the old menu).
 // - Peek: resting the pointer on the face for 0.15 s shows it without taking the keyboard
-//   from the app you are typing in; it hides when the pointer leaves. Quit and Install wait for a click.
+//   from the app you are typing in; it hides when the pointer leaves. Every button works here too.
 // - Pinned: clicking the face, or anywhere in a peek, pins it. It stays until the face is clicked
 //   again, Esc is pressed or something outside is clicked. Tab, Esc, ⌘, and ⌘Q work.
 // - Drag: while a folder is dragged anywhere, a small panel with the drop zone slides in.
@@ -156,7 +156,6 @@ final class FacePanel: NSObject {
     private var outsideSince = 0.0
     private var dropUntil = 0.0                 // stay a moment after a drop
     private var face = NSRect.zero
-    private var menuOpen = false
     private var monitors: [Any] = []
     private var fastTimer: Timer?
     static let openDelay = 0.15                 // resting this long opens a peek; passing over the face does not
@@ -171,15 +170,13 @@ final class FacePanel: NSObject {
     var pinned: Bool { return reason == .pinned }
 
     /// Called about 12 times a second with the face's frame on screen.
-    func tick(face: NSRect, menuOpen: Bool, now: Double) {
+    func tick(face: NSRect, now: Double) {
         self.face = face
-        self.menuOpen = menuOpen
         let mouse = NSEvent.mouseLocation
         if fastTimer == nil && face.insetBy(dx: -2, dy: -2).contains(mouse) { startFast() }   // missed the tracking area
         let down = NSEvent.pressedMouseButtons & 1 != 0
         let drag = NSPasteboard(name: .drag)
         if !down { dragCount = drag.changeCount }
-        if menuOpen { if reason != nil || visible { hide() }; return }
 
         // A folder is being dragged: a new drag pasteboard while the button is down.
         if down && drag.changeCount != dragCount {
@@ -241,7 +238,7 @@ final class FacePanel: NSObject {
             fastTimer = nil
             return
         }
-        tick(face: face, menuOpen: menuOpen, now: Date.timeIntervalSinceReferenceDate)
+        tick(face: face, now: Date.timeIntervalSinceReferenceDate)
     }
 
     static func folders(in pasteboard: NSPasteboard) -> Bool {
@@ -776,7 +773,7 @@ struct FacePanelView: View {
 
     /// The update's own card right above Settings | Quit, as in Cats in Menubar, so those buttons never move:
     /// Settings' step bar while it installs, and the new version with a small Update pill (Retry after a failure).
-    /// Only the pill takes the click, and like Quit only once the panel is pinned: a passing peek must not install.
+    /// Only the pill takes the click; like every other button it works in a peek too.
     private var update: some View {
         let failed = model.updateProgress?.failed ?? false
         let offer = model.updateOffer && (model.updateProgress == nil || failed)
@@ -801,12 +798,10 @@ struct FacePanelView: View {
                             .padding(.horizontal, 12).frame(height: 22)
                             .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor))
                             .contentShape(RoundedRectangle(cornerRadius: 6))
-                            .opacity(model.pinned ? 1 : 0.6)   // as Quit: a disabled plain button dims a little more
                     }
                     .buttonStyle(.plain)
-                    .disabled(!model.pinned)
                     .fixedSize()
-                    .help(model.pinned ? L("Install new version") : L("Click the panel once to pin it, then press this."))
+                    .help(L("Install new version"))
                     .accessibilityLabel(L("Install new version") + (model.updateNext.isEmpty ? "" : " (\(model.updateNext))"))
                 }
             }
@@ -821,15 +816,13 @@ struct FacePanelView: View {
         // Settings | Quit, the same in every panel (AI Illuminati, Cats in Menubar): pills with icons.
         HStack(spacing: 4) {
             footerButton("gearshape", L("Settings"), help: L("Settings…")) { panel.settings() }
-            footerButton("power", L("Quit"), help: L("Quit AI Face"), pinnedOnly: true) { panel.actions?.panelQuit() }
+            footerButton("power", L("Quit"), help: L("Quit AI Face")) { panel.actions?.panelQuit() }
         }
     }
 
-    /// Quit works only once the panel is pinned (a passing peek must not quit the app).
-    private func footerButton(_ symbol: String, _ title: String, help: String, pinnedOnly: Bool = false,
+    private func footerButton(_ symbol: String, _ title: String, help: String,
                               _ action: @escaping () -> Void) -> some View {
-        let enabled = !pinnedOnly || model.pinned
-        return Button(action: action) {
+        Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 10, weight: .medium))
                 Text(title).font(.system(size: 11)).lineLimit(1)
@@ -838,11 +831,9 @@ struct FacePanelView: View {
             .frame(maxWidth: .infinity).frame(height: 22)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
             .contentShape(RoundedRectangle(cornerRadius: 6))   // the whole pill takes the click
-            .opacity(enabled ? 1 : 0.6)   // a disabled plain button dims a little more by itself
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
-        .help(enabled ? help : L("Click the panel once to pin it, then press this."))
+        .help(help)
         .accessibilityLabel(help)
     }
 

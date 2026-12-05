@@ -1,56 +1,9 @@
 // The menu bar face. Click it (or rest the pointer on it) for the panel with everything
-// (FacePanel.swift); right-click opens the classic short menu: a bigger face on top, quick
-// actions, Settings…, Quit.
+// (FacePanel.swift). Right-click does nothing of its own, as in AI Illuminati and Cats in Menubar.
 import Cocoa
 import UniformTypeIdentifiers
 
-/// Top of the menu: a bigger animated face (click it to pick a face), the mood name, who
-/// chose it, and two small buttons on the right: campfire and clock.
-final class MenuHeader: NSView {
-    let face = NSImageView(frame: NSRect(x: 14, y: 10, width: 64, height: 64))
-    let faceButton = NSButton(frame: NSRect(x: 14, y: 10, width: 64, height: 64))
-    let fireButton = MenuHeader.symbolButton("flame", L("Light the campfire"), y: 44)
-    let clockButton = MenuHeader.symbolButton("clock", L("Show the clock"), y: 12)
-    let title = NSTextField(labelWithString: "")
-    let detail = NSTextField(labelWithString: "")
-    let extra = NSTextField(labelWithString: "")
-
-    static func symbolButton(_ symbol: String, _ tip: String, y: CGFloat) -> NSButton {
-        let b = NSButton(frame: NSRect(x: 214, y: y, width: 28, height: 28))
-        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-        b.bezelStyle = .recessed
-        b.showsBorderOnlyWhileMouseInside = true
-        b.toolTip = tip
-        return b
-    }
-
-    init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 252, height: 84))
-        face.imageScaling = .scaleProportionallyUpOrDown
-        addSubview(face)
-        faceButton.isTransparent = true   // the face itself is the button
-        faceButton.toolTip = L("Choose a face")
-        for b in [faceButton, fireButton, clockButton] { addSubview(b) }
-        title.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        detail.font = NSFont.systemFont(ofSize: 12)
-        detail.textColor = .secondaryLabelColor
-        extra.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        extra.textColor = .secondaryLabelColor
-        title.frame = NSRect(x: 88, y: 50, width: 120, height: 20)
-        detail.frame = NSRect(x: 88, y: 31, width: 120, height: 16)
-        extra.frame = NSRect(x: 88, y: 13, width: 120, height: 16)
-        for label in [title, detail, extra] {
-            label.lineBreakMode = .byTruncatingTail
-            addSubview(label)
-        }
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("not used")
-    }
-}
-
-final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
+final class StatusController: NSObject, FacePanelActions {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let animator = FaceAnimator()
     let fire = Campfire()
@@ -59,7 +12,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     var board = false
     var moods: [String: [String: Any]] = [:]
     var moodList: [[String: Any]] = []
-    var recent: [String] = []            // moods picked by hand, newest first (menu "Recent")
+    var recent: [String] = []            // moods picked by hand, newest first (picker "Recent")
     // Keep awake (lid closed), from /view: available on this Mac, set up, on, turned on here, seconds left
     var awakeSupported = false
     var awakeReady = false
@@ -69,7 +22,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     var awakePaused = 0                     // s left of the user's pause of automatic requests
     var updateAvailable = false             // a new version waits for "Install new version" (or failed: retry)
     var updateNext = ""                     // its short hash
-    var folders: [SharedFolder] = []        // shared folders, for the menu (refreshed every 15 s)
+    var folders: [SharedFolder] = []        // shared folders (refreshed every 15 s)
     private var folderPolls = 0
     private let folderAdder = SettingsStore()
     private lazy var panel: FacePanel = {
@@ -82,7 +35,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         panel.highlight = { [weak self] on in   // after the button's own click tracking
             DispatchQueue.main.async { self?.item.button?.highlight(on) }
         }
-        folderAdder.foldersChanged = { [weak self] notice in   // the menu's list, and errors the panel does not show
+        folderAdder.foldersChanged = { [weak self] notice in   // the list, and errors the panel does not show
             self?.loadFolders()
             if !notice.isEmpty && !panel.visible { self?.showNotice(notice) }
         }
@@ -94,12 +47,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     var openSettings: (() -> Void)?
     private var icons: [String: NSImage] = [:]
 
-    private let menu = NSMenu()
-    private let header = MenuHeader()
-    private let headerItem = NSMenuItem()
-    private var menuOpen = false
     private var updateProgress: UpdateProgress?
-    private let updateProgressItem = NSMenuItem()
     private var polling = false
     private var drawTimer: Timer?
     private var pollTimer: Timer?
@@ -116,22 +64,11 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
     override init() {
         super.init()
         item.button?.toolTip = "AI Face"
-        menu.delegate = self
-        menu.autoenablesItems = false
-        // No item.menu: a click opens the panel; the menu is lent to the item only for a right-click.
+        // No menu: a click opens the panel (left-click only, the button's default).
         item.button?.target = self
         item.button?.action = #selector(clicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.setAccessibilityLabel("AI Face")
-        headerItem.view = header
-        header.faceButton.target = self
-        header.faceButton.action = #selector(showPicker)
-        header.fireButton.target = self
-        header.fireButton.action = #selector(campfire)
-        header.clockButton.target = self
-        header.clockButton.action = #selector(clock)
-        rebuildMenu()
-        // .common: keep animating while the menu is open (event tracking run loop mode).
+        // .common: keep animating during event tracking (a drag, a resize).
         let draw = Timer(timeInterval: 1.0 / 12, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         draw.tolerance = 0.02
         RunLoop.main.add(draw, forMode: .common)
@@ -164,15 +101,13 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
                 self.moodList = list
                 self.icons = [:]
                 self.loadRecent()
-                self.rebuildMenu()
                 self.applyEmotion(self.pendingEmotion)
             }
         }
-        if menuOpen || panel.visible {
+        if panel.visible {
             API.shared.getJSON("update") { [weak self] json in
                 guard let self = self, let data = json as? [String: Any] else { return }
                 self.updateProgress = (data["progress"] as? [String: Any]).flatMap(UpdateProgress.init)
-                self.updateProgressItem.isHidden = self.updateProgress == nil
             }
         }
         if folderPolls % 15 == 0 { loadFolders() }
@@ -223,13 +158,6 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
             self?.heatSent = false
             self?.poll()
         }
-    }
-
-    func awakeText(_ now: Double) -> String? {
-        guard view.awake else { return nil }
-        guard awakeEnd > now else { return L("☀ Awake") }
-        let left = Int((awakeEnd - now).rounded(.up))
-        return String(format: L("☀ Awake · %ld:%02ld left"), left / 3600, left % 3600 / 60)
     }
 
     private func loadRecent() {
@@ -360,12 +288,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         let face = renderFace(side: side, inset: 2, view: view, pose: animator.pose, fire: fire, now: now,
                               offset: bounce(now))
         item.button?.image = Transcriber.shared.capturing ? Self.recDot(face) : face
-        if menuOpen {
-            updateHeader(now)
-            if let summary = updateSummary { updateProgressItem.title = summary }
-        }
         if let face = item.button?.window?.frame, API.shared.ready {
-            panel.tick(face: face, menuOpen: menuOpen, now: now)
+            panel.tick(face: face, now: now)
         }
         if panel.visible { syncPanel(now) }
     }
@@ -473,16 +397,8 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         }
     }
 
-    /// Left click: the panel. Right-click (or control-click): the classic menu.
+    /// A click: the panel.
     @objc func clicked() {
-        let event = NSApp.currentEvent
-        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            panel.hide()
-            item.menu = menu
-            item.button?.performClick(nil)   // opens the menu and returns when it closes
-            item.menu = nil
-            return
-        }
         panel.toggle()
     }
 
@@ -514,122 +430,6 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         return h > 0 ? String(format: "%ld:%02ld:%02ld", h, m, s) : String(format: "%02ld:%02ld", m, s)
     }
 
-    private func updateHeader(_ now: Double) {
-        header.face.image = renderFace(side: 64, inset: 1, view: view, pose: animator.pose, fire: fire, now: now,
-                                       offset: bounce(now))
-        header.title.stringValue = name.isEmpty ? "AI Face" : name
-        header.detail.stringValue = view.kind == "face" ? ownerName(view.owner) : (board ? L("Showing on the board") : L("Showing in the menu bar"))
-        header.extra.stringValue = timerText(now) ?? awakeText(now) ?? (board ? L("● Board connected") : L("○ No board"))
-        header.fireButton.state = view.kind == "fire" ? .on : .off
-        header.clockButton.state = view.kind == "clock" ? .on : .off
-    }
-
-    // MARK: - Menu
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === self.menu { rebuildMenu() }
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        guard menu === self.menu else { return }
-        menuOpen = true
-        updateHeader(Date.timeIntervalSinceReferenceDate)
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        if menu === self.menu { menuOpen = false }
-    }
-
-    private func add(_ menu: NSMenu, _ title: String, _ action: Selector?, key: String = "", object: Any? = nil) -> NSMenuItem {
-        let it = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        it.target = self
-        it.representedObject = object
-        menu.addItem(it)
-        return it
-    }
-
-    private func rebuildMenu() {
-        menu.removeAllItems()
-        menu.addItem(headerItem)
-        menu.addItem(.separator())
-
-        if view.timerEnd > 0 {
-            _ = add(menu, L("Cancel timer"), #selector(cancelTimer))
-        }
-        let timer = add(menu, L("Timer"), nil)
-        let timerMenu = NSMenu()
-        timerMenu.autoenablesItems = false
-        for minutes in [5, 25, 50] {
-            _ = add(timerMenu, minutesText(minutes), #selector(startTimer(_:)), object: minutes)
-        }
-        timerMenu.addItem(.separator())
-        _ = add(timerMenu, L("Custom…"), #selector(customTimer))
-        timer.submenu = timerMenu
-        if awakeSupported {
-            // Short: the state only when it is on; the explanation is in Settings → AI → Keep awake.
-            let now = Date.timeIntervalSinceReferenceDate
-            let title = view.awake ? (awakeText(now) ?? L("Keep awake")) : L("Keep awake")
-            let item = add(menu, title, nil)
-            let sub = NSMenu()
-            sub.autoenablesItems = false
-            if awakeReady {
-                for minutes in [60, 120, 240] {
-                    _ = add(sub, minutesText(minutes), #selector(startAwake(_:)), object: minutes)
-                }
-                if !awakeLeases.isEmpty {
-                    sub.addItem(.separator())
-                    for lease in awakeLeases {   // who keeps it awake, and for how long
-                        let label = (lease["label"] as? String) ?? ""
-                        let left = (lease["left"] as? NSNumber)?.intValue ?? 0
-                        let job = (lease["job"] as? Bool) ?? false
-                        let line = add(sub, job ? String(format: L("%@ · while it runs"), label)
-                                                : String(format: L("%@ · %ld min"), label, (left + 59) / 60), nil)
-                        line.isEnabled = false
-                    }
-                }
-                if view.awake {
-                    sub.addItem(.separator())
-                    _ = add(sub, L("Turn off all"), #selector(stopAwake))
-                }
-                if awakePaused > 0 {
-                    sub.addItem(.separator())
-                    let line = add(sub, String(format: L("Automatic keep awake paused · %ld min"), (awakePaused + 59) / 60), nil)
-                    line.isEnabled = false
-                    _ = add(sub, L("Resume automatic keep awake"), #selector(resumeAwake))
-                }
-            } else {
-                _ = add(sub, L("Set up…"), #selector(setUpAwake))
-            }
-            item.submenu = sub
-        }
-
-        let shared = add(menu, L("Shared folders"), nil)
-        let sharedMenu = NSMenu()
-        sharedMenu.autoenablesItems = false
-        for folder in folders {
-            let it = add(sharedMenu, folder.name, folder.missing ? nil : #selector(toggleFolder(_:)), object: folder.id)
-            it.state = folder.on && !folder.missing ? .on : .off
-            it.isEnabled = !folder.missing
-            it.toolTip = folder.missing ? L("Not found: moved or deleted?") : folder.shortPath
-        }
-        if !folders.isEmpty { sharedMenu.addItem(.separator()) }
-        _ = add(sharedMenu, L("Add folder…"), #selector(addFolder))
-        _ = add(sharedMenu, L("Manage folders…"), #selector(settings))
-        shared.submenu = sharedMenu
-
-        menu.addItem(.separator())
-        updateProgressItem.isEnabled = false
-        updateProgressItem.isHidden = updateProgress == nil
-        updateProgressItem.title = updateSummary ?? ""
-        menu.addItem(updateProgressItem)
-        if let title = installTitle {   // like AI Illuminati: found by itself, installed only from here or Settings
-            _ = add(menu, title, #selector(installUpdate))
-        }
-        if updateProgress != nil || installTitle != nil { menu.addItem(.separator()) }   // its own block above Settings
-        _ = add(menu, L("Settings…"), #selector(settings), key: ",")
-        _ = add(menu, L("Quit AI Face"), #selector(quit), key: "q")
-    }
-
     /// Recent picks first, then every group, in the server's order.
     private func pickerSections() -> [(String, [[String: Any]])] {
         var sections: [(String, [[String: Any]])] = []
@@ -645,16 +445,6 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         }
         for g in order { sections.append((g, byGroup[g] ?? [])) }
         return sections
-    }
-
-    /// Clicking the big face in the menu: close the menu and open the panel at the face picker.
-    @objc func showPicker() {
-        menu.cancelTracking()
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.panel.show(.pinned)
-            self.panel.pickFaces()
-        }
     }
 
     func panelFaces() -> NSViewController? {
@@ -842,64 +632,9 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         poll()
     }
 
-    @objc func startTimer(_ sender: NSMenuItem) {
-        let minutes = (sender.representedObject as? Int) ?? 25
-        API.shared.call("timer", ["seconds": minutes * 60]) { [weak self] ok, reply in self?.report(ok, reply) }
-    }
-
-    @objc func customTimer() {
-        let alert = NSAlert()
-        alert.messageText = L("Timer")
-        alert.informativeText = L("How many minutes? (1–1440)")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
-        field.stringValue = "15"
-        alert.accessoryView = field
-        alert.addButton(withTitle: L("Start"))
-        alert.addButton(withTitle: L("Cancel"))
-        NSApp.activate(ignoringOtherApps: true)
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
-        guard let minutes = Double(text), minutes > 0, minutes <= 1440 else {
-            report(false, ["message": L("Enter 1 to 1440 minutes.")])
-            return
-        }
-        API.shared.call("timer", ["seconds": Int((minutes * 60).rounded())]) { [weak self] ok, reply in self?.report(ok, reply) }
-    }
-
-    @objc func cancelTimer() {
-        API.shared.call("timer", ["seconds": 0]) { [weak self] ok, reply in self?.report(ok, reply) }
-    }
-
-    @objc func campfire() {
-        menu.cancelTracking()
-        panelMode("FIRE")
-    }
-
-    @objc func clock() {
-        menu.cancelTracking()
-        panelMode("CLOCK")
-    }
-
-    @objc func startAwake(_ sender: NSMenuItem) {
-        let minutes = (sender.representedObject as? Int) ?? 60
-        API.shared.call("awake", ["minutes": minutes]) { [weak self] ok, reply in self?.report(ok, reply) }
-    }
-
-    @objc func stopAwake() {
-        API.shared.call("awake", ["minutes": 0]) { [weak self] ok, reply in self?.report(ok, reply) }
-    }
-
-    @objc func resumeAwake() {
+    func resumeAwake() {
         API.shared.call("awake_resume") { [weak self] ok, reply in self?.report(ok, reply) }
     }
-
-    @objc func setUpAwake() {
-        API.shared.call("awake_setup") { [weak self] ok, reply in self?.report(ok, reply) }
-    }
-
-    /// "Update · Build · 1 min 12 s elapsed", as in AI Illuminati's panel.
-    private var updateSummary: String? { updateProgress.map { L("Update") + " " + $0.summary(at: Date()) } }
 
     /// "Install new version (a1b2c3d)": offered while no install runs, and again after one failed (a retry).
     private var installTitle: String? {
@@ -907,27 +642,9 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         return L("Install new version") + (updateNext.isEmpty ? "" : " (\(updateNext))")
     }
 
-    @objc func installUpdate() {
+    func installUpdate() {
         updateAvailable = false
         API.shared.call("update_install")
-    }
-
-    @objc func toggleFolder(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, let folder = folders.first(where: { $0.id == id }) else { return }
-        API.shared.post("folders", ["op": "on", "id": id, "on": !folder.on]) { [weak self] _, _ in self?.loadFolders() }
-    }
-
-    @objc func addFolder() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.prompt = L("Share")
-        panel.message = L("Choose folders the AIs may read.")
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return }
-        // The same steps as the settings window (it asks before a big folder).
-        self.panel.store.addFolders(panel.urls)
     }
 
     private func showNotice(_ text: String) {
@@ -939,11 +656,7 @@ final class StatusController: NSObject, NSMenuDelegate, FacePanelActions {
         alert.runModal()
     }
 
-    @objc func settings() {
-        openSettings?()
-    }
-
-    @objc func quit() {
+    func quit() {
         NSApp.terminate(nil)
     }
 }

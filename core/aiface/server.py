@@ -351,7 +351,7 @@ def main():
                 if self.path.startswith('/history/week'):
                     return self.reply(200, history.week(day))
                 return self.reply(200, history.summary(day, face_modes.emotions()))
-            if self.path == '/recent':   # the menu's "Recent": moods picked by hand
+            if self.path == '/recent':   # the face picker's "Recent": moods picked by hand
                 return self.reply(200, history.picks(5, {m['id'] for m in face_modes.emotions()}))
             if self.path.startswith('/expression'):   # for the MCP server's get_expression
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

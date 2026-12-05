@@ -135,8 +135,6 @@
 
 /* Keep awake */
 "Keep awake" = "깨어 있기";
-"☀ Awake" = "☀ 깨어 있음";
-"☀ Awake · %ld:%02ld left" = "☀ 깨어 있음 · %ld:%02ld 남음";
 "Turn off" = "끄기";
 "Set up…" = "설정…";
 "Remove…" = "제거…";
@@ -282,7 +280,6 @@
 "Shared folders" = "공유 폴더";
 "Add folders…" = "폴더 추가…";
 "Add folder…" = "폴더 추가…";
-"Manage folders…" = "폴더 관리…";
 "Share" = "공유";
 "Share anyway" = "그래도 공유";
 "Choose" = "선택";
@@ -435,7 +432,6 @@
 "Allow AI Face in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen AI Face." = "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 AI Face를 허용한 뒤, AI Face를 껐다 다시 켜 주세요.";
 "Could not find this screen." = "이 화면을 찾지 못했어요.";
 "Back" = "뒤로";
-"Click the panel once to pin it, then press this." = "패널을 한 번 클릭해 고정한 뒤 눌러 주세요.";
 "AI access" = "AI 사용";
 "Off: no AI can read or change the calendar. Your choices below are kept for when you turn it back on." = "끄면 어떤 AI도 캘린더를 읽거나 바꿀 수 없어요. 아래 선택은 그대로 두었다가 다시 켜면 돌아와요.";
 "Off: no AI can read mail. Your choices below are kept for when you turn it back on." = "끄면 어떤 AI도 메일을 읽을 수 없어요. 아래 선택은 그대로 두었다가 다시 켜면 돌아와요.";
