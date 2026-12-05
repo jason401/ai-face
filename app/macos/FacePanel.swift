@@ -71,7 +71,6 @@ final class PanelVideoPreview: ObservableObject {
 /// Everything the panel shows. The controller sets it only when a value changes.
 final class PanelModel: ObservableObject {
     enum Page { case main, faces }
-    @Published var pinned = false
     @Published var compact = false          // opened by a folder drag: only the drop zone and the folders
     @Published var page = Page.main
     @Published var title = "AI Face"
@@ -262,7 +261,6 @@ final class FacePanel: NSObject {
         reason = why
         outsideSince = 0
         hoverSince = 0
-        model.set(\.pinned, why == .pinned)
         model.set(\.compact, why == .drag)
         if !wasVisible {
             store.loadFolders()
@@ -288,7 +286,6 @@ final class FacePanel: NSObject {
         guard visible, reason != .pinned else { return }
         reason = .pinned
         outsideSince = 0
-        model.set(\.pinned, true)
         watchClicks()
         highlight?(true)
     }
@@ -299,7 +296,6 @@ final class FacePanel: NSObject {
         if face.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation) { hoverArmed = false }
         reason = nil
         outsideSince = 0
-        model.set(\.pinned, false)
         guard let p = panel, p.isVisible else { reset(); return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.08; p.animator().alphaValue = 0 }) {
             if self.reason == nil {

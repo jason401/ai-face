@@ -117,7 +117,7 @@ import SwiftUI
                        progress: UpdateProgress? = nil, offer: Bool = true) -> AnyView {
             let panel = FacePanel(store: store)
             let m = panel.model
-            m.pinned = pinned; m.compact = compact
+            m.compact = compact
             m.title = "Happy"; m.detail = L("Chosen by Claude")
             // Peek: everything running (25m lit, the red stop button). Pinned: idle, with the custom timer open.
             m.extra = pinned ? (awake ? "☀0:42" : L("● Board connected")) : (awake ? "⏱12:05  ☀0:42" : "⏱12:05")
