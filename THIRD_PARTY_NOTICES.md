@@ -34,17 +34,6 @@ Picking a VRM character for the 3D face downloads its model once from the author
 | VRoid sample | `VRM1_Constraint_Twist_Sample.vrm`, (c) 2022 pixiv Inc. | [VRM Public License 1.0](https://vrm.dev/licenses/1.0/) as set in the model (redistribution and modification allowed, credit not required); [pixiv/three-vrm](https://github.com/pixiv/three-vrm/tree/dev/packages/three-vrm/examples/models) |
 | Seed-san | `Seed-san.vrm`, (c) VirtualCast, Inc. | [VRM Public License 1.0](https://vrm.dev/licenses/1.0/) as set in the model (redistribution and modification allowed, **credit required**); [vrm-c/vrm-specification](https://github.com/vrm-c/vrm-specification/tree/master/samples/Seed-san) |
 
-### Character from a photo (tools/facefit)
-
-`tools/facefit/setup.sh` installs these on the user's Mac, in `~/Library/Caches/AI Face/facefit`; they are not in this repository or the app. Photos are processed locally.
-
-| Component | Use | License / source |
-| --- | --- | --- |
-| MediaPipe (Python) | Face landmarks and segmentation | [Apache License 2.0](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE) |
-| Face Landmarker, selfie multiclass segmenter models; canonical face model | The same | [Apache License 2.0](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker), [canonical_face_model.obj](https://github.com/google-ai-edge/mediapipe/tree/master/mediapipe/modules/face_geometry/data) |
-| NumPy, SciPy, Pillow | Fitting and images | BSD-style licenses ([NumPy](https://numpy.org/doc/stable/license.html), [SciPy](https://github.com/scipy/scipy/blob/main/LICENSE.txt), [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE)) |
-| US Congress official portraits | Measured once for `tools/facefit/reference.json` (averages only) | Public domain, [unitedstates/images](https://github.com/unitedstates/images) |
-
 Open-Meteo supplies weather and geocoding data over the network. See [weather data attribution](docs/USER_GUIDE.md#weather-aware-campfire).
 
 ## Fonts and images

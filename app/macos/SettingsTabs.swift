@@ -255,18 +255,15 @@ struct AppearanceTab: View {
                     Divider()
                     SettingsRow(title: L("3D face")) {
                         SettingsMenu(options: [(L("Round face"), "round"), (L("Youngil (monkey)"), "youngil"),
-                                               (L("VRoid sample (VRM)"), "vroid"), (L("Seed-san (VRM)"), "seed"),
-                                               ("Sol (VRM)", "sol"), (L("My character (from a photo)"), "mine")],
+                                               (L("VRoid sample (VRM)"), "vroid"), (L("Seed-san (VRM)"), "seed")],
                                      selection: $store.face3dLook)
-                            .help(L("The character of the 3D face on the board (the cube button in the panel). The VRoid and Seed-san samples download on first use (about 11 MB each)."))
+                            .help(L("The character of the 3D face on the board (the cube button in the panel). A VRM character is downloaded once (about 11 MB) from its authors' repository."))
                         if let c = Face3DLook(rawValue: store.face3dLook)?.vrm {
                             Group {
                                 switch VRMStore.state(c) {
                                 case .downloading: Text(L("Downloading…"))
                                 case .failed(let why): Text(String(format: L("Download failed: %@"), why)).foregroundStyle(.red)
-                                case .idle:
-                                    if case .local = c.source, !VRMStore.ready(c) { Text(L("Not made yet: tools/facefit makes it from a photo.")) }
-                                    else { Text(VRMStore.ready(c) ? L(c.credit) : "") }
+                                case .idle: Text(VRMStore.ready(c) ? c.credit : "")
                                 }
                             }
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
