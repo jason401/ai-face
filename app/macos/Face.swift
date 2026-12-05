@@ -577,7 +577,7 @@ func renderFace(side: CGFloat, inset: CGFloat, view v: FaceView, pose p: Pose, f
 /// The border ring in 240 space (y down): the timer, or who chose the face when `owned` (the
 /// campfire, clock and photos are not anyone's answer, as on the board), and the keep awake sun.
 /// Shared by the menu bar face and the 3D face (Face3D.swift).
-/// `width` 12 reads at menu-bar size; the board's own ring is 6 px at radius 113–119 (`RING_IN`/`RING_OUT`).
+/// `width` 12 reads at menu-bar size; the board's own ring is 2 px at radius 117–119 (`RING_IN`/`RING_OUT`).
 func drawFaceRing(_ v: FaceView, now: Double, owned: Bool, width RW: Double = 12, inset: Double = 0) {
     let o = inset + RW / 2   // the stroke's centre line, from the edge
     let circle = NSBezierPath(ovalIn: NSRect(x: o, y: o, width: 240 - 2 * o, height: 240 - 2 * o))

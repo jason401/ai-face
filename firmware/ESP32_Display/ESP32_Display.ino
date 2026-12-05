@@ -103,7 +103,7 @@ uint32_t frameStart=0, lastDraw=0;
 // 12 o'clock with a soft blended edge instead of switching at once.
 const int OWNER_COLORS=4;
 const uint8_t OWNER_RGB[OWNER_COLORS][3]={{255,255,255},{0xD9,0x77,0x57},{0x10,0xA3,0x7F},{0xFF,0xD6,0x73}};
-const int RING_IN=113, RING_OUT=119, RING_SEGS=180;   // 2-degree segments
+const int RING_IN=117, RING_OUT=119, RING_SEGS=180;   // a thin 2 px band; 2-degree segments
 const float RING_BAND=60.0f;                          // width of the blended edge (degrees)
 const uint32_t RING_MS=1200;                          // sweep duration
 // A clock hand drawn over a photo. Defined this early on purpose: the Arduino builder puts
@@ -112,7 +112,7 @@ const uint32_t RING_MS=1200;                          // sweep duration
 struct Hand { float x0,y0,x1,y1,w; };
 // Precomputed corner points of the 2-degree ring segments.
 struct RingGeo { int16_t ix[RING_SEGS+1], iy[RING_SEGS+1], ox[RING_SEGS+1], oy[RING_SEGS+1]; };
-RingGeo OWNER_RING;   // r 113-119: owner color (faces); the timer uses it on the clock screen
+RingGeo OWNER_RING;   // r 117-119: owner color (faces); the timer uses it on the clock screen
 RingGeo TIMER_RING;   // r 104-110: countdown timer just inside the owner ring (faces)
 typedef uint16_t (*RingColorFn)(float);
 void perfNote(uint32_t &avg,uint32_t start) { uint32_t d=micros()-start; avg=avg ? (avg*7+d)/8 : d; }
@@ -949,7 +949,7 @@ uint16_t fireCell(int cx,int cy,int flick) {
 }
 
 // The whole screen, one row of cells (240 x 4 px = 1920 bytes) at a time. A running timer is
-// drawn into the same rows (r 113-119), so the fire never paints over it and it never flickers.
+// drawn into the same rows (r 117-119), so the fire never paints over it and it never flickers.
 void drawFire() {
   int flick=170+(int)(fireRand()%60);
   uint16_t *row=(uint16_t*)photoBuf;
@@ -964,10 +964,10 @@ void drawFire() {
     int y0=(cy+FE)*FCELL;
     if(timer) for(int k=0;k<FCELL;k++) {
       int dy=y0+k-CY;
-      if(abs(dy)>119) continue;
+      if(abs(dy)>RING_OUT) continue;
       for(int x=0;x<W;x++) {
         int dx=x-CX, d2=dx*dx+dy*dy;
-        if(d2<113*113 || d2>119*119) continue;
+        if(d2<RING_IN*RING_IN || d2>RING_OUT*RING_OUT) continue;
         float a=atan2f((float)dx,(float)-dy)*RAD_TO_DEG; if(a<0) a+=360.0f;
         uint16_t c=cdColor((int)(a/2)*2+1.0f);
         if(c!=C_BLACK) row[k*W+x]=c;   // a blinking alarm shows the sky in its off moments

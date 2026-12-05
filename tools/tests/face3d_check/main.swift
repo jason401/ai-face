@@ -104,7 +104,7 @@ if #available(macOS 15.0, *), args.count > 1 {
             func color(_ x: Int, _ y: Int) -> NSColor { rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)! }
             check(color(70, 150).brightnessComponent > 0.5, "\(id): the head is lit")
             check(color(2, 2).brightnessComponent < 0.1, "\(id): the corner is black")
-            let ring = color(120, 3)   // Claude's orange ring at the top
+            let ring = color(120, 2)   // Claude's orange ring at the top (r 117-119, as on the board)
             check(ring.redComponent > 0.8 && ring.blueComponent < 0.3, "\(id): the owner ring is drawn")
             if let out {
                 try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(id).png"))
