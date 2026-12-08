@@ -162,6 +162,26 @@ import SwiftUI
         hiddenProbe.setMessagesShown(hiddenProbe.messagesChats[1], true)
         precondition(hiddenProbe.messagesHidden == [99, 12] && hiddenProbe.messagesChats.map { $0.shown } == [false, true],
                      "Read checkboxes must edit the hidden ROWID list")
+        store.kakaoState = "ready"; store.kakaoVersion = "26.10.0"; store.kakaoOn = true; store.kakaoGroups = true
+        store.kakaoRooms = [KakaoRoom(name: "Lab group", group: true, shown: true), KakaoRoom(name: "Mom", group: false, shown: true),
+                            KakaoRoom(name: "Ad channel", group: false, shown: false)]
+        store.kakaoHidden = ["Ad channel"]
+        store.kakaoLast = "Read by Claude · 1 min ago"
+        let forwardStore = SettingsStore()
+        forwardStore.kakaoState = "forwarded"; forwardStore.kakaoPeer = "Mac mini"; forwardStore.kakaoPeerConnected = true
+        forwardStore.kakaoPeerAIs = ["claude"]
+        let offKakaoStore = SettingsStore()
+        offKakaoStore.kakaoState = "kakao_not_installed"
+        func mirrorView(_ role: MirrorConfig.Role) -> AnyView {
+            let s = SettingsStore()
+            var config = MirrorConfig()
+            config.role = role
+            s.mirrorConfig = config
+            MirrorController.shared.status = role == .share
+                ? MirrorStatus(connected: true, device: "MacBook Pro", virtualDisplay: true)
+                : MirrorStatus(connected: true, device: "Mac mini", latencyMS: 18, peers: ["Mac mini"], remoteKakao: "ready", unread: 3)
+            return AnyView(MirrorTab(store: s))
+        }
         func aiDetail(_ section: AIDetailSection) -> AnyView {
             store.activeAIDetail = section
             return AnyView(AIDetailWindowView(store: store))
@@ -181,6 +201,10 @@ import SwiftUI
             ("2detail-calendar", { aiDetail(.calendar) }),
             ("2detail-mail", { aiDetail(.mail) }),
             ("2detail-messages", { aiDetail(.messages) }),
+            ("2detail-kakao", { aiDetail(.kakaoTalk) }),
+            ("2detail-kakao-forwarded", { forwardStore.activeAIDetail = .kakaoTalk; return AnyView(AIDetailWindowView(store: forwardStore)) }),
+            ("2detail-kakao-missing", { offKakaoStore.activeAIDetail = .kakaoTalk; return AnyView(AIDetailWindowView(store: offKakaoStore)) }),
+            ("7mirror-off", { mirrorView(.off) }), ("7mirror-share", { mirrorView(.share) }), ("7mirror-view", { mirrorView(.view) }),
             ("2detail-messages-nofda", { noFDAStore.activeAIDetail = .messages; return AnyView(AIDetailWindowView(store: noFDAStore)) }),
             ("2detail-awake", { aiDetail(.keepAwake) }),
             ("2detail-transcribe", { UserDefaults.standard.set("whisper", forKey: Transcriber.engineKey); return aiDetail(.transcribe) }),
@@ -212,6 +236,33 @@ import SwiftUI
                 window.contentView = nil
             }
         }
+        // The window's toolbar with all five tabs at the settings width: every tab must fit (no overflow).
+        let tabs = NSTabViewController()
+        tabs.tabStyle = .toolbar
+        for (title, symbol) in [(L("General"), "gearshape"), (L("Appearance"), "paintbrush"), (L("AI"), "sparkles"),
+                                (L("Mirroring"), "rectangle.on.rectangle"), (L("History"), "chart.bar")] {
+            let vc = NSViewController()
+            vc.view = NSView(frame: NSRect(origin: .zero, size: NSSize(width: SettingsWindowController.size.width, height: 40)))
+            let item = NSTabViewItem(viewController: vc)
+            item.label = title
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
+        }
+        let tabWindow = NSWindow(contentViewController: tabs)
+        tabWindow.styleMask = [.titled, .closable]
+        tabWindow.setContentSize(NSSize(width: SettingsWindowController.size.width, height: 40))
+        tabWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        tabWindow.orderFrontRegardless()
+        for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        if let frameView = tabWindow.contentView?.superview {
+            let bitmap = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds)!
+            frameView.cacheDisplay(in: frameView.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])!
+                .write(to: output.appendingPathComponent("\(APP_LANGUAGE)-0tabs.png"))
+        }
+        let visible = tabWindow.toolbar?.visibleItems?.count ?? -1
+        print("\(APP_LANGUAGE) toolbar: \(visible) of \(tabWindow.toolbar?.items.count ?? -1) tab items visible")
+        tabWindow.orderOut(nil)
         let previewData = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/AI Face")
         precondition(!FileManager.default.fileExists(atPath: previewData.path),

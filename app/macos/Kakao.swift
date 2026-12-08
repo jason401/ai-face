@@ -244,9 +244,13 @@ enum KakaoCLI {
 
     /// No room names: any AI with the token may ask this.
     static func status() -> [String: Any] {
-        let (state, ax) = KakaoReader.state(reopen: false)
+        let (found, ax) = KakaoReader.state(reopen: false)
+        // A running KakaoTalk with every window closed is still readable: a read brings the main
+        // window back in the background.
+        let state = found == "kakao_no_window" && ((try? ax?.windows().isEmpty) ?? false) ? "ready" : found
         var out: [String: Any] = ["state": state, "version": KakaoApp.version ?? NSNull(),
                                   "trusted": KakaoApp.trusted, "locked": KakaoApp.screenLocked]
+        if found == "kakao_no_window" && state == "ready" { out["window"] = "closed" }
         if state == "ready", let ax, let windows = try? ax.chatWindows() { out["open_rooms"] = windows.count }
         return out
     }

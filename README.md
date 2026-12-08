@@ -17,7 +17,7 @@ The GitHub download is the starting point. Once installed, choose **Settings →
 - **Use the face.** Pick from 78 animated expressions, choose a color or monochrome menu bar display, and use the panel to start a timer or manage shared folders.
 - **See expression history.** Browse day, week, month or year. Optionally combine history across your Macs using iCloud Drive. History records the time, expression and who picked it.
 - **Transcribe a meeting or call.** On macOS 14.2 or later, turn system audio and microphone input into Markdown on your Mac after everyone agrees. See [Transcribe setup](docs/USER_GUIDE.md#transcribe-text-only).
-- **Choose what connected AIs can access.** Calendar, read-only Mail and Messages, shared folders and saved transcripts each have controls for which AIs can use them. Calendar write access has separate controls.
+- **Choose what connected AIs can access.** Calendar, read-only Mail, Messages and KakaoTalk, shared folders and saved transcripts each have controls for which AIs can use them. Calendar write access has separate controls.
 - **Keep a MacBook awake for a limited time.** Optional setup enables manual and authorized AI requests with a deadline and battery and temperature safeguards.
 
 The interface supports English and Korean.
@@ -45,6 +45,7 @@ Update the board firmware from **Settings → Appearance → Board → Details�
 - AI Face needs macOS permissions only for features that use them. On Beta, **Settings → General → Permissions** lists the relevant permissions and opens their System Settings pages.
 - Transcribe processes audio on the Mac and saves text to `~/Meetings` by default. It keeps audio in memory and creates no audio file. You can choose a different destination.
 - Messages is read-only and requires **Full Disk Access** for AI Face, which also applies to its child processes. Contacts is optional for displaying names. You can hide chats and use the default masking for common codes and links. See [Messages permissions and limits](docs/USER_GUIDE.md#messages-read-only).
+- KakaoTalk reading is read-only, off by default and uses **Accessibility** for AI Face; it reads what KakaoTalk shows, never its data files. Mirroring (Settings → Mirroring, off by default) connects only Macs on your own Tailscale account. See [KakaoTalk](docs/USER_GUIDE.md#kakaotalk-read-only) and [Mirroring](docs/MIRRORING.md).
 - Content returned by an optional MCP tool becomes part of the connected AI conversation. The AI provider's data handling applies to that conversation.
 - Settings, photos and expression history are stored under `~/Library/Application Support/AI Face/`. iCloud Drive history sync is opt-in and includes the Mac’s network name for the device list. Weather lookups send the selected city's coordinates to [Open-Meteo](https://open-meteo.com/). YouTube playback contacts YouTube.
 - The app server listens on `127.0.0.1`. Writes and access to optional data integrations require a runtime token. Some local reads, including photos and expression history, are available to other processes on the Mac. Keep the server on the local machine.

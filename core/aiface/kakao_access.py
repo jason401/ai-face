@@ -145,13 +145,13 @@ def _require(agent):
     return conf
 
 
-def _run(command, data=None, timeout=TIMEOUT):
+def _run(command, data=None, timeout=None):
     exe = binary()
     if exe is None or not exe.exists():
         raise ValueError(T('AI Face 앱을 찾지 못했습니다.', 'The AI Face app was not found.'))
     try:
         p = subprocess.run([str(exe), '--kakao', command], input=json.dumps(data or {}), capture_output=True,
-                           text=True, timeout=timeout)
+                           text=True, timeout=timeout or TIMEOUT)
         result = json.loads(p.stdout)
     except subprocess.TimeoutExpired:
         raise error('kakao_unresponsive')
@@ -265,6 +265,14 @@ def _room_line(r, conf):
             + ('(open) ' if r.get('open') else '') + f": {preview or '(no preview)'}")
 
 
+def _viewer_check(agent):
+    """On a viewing Mac: linked to the sharing Mac, and this AI is one it allows."""
+    if mirror_access.peer() is None:
+        raise mirror_access.not_connected()
+    if agent not in mirror_access.allowed_ais():
+        raise error('not_allowed')
+
+
 def _forwarded(agent, tool, args):
     return mirror_access.forward(agent, tool, args, timeout=TIMEOUT + 10)
 
@@ -272,8 +280,7 @@ def _forwarded(agent, tool, args):
 def ai_status(agent):
     """kakao_status for an AI: the state, KakaoTalk's version and where it runs."""
     if mirror_access.viewing():
-        if agent not in mirror_access.allowed_ais():
-            raise error('not_allowed')
+        _viewer_check(agent)
         return _forwarded(agent, 'status', {})
     _require(agent)
     probe = _run('status', timeout=10)
@@ -281,6 +288,8 @@ def ai_status(agent):
     lines = [f"KakaoTalk on {socket.gethostname().split('.')[0][:60] or 'this Mac'}: "
              + ('ready' if state == 'ready' else str(state)),
              f"Version: {probe.get('version') or '?'}"]
+    if probe.get('window') == 'closed':
+        lines.append("KakaoTalk's windows are closed; reading brings the main window back in the background.")
     if isinstance(probe.get('open_rooms'), int):
         lines.append(f"Open room windows: {probe['open_rooms']}")
     if mirror_access.busy():
@@ -293,8 +302,7 @@ def chats(agent, limit=30, unread=False):
     """The room list, newest activity first: name, kind, time, unread count and preview."""
     limit = _number(limit, 30, 1, 100, 'limit')
     if mirror_access.viewing():
-        if agent not in mirror_access.allowed_ais():
-            raise error('not_allowed')
+        _viewer_check(agent)
         return _forwarded(agent, 'chats', dict(limit=limit, unread=bool(unread)))
     conf = _require(agent)
     found = _cached(('chats', 300 if unread else limit), lambda: _run('chats', dict(limit=300 if unread else limit)))
@@ -344,8 +352,7 @@ def read(agent, room, limit=50):
         raise ValueError(T('방 이름이 필요합니다 (kakao_chats의 이름).', 'A room name is needed (from kakao_chats).'))
     limit = _number(limit, 50, 1, 200, 'limit')
     if mirror_access.viewing():
-        if agent not in mirror_access.allowed_ais():
-            raise error('not_allowed')
+        _viewer_check(agent)
         return _forwarded(agent, 'read', dict(room=name, limit=limit))
     conf = _require(agent)
     if name in conf['hidden']:
@@ -386,8 +393,7 @@ def search(agent, query, limit=30):
         raise ValueError(T('검색어는 2–200자여야 합니다.', 'The query must be 2–200 characters.'))
     limit = _number(limit, 30, 1, 50, 'limit')
     if mirror_access.viewing():
-        if agent not in mirror_access.allowed_ais():
-            raise error('not_allowed')
+        _viewer_check(agent)
         return _forwarded(agent, 'search', dict(query=q, limit=limit))
     conf = _require(agent)
     found = _run('search', dict(q=q, limit=limit * 3))

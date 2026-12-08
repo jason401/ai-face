@@ -685,7 +685,7 @@
 "This Mac's role" = "이 Mac의 역할";
 "Role" = "역할";
 "View" = "보기";
-"Off: this Mac neither shares nor views." = "끔: 이 Mac은 공유도 보기도 하지 않아요.";
+"Off: this Mac neither shares nor views." = "사용 안 함: 이 Mac은 공유도 보기도 하지 않아요.";
 "Share: this Mac's KakaoTalk windows can be used from your other Mac." = "공유: 이 Mac의 카카오톡 창을 다른 Mac에서 쓸 수 있어요.";
 "View: use the sharing Mac's KakaoTalk here. Do not sign in to KakaoTalk on this Mac too." = "보기: 공유하는 Mac의 카카오톡을 여기서 써요. 이 Mac에서는 카카오톡에 로그인하지 마세요.";
 "Apps to mirror" = "미러링할 앱";

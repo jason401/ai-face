@@ -12,6 +12,37 @@ The project's MIT license covers material the project owns; it does not replace 
 
 Python, SDKs and Pillow are not bundled library distributions in this source tree. If a later installer embeds a runtime or its dependencies, retain the notices for the exact versions and their transitive dependencies. The current app uses externally installed Python.
 
+## Ported code: kakaotalk-ax
+
+`app/macos/KakaoRows.swift`, `KakaoAX.swift`, `Kakao.swift` and `tools/tests/kakao_check/main.swift` port the
+KakaoTalk accessibility reading rules and test fixtures of [kakaotalk-ax](https://github.com/HyunSeob/kakaotalk-ax)
+(commit f94b185, `src/macos_rows.rs`, `src/ax_core.rs`, `src/macos_live.rs`, `src/macos_ax_logic.rs`,
+`tests/message_rows.rs`) from Rust to Swift. Its license:
+
+```text
+MIT License
+
+Copyright (c) 2026 HyunSeob Lee
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Optional transcription and video tools
 
 The setup command for Transcribe installs whisper.cpp and downloads the speech and voice activity models on the user’s Mac, or, when Cohere Transcribe 2 is chosen as the model, downloads a pinned CrispASR release and the Cohere Transcribe 2 GGUF model (both checked by SHA-256). YouTube playback uses separately installed executables. These optional tools and models are outside the source installation archive.

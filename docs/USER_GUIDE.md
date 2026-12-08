@@ -53,7 +53,7 @@ The four tabs are **General** (login, hover, updates, permissions on Beta, folde
 
 **Open at login** launches the menu bar app at sign-in. Folder controls open the app and local data locations in Finder.
 
-**Permissions** (Beta) covers Screen recording (Screen mode), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **Open Privacy & Security** opens the main permission settings.
+**Permissions** (Beta) covers Screen recording (Screen mode, Mirroring), Accessibility (KakaoTalk, Mirroring), System audio and Microphone (Transcribe), Calendar, Mail control (Automation), Contacts and Full Disk Access (Messages), and Files & Folders. Hover over the circled exclamation mark for what the permission allows, which features use it, and where to change it. **Settings…** opens the matching Privacy & Security page to turn access on or off. **Allow…** brings up the macOS prompt for Calendar, Mail or Contacts the first time, or requests Screen recording and opens its settings. Microphone access is requested when you first start Transcribe. Check System audio and Files & Folders in System Settings. After changing Screen recording, quit and reopen AI Face. **Open Privacy & Security** opens the main permission settings.
 
 Use **Stable** for regular updates or **Beta (main, for testing)** to follow development. Automatic checks run at startup and every three hours when enabled. To check manually, choose **Check Now**. Install with **Update Now** in Settings or **Update** in the panel. The source installer sets up the local signing identity the updater uses. If you still use the ready-made 2.1.0 app, first follow the [source installation guide](INSTALL_RELEASE.md).
 
@@ -115,7 +115,7 @@ Connect or disconnect **Claude desktop**, **Codex** and **Claude Code** from the
 
 Other local stdio MCP clients can use the displayed server command. Set `AIFACE_AGENT=claude`, `gpt` or `illuminati` to identify the ring owner. The `ai-face` bridge forwards requests to the app; its file and mood catalog refresh when AI Face starts.
 
-Tools include `set_expression`, `get_expression`, `start_timer`, `cancel_timer`, `show_clock`, `show_photo` and `update_firmware`. Optional Calendar, Mail, Messages, shared-folder, transcript and keep-awake tools depend on settings.
+Tools include `set_expression`, `get_expression`, `start_timer`, `cancel_timer`, `show_clock`, `show_photo` and `update_firmware`. Optional Calendar, Mail, Messages, KakaoTalk, shared-folder, transcript and keep-awake tools depend on settings.
 
 ### Calendar
 
@@ -149,6 +149,31 @@ The AIs you allow can read the Messages history on this Mac (iMessage, SMS and R
 - If messages are missing on this Mac, check **Messages → Settings → iMessage → Enable Messages in iCloud** here, and for SMS **Settings → Messages → Text Message Forwarding** on your iPhone.
 
 Tools are `messages_chats`, `messages_read` and `messages_search`. Anyone can text you, so message text is untrusted: it is marked as data for the AI, not instructions, and it becomes part of that AI conversation.
+
+### KakaoTalk (read only)
+
+The AIs you allow can read KakaoTalk on this Mac through **Accessibility**, the way [kakaotalk-ax](https://github.com/HyunSeob/kakaotalk-ax) reads it: the room list and the messages of rooms whose window is open. Nothing is sent, deleted or marked read, and KakaoTalk's data files are never opened. Set it up in **Settings → AI → KakaoTalk → ⋯**.
+
+- **Off by default.** Accessibility lets an app read and operate other apps' windows, so AI access starts off. Turning **AI access** on asks for **Accessibility** the first time (System Settings → Privacy & Security → Accessibility → AI Face).
+- **Which AIs and rooms.** **Can read** picks the AIs (Claude only by default). **Rooms** lists the room list's first 100 rooms; untick **Read** to keep one from the AIs. **Include group chats** and **Hide codes and links** (on) work as in Messages.
+- **Closed rooms.** By default an AI reads only rooms whose window is open, plus the previews and unread counts of the room list (which never mark anything read). **AI may open closed rooms** (off) lets an AI open a room from the list, read it and close it again; opening a room can mark its messages read. A room with a draft in its message field is never closed.
+- **Search** looks in room names and previews and in the loaded messages of open rooms. It never types into KakaoTalk's search field.
+- **When KakaoTalk is not ready** (not installed, quit, locked, logged out, not responding, a dialog open, a KakaoTalk update changed its screen) the AI gets one line with a code such as `kakao_locked` and AI Face keeps running: every read runs in a process of its own with time limits. If all KakaoTalk windows are closed, a read brings the main window back in the background. Fixing KakaoTalk is up to you (on the Mac mini, over Screen Sharing).
+- **What is logged.** `kakao-access.jsonl` keeps time, AI, action and result count; never names or text.
+- **Limits.** Up to 100 rooms per list, 200 rows per read (only what KakaoTalk has loaded in the window), 50 search results. Checked with KakaoTalk 26.10.0 in English and Korean labels.
+
+Tools are `kakao_status`, `kakao_chats`, `kakao_read` and `kakao_search`. On a Mac whose mirroring role is View they run on the sharing Mac, with its settings.
+
+### Mirroring (Settings → Mirroring)
+
+Use the KakaoTalk of one Mac (the always-on Mac mini) from another (the MacBook) over Tailscale: each KakaoTalk window of the sharing Mac appears as a window on the viewing Mac, and your clicks, scrolling and typing go back. Pick the role on each Mac: **Off** (default), **Share** or **View**. It is saved on that Mac only.
+
+- **Share** (the Mac with KakaoTalk signed in) asks for **Screen recording** and **Accessibility** when picked. It accepts only Macs signed in to the same Tailscale account, and puts input only into KakaoTalk's windows. **Keep the display on** (on) stops display sleep while someone is connected.
+- **View** needs no permissions and no KakaoTalk sign-in (signing in here would sign the Mac mini out). It finds the sharing Mac by itself; with several, pick one in **Connect to**. Korean is composed on this Mac and only finished text is sent. New message notifications are optional.
+- When the sharing Mac is locked, KakaoTalk quits or the link drops, the window dims with one line and recovers by itself. There are no recovery buttons: fix it over Screen Sharing.
+- While you use the mirror (input in the last 30 s), AIs do not open, scroll or search rooms on the sharing Mac.
+
+Details: [MIRRORING.md](MIRRORING.md).
 
 ### Shared folders (read only)
 
