@@ -501,6 +501,7 @@ struct FacePanelView: View {
                     transcribe
                 }
             }
+            MirrorPanelCard(panel: panel)   // only on a Mac set to view mirroring
             if store.folderOn {   // AI access to shared folders turned off in Settings: nothing to drop here
                 Divider()
                 FolderShelfView(store: store, panel: panel, compact: false)
@@ -847,6 +848,66 @@ struct FacePanelView: View {
 }
 
 /// "Custom…" timer: minutes typed right in the panel (no separate window that would close it).
+/// The sharing Mac's KakaoTalk on a Mac set to view mirroring: the link, the unread badge and Open.
+/// Nothing at all on other Macs.
+private struct MirrorPanelCard: View {
+    @ObservedObject var mirror = MirrorController.shared
+    let panel: FacePanel
+
+    var body: some View {
+        if mirror.config.role == .view && mirror.config.kakao {
+            Divider()
+            card
+        }
+    }
+
+    private var line: String {
+        let s = mirror.status
+        guard s.connected else { return s.peers.isEmpty && !s.message.isEmpty ? s.message : L("Link lost · reconnecting…") }
+        if s.remoteKakao != "ready" { return KakaoState.Value(reason: s.remoteKakao).text }
+        return s.latencyMS.map { String(format: L("Connected · %ld ms"), $0) } ?? L("Connected")
+    }
+
+    private var card: some View {
+        let s = mirror.status
+        let ok = s.connected && s.remoteKakao == "ready"
+        return HStack(spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "message.fill").font(.system(size: 18)).foregroundStyle(Color.yellow)
+                    .frame(width: 28, height: 28)
+                if s.unread > 0 {
+                    Text(s.unread > 999 ? "999+" : "\(s.unread)")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                        .background(Capsule().fill(Color.red))
+                        .offset(x: 6, y: -4)
+                }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(String(format: L("%@ KakaoTalk"), s.device.isEmpty ? L("Sharing Mac") : s.device))
+                    .font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 4) {
+                    Circle().fill(ok ? Color.green : (s.connected ? Color.orange : Color.secondary)).frame(width: 6, height: 6)
+                    Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                MirrorController.shared.openKakao()
+                panel.hide()
+            } label: {
+                Text(L("Open")).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 12).frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+                    .contentShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help(L("Open the sharing Mac's KakaoTalk here"))
+        }
+    }
+}
+
 private struct CustomTimerRow: View {
     @ObservedObject var model: PanelModel
     let start: (Int) -> Void

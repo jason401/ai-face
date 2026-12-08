@@ -40,6 +40,27 @@ Payloads are UTF-8 JSON (at most 256 KB) except `video` (at most 8 MB). Unknown 
 | 10 ping | both | `{t}` |
 | 11 bye | both | `{reason}` |
 
+Details both sides keep:
+- The sharing Mac answers a `hello` with its own; the viewing Mac then sends `keyframe_request {id: 0}`,
+  which means "everything again": `state`, `windows`, `unread` and a keyframe of every window. A viewer
+  that cannot decode a frame asks for that window's keyframe (`{id}`), at most once a second.
+- `video`: the H.264 is AVCC with 4-byte NAL lengths. A frame with flag 2 starts with the SPS and PPS
+  as NAL units of their own, so it decodes without anything sent before. Only frames whose content
+  changed are captured (ScreenCaptureKit's complete frames), so a still window costs nothing.
+  A viewer whose link is full skips that window's frames until a keyframe can go.
+- `windows`: `x, y, w, h` in points of the sharing Mac's screen (top-left origin), `z` 0 = frontmost,
+  `kind` main (KakaoTalk's main window, by its accessibility identifier), chat, or menu (a window above
+  the normal level: context menus, pop-ups).
+- `input` (points from the window's top-left corner):
+  `click {x, y, button: left|right, phase: down|drag|up|click, count}` · `scroll {x, y, dx, dy}` (pixels) ·
+  `key {key: virtual key code, mods: [cmd, shift, opt, ctrl]}` · `text {text}` (finished text) ·
+  `close {}` (chat windows) · `resize {w, h}`. ⌘Q/H/M/Tab/Space/\`, ⌘⌥Esc, the function keys and ⌘W on
+  the main window are dropped. Keys and text go only when that window has KakaoTalk's focus (it is
+  raised first); text goes into the focused field through accessibility when it takes it, otherwise as
+  keyboard events with `CGEventKeyboardSetUnicodeString`.
+- `ping {t}` (ms since 1970) is answered with `ping {t, echo: true}`; the echo gives the latency. 10 s
+  without a byte ends a link (120 s for `role: ai`, which does not ping).
+
 `ai_call` on the sharing Mac runs through its own server with its own settings:
 `status` → `GET /kakao/ai_status?agent=A`, `chats` → `/kakao/chats?agent=A&limit=&unread=1`,
 `read` → `/kakao/read?agent=A&room=&limit=`, `search` → `/kakao/search?agent=A&q=&limit=` (token header
@@ -67,6 +88,31 @@ Written by the app (`MirrorStateFile.write`), read by the Python server; older t
 | share | `KakaoUnread` | the room list's unread counts every 3 s (never marks read), sent as `unread` |
 | view | `MirrorViewer` | one window per KakaoTalk window, `AVSampleBufferDisplayLayer`, Korean input composed here (`NSTextInputClient`) |
 | view | panel card | "Mac mini KakaoTalk" in the menu bar panel: link, unread badge, Open |
+
+## Viewing Mac
+
+The windows open from the panel card (Open) or a notification and keep their places here; menus sit
+over the window they belong to. Closing a chat window closes it on the sharing Mac; closing the main
+window (or ⌘W in it) only hides the mirror here. Korean is composed here (the syllable being composed
+shows in a small bubble) and only finished text is sent, so the sharing Mac's input source never
+matters. New messages: the unread counts rising (not while a mirror window is in front) become
+notifications; macOS asks once for permission the first time there is one.
+
+## Sharing Mac
+
+Capture runs only while a viewing Mac is linked and KakaoTalk is ready. While someone views, KakaoTalk's
+windows move to "AI Face Mirroring", a HiDPI virtual display, when macOS makes one at 2x (nothing else
+covers them there, and a Mac mini without a monitor still draws them); they go back to the main display a
+minute after the last viewer left (`AIFACE_MIRROR_NO_DISPLAY=1` turns this off). Keep the display on holds
+a display-sleep assertion while a viewer is linked. `tailscale` runs with a 5 s limit off the main
+thread; status is read again every minute (every 10 s while it fails) and the listeners follow this Mac's
+Tailscale addresses.
+
+## Tests
+
+`tests/test_mirror.py` builds `tools/tests/mirror_check` (Tailscale parsing, the CLI's time limit, no
+listener without a Tailscale address, a loopback link with hello/ping/limits, an H.264 encode→decode
+round trip, the input rules) and has `mirror_access.forward` talk to the Swift link.
 
 ## What the viewing Mac shows when something is wrong
 
