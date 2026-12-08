@@ -201,8 +201,29 @@ do {
       103     1 /opt/homebrew/bin/whisper-server -m /other/model.bin
       104     1 /bin/sh -c owner=... aiface-whisper 9 /opt/homebrew/bin/whisper-server -m \(models)/x.bin
       105     1 /usr/bin/python3 server.py
+      106     1 /Users/x/Library/Application Support/AI Face/Listener/crispasr/crispasr --server --backend cohere_v2 -m \(models)/cohere-transcribe-2-q8_0.gguf
+      107   500 /Users/x/Library/Application Support/AI Face/Listener/crispasr/crispasr --server --backend cohere_v2 -m \(models)/cohere-transcribe-2-q8_0.gguf
+      108     1 /usr/local/bin/crispasr -m \(models)/cohere-transcribe-2-q8_0.gguf -f talk.wav
     """
-    check(Whisper.orphans(ps: ps, models: models) == [101], "orphans: \(Whisper.orphans(ps: ps, models: models))")
+    check(Whisper.orphans(ps: ps, models: models) == [101, 106], "orphans: \(Whisper.orphans(ps: ps, models: models))")
+}
+
+// The engine named in the transcript header; the server and model paths follow the engine.
+do {
+    check(Engine(rawValue: "cohere") == .cohere && Engine(rawValue: "other") == nil, "engine names")
+    // CrispASR tokens → words for (?): "▁" starts a word, a lone "▁" is the space before the next one.
+    let tokens: [[String: Any]] = [["text": "\u{2581}오늘", "confidence": 0.99], ["text": "\u{2581}5", "confidence": 0.3],
+                                   ["text": "12", "confidence": 0.99], ["text": "\u{2581}", "confidence": 0.2],
+                                   ["text": "킬로", "confidence": 0.9], ["text": ".", "confidence": 0.99]]
+    let words = Whisper.words(tokens: tokens)
+    check(words.map(\.text) == [" 오늘", " 512", " 킬로."], "token words: \(words.map(\.text))")
+    check(Transcript.mark(text: "오늘 512 킬로.", words: words) == "오늘 512(?) 킬로.",
+          "token marks: \(Transcript.mark(text: "오늘 512 킬로.", words: words))")
+    check(Whisper.otherScript("で。") && !Whisper.otherScript("네. Okay, 512 kHz!"), "other script")
+    check(Whisper.script("오케이, sounds good") == "ko" && Whisper.script("Yes.") == "en" && Whisper.script("512") == nil, "script")
+    check(Whisper.cohereModels.allSatisfy { $0.hasPrefix("cohere-transcribe-2-") && $0.hasSuffix(".gguf") }, "cohere models")
+    check(Transcript.header(title: "", started: Date(), language: "Korean", agreed: "", engine: "Cohere Transcribe 2")
+        .contains("Written by Cohere Transcribe 2 on this Mac"), "header names the engine")
 }
 
 if failures == 0 { print("listener checks: OK") }

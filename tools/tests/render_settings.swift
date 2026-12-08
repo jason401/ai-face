@@ -182,7 +182,8 @@ import SwiftUI
             ("2detail-messages", { aiDetail(.messages) }),
             ("2detail-messages-nofda", { noFDAStore.activeAIDetail = .messages; return AnyView(AIDetailWindowView(store: noFDAStore)) }),
             ("2detail-awake", { aiDetail(.keepAwake) }),
-            ("2detail-transcribe", { aiDetail(.transcribe) }),
+            ("2detail-transcribe", { UserDefaults.standard.set("whisper", forKey: Transcriber.engineKey); return aiDetail(.transcribe) }),
+            ("2detail-transcribe-cohere", { UserDefaults.standard.set("cohere", forKey: Transcriber.engineKey); return aiDetail(.transcribe) }),
             ("3board", { AnyView(BoardDetails(store: store)) }),
             ("4history-day", { history("day") }), ("4history-week", { history("week") }),
             ("4history-month", { history("month") }), ("4history-year", { history("year") })]

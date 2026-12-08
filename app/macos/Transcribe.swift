@@ -13,6 +13,9 @@ final class Transcriber {
         .appendingPathComponent("Library/Application Support/AI Face/Listener")
 
     static let outputFolderKey = "transcriptOutputFolder"
+    /// Which model the Listener runs: "whisper" (whisper.cpp) or "cohere" (Cohere Transcribe 2 on CrispASR).
+    static let engineKey = "transcribeEngine"
+    static let engines = ["whisper", "cohere"]
     static let defaultOutputFolder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Meetings", isDirectory: true)
     static var glossaryFile: URL { support.appendingPathComponent("glossary.txt") }
@@ -25,12 +28,22 @@ final class Transcriber {
         UserDefaults.standard.string(forKey: Self.outputFolderKey) ?? ""
     }
 
+    static var engine: String {
+        let e = UserDefaults.standard.string(forKey: engineKey) ?? ""
+        return engines.contains(e) ? e : "whisper"
+    }
+
+    static func engineName(_ engine: String) -> String {
+        engine == "cohere" ? "Cohere Transcribe 2" : "Whisper"
+    }
+
     private(set) var state = ""        // starting, listening, stopping, stopped, error ("" = no word yet)
     private(set) var folder = ""
     private(set) var since = 0.0
     private(set) var lines = 0
     private(set) var warning = ""
     private(set) var error = ""
+    private(set) var engine = "whisper"   // the one the running (or last) Listener uses
     private var runningCache = false
     private var launching = false
     private var stopAsked: Date?
@@ -48,6 +61,7 @@ final class Transcriber {
             self.lines = (info["lines"] as? NSNumber)?.intValue ?? 0
             self.warning = (info["warning"] as? String) ?? ""
             self.error = (info["error"] as? String) ?? ""
+            self.engine = (info["engine"] as? String) ?? self.engine
             self.runningCache = self.state != "stopped" && self.state != "error"
             self.runningChecked = Date.timeIntervalSinceReferenceDate
         }
@@ -61,11 +75,21 @@ final class Transcriber {
             && FileManager.default.fileExists(atPath: helper.path)
     }
 
-    /// whisper.cpp and a model are on this Mac ("Set up Transcription.command" puts them there).
-    var setUp: Bool {
+    /// The chosen engine's server and model are on this Mac ("Set up Transcription.command" puts them there).
+    var setUp: Bool { Self.isSetUp(Self.engine) }
+
+    /// The files the Listener looks for (Whisper.cohereModels), best first.
+    static let cohereModels = ["cohere-transcribe-2-q8_0.gguf", "cohere-transcribe-2-q6_k.gguf",
+                               "cohere-transcribe-2-q5_k.gguf", "cohere-transcribe-2-q4_k.gguf"]
+
+    static func isSetUp(_ engine: String) -> Bool {
+        let models = (try? FileManager.default.contentsOfDirectory(atPath: support.appendingPathComponent("models").path)) ?? []
+        if engine == "cohere" {
+            let server = FileManager.default.isExecutableFile(atPath: support.appendingPathComponent("crispasr/crispasr").path)
+            return server && models.contains { cohereModels.contains($0) }
+        }
         let server = ["/opt/homebrew/bin/whisper-server", "/usr/local/bin/whisper-server"]
             .contains { FileManager.default.isExecutableFile(atPath: $0) }
-        let models = (try? FileManager.default.contentsOfDirectory(atPath: Self.support.appendingPathComponent("models").path)) ?? []
         return server && models.contains { $0.hasPrefix("ggml-") && $0.hasSuffix(".bin") && !$0.contains("silero") }
     }
 
@@ -93,7 +117,7 @@ final class Transcriber {
     func statusLine(_ now: Date = Date()) -> String {
         if stopAsked != nil { return L("Stopping transcription…") }
         switch state {
-        case "starting": return L("Starting Whisper…")
+        case "starting": return String(format: L("Starting %@…"), Self.engineName(engine))
         case "stopping": return L("Finishing the last lines…")
         case "stopped": return L("Transcript saved")
         case "error": return String(format: L("Transcription stopped: %@"), error)
@@ -186,8 +210,13 @@ final class Transcriber {
         }
         if !setUp {
             let alert = NSAlert()
-            alert.messageText = L("Transcription needs whisper.cpp and a Whisper model")
-            alert.informativeText = L("Set Up opens a Terminal window that installs whisper.cpp with Homebrew and downloads the Whisper model (about 600 MB) to this Mac. Transcribing then runs only on this Mac.")
+            if Self.engine == "cohere" {
+                alert.messageText = L("Cohere Transcribe 2 is not set up")
+                alert.informativeText = L("Set Up opens a Terminal window that downloads CrispASR and the Cohere Transcribe 2 model (about 2.3 GB) to this Mac. Transcribing then runs only on this Mac.")
+            } else {
+                alert.messageText = L("Transcription needs whisper.cpp and a Whisper model")
+                alert.informativeText = L("Set Up opens a Terminal window that installs whisper.cpp with Homebrew and downloads the Whisper model (about 600 MB) to this Mac. Transcribing then runs only on this Mac.")
+            }
             alert.addButton(withTitle: L("Set Up…"))
             alert.addButton(withTitle: L("Cancel"))
             if alert.runModal() == .alertFirstButtonReturn {
@@ -219,10 +248,11 @@ final class Transcriber {
     private func launch(title: String, language: String, agreed: String, outputFolder: URL) {
         let config = NSWorkspace.OpenConfiguration()
         config.arguments = ["--start", "--agreed", agreed, "--title", title, "--language", language,
-                            "--out", outputFolder.path]
+                            "--engine", Self.engine, "--out", outputFolder.path]
         config.activates = false
         config.addsToRecentItems = false
         state = "starting"
+        engine = Self.engine
         launching = true
         stopAsked = nil
         confirmedStopping = false

@@ -4,10 +4,10 @@
 // strings are checked, and Privacy & Security lists AI Face), but no code in AI Face or its server
 // records audio.
 //
-//   --start --agreed TIME [--title T] [--language auto|ko|en] [--out FOLDER]
+//   --start --agreed TIME [--title T] [--language auto|ko|en] [--engine whisper|cohere] [--out FOLDER]
 //        live, until "stop" (AI Face's panel). TIME: when everyone's agreement was confirmed there;
 //        without it the Listener does not start.
-//   --file AUDIO --out FOLDER [--language L]
+//   --file AUDIO --out FOLDER [--language L] [--engine E]
 //        an audio file through the same path (tests; prints the transcript path)
 // AI Face stops it with the distributed notification local.aiface.listener.stop; the Listener posts
 // local.aiface.listener.status every 2 s (state, folder, since, lines, warning, error).
@@ -26,6 +26,7 @@ struct Options {
     var file: String?
     var title = ""
     var language = "auto"
+    var engine = Engine.whisper
     var agreed = ""
     var out: URL?
 
@@ -41,6 +42,7 @@ struct Options {
             case "--file": file = next()
             case "--title": title = next() ?? ""
             case "--language": language = next() ?? "auto"
+            case "--engine": engine = Engine(rawValue: next() ?? "") ?? .whisper
             case "--agreed": agreed = next() ?? ""
             case "--out": out = next().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             default: break
@@ -67,7 +69,7 @@ final class Session {
 
     let options: Options
     let started = Date()
-    let whisper = Whisper()
+    let whisper: Whisper
     private let queue = DispatchQueue(label: "local.aiface.listener.session")    // segmenters, lines, file
     private let work = DispatchQueue(label: "local.aiface.listener.whisper")     // one utterance at a time
     private let deadline = Deadline()
@@ -100,6 +102,7 @@ final class Session {
 
     init(_ options: Options) {
         self.options = options
+        whisper = Whisper(engine: options.engine)
     }
 
     var elapsed: Double { Date().timeIntervalSince(started) }
@@ -140,7 +143,8 @@ final class Session {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("transcript.md")
         let header = Transcript.header(title: options.title, started: started,
-                                       language: Self.languageName(options.language), agreed: options.agreed)
+                                       language: Self.languageName(options.language), agreed: options.agreed,
+                                       engine: options.engine.name)
         try Data(header.utf8).write(to: file)
         let handle = try FileHandle(forWritingTo: file)
         try handle.seekToEnd()
@@ -241,7 +245,7 @@ final class Session {
         let seconds = u.end - u.start
         if waitingSeconds + seconds > Self.backlogSeconds {
             missed += 1
-            assembler.add(.missing(u.track, start: u.start, end: u.end, "Whisper was too far behind"))
+            assembler.add(.missing(u.track, start: u.start, end: u.end, "\(options.engine.name) was too far behind"))
             return
         }
         waitingSeconds += seconds
@@ -268,7 +272,7 @@ final class Session {
 
     /// On `work`: one try, and one more after restarting a crashed server.
     private func transcribe(_ u: Utterance, language: String, prompt: String) -> Heard {
-        if deadline.passed { return .missing("stopped before Whisper got to it") }
+        if deadline.passed { return .missing("stopped before \(options.engine.name) got to it") }
         for attempt in 0..<2 {
             do {
                 return .spoken(try whisper.transcribe(u.samples, language: language, prompt: prompt))
@@ -277,7 +281,7 @@ final class Session {
                 if attempt == 0 && !whisper.alive && !deadline.passed { try? whisper.restart() }
             }
         }
-        return .missing("Whisper failed")
+        return .missing("\(options.engine.name) failed")
     }
 
     /// On `queue`.
@@ -313,7 +317,7 @@ final class Session {
                 live = "Nothing heard from this Mac yet. If something was playing, allow AI Face Listener in System Settings → Privacy & Security → Screen & System Audio Recording."
             }
             if self.waitingSeconds > 60 {
-                live = "Whisper is \(Int(self.waitingSeconds)) s of speech behind; it catches up when people pause."
+                live = "\(self.options.engine.name) is \(Int(self.waitingSeconds)) s of speech behind; it catches up when people pause."
             }
             if self.missed > 0 { live += (live.isEmpty ? "" : " ") + "\(self.missed) lines could not be transcribed (marked in the transcript)." }
             let zeros = self.them.heardSound && self.them.zeroSeconds > 120
@@ -417,7 +421,8 @@ final class Session {
 
     private func post() {
         var info: [String: Any] = ["state": state, "since": started.timeIntervalSince1970, "lines": queue.sync { lines },
-                                   "warning": warning, "error": error, "language": options.language]
+                                   "warning": warning, "error": error, "language": options.language,
+                                   "engine": options.engine.rawValue]
         if let folder = folder { info["folder"] = folder.path }
         DistributedNotificationCenter.default().postNotificationName(STATUS, object: nil, userInfo: info,
                                                                     deliverImmediately: true)
@@ -450,7 +455,7 @@ final class Session {
 
 let options = Options(CommandLine.arguments)
 guard options.live || options.file != nil else {
-    FileHandle.standardError.write(Data("Usage: AIFaceListener --start --agreed TIME [--title T] [--language auto|ko|en] [--out DIR]\n       AIFaceListener --file AUDIO --out DIR [--language L]\n".utf8))
+    FileHandle.standardError.write(Data("Usage: AIFaceListener --start --agreed TIME [--title T] [--language auto|ko|en] [--engine whisper|cohere] [--out DIR]\n       AIFaceListener --file AUDIO --out DIR [--language L] [--engine E]\n".utf8))
     exit(2)
 }
 if options.live && options.file == nil && options.agreed.isEmpty {

@@ -1,7 +1,8 @@
 """AI Face Listener (Transcribe): the Swift checks of its audio-free parts, and, with
 AIFACE_LISTENER_E2E=1 and whisper.cpp + a model on this Mac, spoken Korean and English (macOS `say`)
-through the real segmenter → whisper-server → transcript path (`--file`). No microphone or system
-audio is used, and the end-to-end test checks that no audio file is left anywhere it writes."""
+through the real segmenter → whisper-server → transcript path (`--file`); the same with CrispASR +
+Cohere Transcribe 2 when Set up Transcription installed them. No microphone or system audio is used,
+and the end-to-end tests check that no audio file is left anywhere they write."""
 import os
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ import pwd
 
 # The real models (read only, by symlink), found before isolate swaps HOME for a temporary one.
 MODELS = Path(pwd.getpwuid(os.getuid()).pw_dir) / 'Library/Application Support/AI Face/Listener/models'
+CRISPASR = MODELS.parent / 'crispasr/crispasr'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401  (temporary HOME for the whole test run)
 
@@ -79,6 +81,17 @@ class ListenerChecks(unittest.TestCase):
         # AI Face passes the time everyone's agreement was confirmed; the Listener refuses without it.
         self.assertIn('"--agreed"', (ROOT / 'app/macos/Transcribe.swift').read_text())
         self.assertIn('options.agreed.isEmpty', (LISTENER / 'main.swift').read_text())
+        # CrispASR decodes each upload from a scratch file: in the server's own folder, emptied after each
+        # utterance and removed on stop. AI Face passes the model chosen in Settings.
+        whisper = (LISTENER / 'Whisper.swift').read_text()
+        self.assertIn('env["CRISPASR_SCRATCH_DIR"] = work.path', whisper)
+        self.assertIn('defer { if engine == .cohere { sweep() } }', whisper)
+        self.assertIn('"--engine", Self.engine', (ROOT / 'app/macos/Transcribe.swift').read_text())
+        # Settings shows Ready only for a model file the Listener will find.
+        import re
+        names = [re.search(r'static let cohereModels = (\[[^\]]*\])', t).group(1).split()
+                 for t in (whisper, (ROOT / 'app/macos/Transcribe.swift').read_text())]
+        self.assertEqual(names[0], names[1])
 
 
 @unittest.skipUnless(os.environ.get('AIFACE_LISTENER_E2E') == '1', 'set AIFACE_LISTENER_E2E=1 (needs whisper.cpp + model)')
@@ -92,26 +105,7 @@ class ListenerEndToEnd(unittest.TestCase):
             tmp = Path(tmp)
             built = swiftc(tmp / 'AIFaceListener', *sorted(LISTENER.glob('*.swift')))
             self.assertEqual(built.returncode, 0, built.stderr[-2000:])
-            audio = tmp / 'audio'
-            audio.mkdir()
-            parts = [('Yuna', '오늘 미팅에서 공진 주파수가 오백십이 킬로헤르츠로 측정됐다고 말씀드렸습니다.'),
-                     ('Samantha', 'The pressure in the water drops quickly near the thin glass plate.'),
-                     ('Yuna', '다음 주까지 hydrophone 측정을 다시 하고 결과를 공유할게요.')]
-            wavs = []
-            for i, (voice, text) in enumerate(parts):
-                aiff = audio / f'{i}.aiff'
-                subprocess.run(['say', '-v', voice, '-o', str(aiff), text], check=True, timeout=60)
-                wav = audio / f'{i}.wav'
-                subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', str(aiff), str(wav)],
-                               check=True, timeout=60)
-                wavs.append(wav)
-            # One file: each part's samples, then 1.5 s of quiet, under one WAV header.
-            pcm = b''
-            for w in wavs:
-                data = w.read_bytes()
-                pcm += data[data.index(b'data') + 8:] + b'\0' * (16000 * 2 * 3 // 2)
-            joined = audio / 'all.wav'
-            joined.write_bytes(wav_header(len(pcm)) + pcm)
+            joined = spoken_file(tmp / 'audio')
 
             support = tmp / 'support'
             (support / 'models').mkdir(parents=True)
@@ -147,6 +141,59 @@ class ListenerEndToEnd(unittest.TestCase):
             self.assertEqual(refused.returncode, 2, refused.stderr)
             self.assertIn('everyone agreed', refused.stderr)
             self.assertFalse((tmp / 'live').exists())
+
+
+    def test_korean_and_english_file_cohere(self):
+        models = sorted(MODELS.glob('cohere-transcribe-2-*.gguf'))
+        if not CRISPASR.exists() or not models:
+            self.skipTest('CrispASR or Cohere Transcribe 2 is not on this Mac')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            built = swiftc(tmp / 'AIFaceListener', *sorted(LISTENER.glob('*.swift')))
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            joined = spoken_file(tmp / 'audio')
+            support = tmp / 'support'
+            (support / 'models').mkdir(parents=True)
+            (support / 'models' / models[0].name).symlink_to(models[0])
+            (support / 'crispasr').symlink_to(CRISPASR.parent)
+            out = tmp / 'out'
+            (tmp / 'server-tmp').mkdir()
+            env = dict(os.environ, AIFACE_LISTENER_SUPPORT=str(support), TMPDIR=str(tmp / 'server-tmp') + '/')
+            run = subprocess.run([str(tmp / 'AIFaceListener'), '--file', str(joined), '--out', str(out),
+                                  '--engine', 'cohere'], capture_output=True, text=True, timeout=600, env=env)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            transcript = Path(run.stdout.strip())
+            text = transcript.read_text()
+            self.assertIn('Written by Cohere Transcribe 2 on this Mac', text)
+            lines = [line for line in text.splitlines() if '**Them:**' in line]
+            self.assertEqual(len(lines), 3, text)
+            self.assertTrue('512' in lines[0] or '오백십이' in lines[0], lines[0])
+            self.assertIn('측정', lines[0])
+            self.assertIn('pressure', lines[1].lower())
+            self.assertIn('측정', lines[2])
+            # Only the transcript was written; CrispASR's scratch files went to its own folder, now gone.
+            self.assertEqual([p for p in out.rglob('*') if p.is_file()], [transcript])
+            self.assertEqual(list((tmp / 'server-tmp').iterdir()), [])
+
+
+def spoken_file(audio):
+    """Korean, English, Korean with an English term (macOS `say`), 1.5 s of quiet after each, one WAV."""
+    audio.mkdir()
+    parts = [('Yuna', '오늘 미팅에서 공진 주파수가 오백십이 킬로헤르츠로 측정됐다고 말씀드렸습니다.'),
+             ('Samantha', 'The pressure in the water drops quickly near the thin glass plate.'),
+             ('Yuna', '다음 주까지 hydrophone 측정을 다시 하고 결과를 공유할게요.')]
+    pcm = b''
+    for i, (voice, text) in enumerate(parts):
+        aiff = audio / f'{i}.aiff'
+        subprocess.run(['say', '-v', voice, '-o', str(aiff), text], check=True, timeout=60)
+        wav = audio / f'{i}.wav'
+        subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', str(aiff), str(wav)],
+                       check=True, timeout=60)
+        data = wav.read_bytes()
+        pcm += data[data.index(b'data') + 8:] + b'\0' * (16000 * 2 * 3 // 2)
+    joined = audio / 'all.wav'
+    joined.write_bytes(wav_header(len(pcm)) + pcm)
+    return joined
 
 
 def wav_header(n):

@@ -14,13 +14,15 @@ Python, SDKs and Pillow are not bundled library distributions in this source tre
 
 ## Optional transcription and video tools
 
-The setup command for Transcribe installs whisper.cpp and downloads the speech and voice activity models on the user’s Mac. YouTube playback uses separately installed executables. These optional tools and models are outside the source installation archive.
+The setup command for Transcribe installs whisper.cpp and downloads the speech and voice activity models on the user’s Mac, or, when Cohere Transcribe 2 is chosen as the model, downloads a pinned CrispASR release and the Cohere Transcribe 2 GGUF model (both checked by SHA-256). YouTube playback uses separately installed executables. These optional tools and models are outside the source installation archive.
 
 | Component | Use | Upstream license or source |
 | --- | --- | --- |
 | whisper.cpp | Local speech-to-text executable | [MIT license](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE) |
 | Whisper large-v3-turbo, quantized GGML model | Transcribe speech model | [OpenAI Whisper license](https://github.com/openai/whisper/blob/main/LICENSE) and [GGML distribution](https://huggingface.co/ggerganov/whisper.cpp) |
 | Silero VAD | Detects speech in captured audio | [MIT license](https://github.com/snakers4/silero-vad/blob/master/LICENSE) and [GGML distribution](https://huggingface.co/ggml-org/whisper-vad) |
+| CrispASR (macOS arm64 release) | Local speech-to-text server for Cohere Transcribe 2 | [MIT license](https://github.com/CrispStrobe/CrispASR/blob/main/LICENSE); its bundled notices ship as `THIRD_PARTY_NOTICES.txt` in the installed folder |
+| Cohere Transcribe 2, Q8_0 GGUF model | Optional Transcribe speech model | [Apache License 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and [GGUF distribution](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) |
 | yt-dlp | Resolves public YouTube media | [Upstream license and distribution notes](https://github.com/yt-dlp/yt-dlp#license) |
 | FFmpeg | Decodes YouTube video | [FFmpeg license terms](https://ffmpeg.org/legal.html), which depend on build configuration |
 | Deno or Node.js | Optional JavaScript runtime used by yt-dlp | [Deno source and notices](https://github.com/denoland/deno) or [Node.js license and notices](https://github.com/nodejs/node/blob/main/LICENSE) |

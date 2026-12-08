@@ -1237,10 +1237,12 @@ struct KeepAwakeDetailView: View {
 struct TranscribeDetailView: View {
     @ObservedObject var store: SettingsStore
     @AppStorage(Transcriber.outputFolderKey) private var transcriptFolderPath = ""
+    @AppStorage(Transcriber.engineKey) private var engine = "whisper"
 
     var body: some View {
         let folder = Transcriber.outputFolder(for: transcriptFolderPath)
-        let ready = Transcriber.shared.setUp || API.preview
+        let cohere = engine == "cohere"
+        let ready = Transcriber.isSetUp(cohere ? "cohere" : "whisper") || API.preview
         return SettingsPage {
             SettingsCard(title: L("AI access")) {
                 SettingsRow(title: L("AI access")) {
@@ -1290,19 +1292,27 @@ struct TranscribeDetailView: View {
             }
 
             SettingsCard(title: L("Setup & glossary")) {
+                SettingsRow(title: L("Model")) {
+                    SettingsMenu(options: [("Whisper large-v3-turbo", "whisper"), ("Cohere Transcribe 2", "cohere")],
+                                 selection: $engine)
+                }
+                .help(L("Whisper: about 600 MB, uses the glossary. Cohere Transcribe 2: about 2.3 GB, better with Korean and English mixed in one sentence, no glossary. The choice applies from the next transcription."))
+                Divider()
                 accessStatusRow(ready ? L("Ready") : L("Not set up"), ok: ready,
-                                button: ready ? nil : L("Set Up…"), title: "Whisper") {
+                                button: ready ? nil : L("Set Up…"), title: L("Status")) {
                     Transcriber.shared.openSetup()
                 }
                 Divider()
                 SettingsRow(title: L("Glossary")) {
-                    Text("glossary.txt").foregroundStyle(.secondary)
+                    Text(cohere ? L("Whisper only") : "glossary.txt").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .help(Transcriber.glossaryFile.path)
                     SettingsAction(title: L("Open")) { Transcriber.shared.openGlossary() }.fixedSize()
                 }
                 .help(L("Names and terms Whisper should spell right (one per line)."))
-                SettingsNote(text: L("Runs locally on this Mac and keeps text only (no audio files)."), lines: 2)
+                SettingsNote(text: cohere
+                    ? L("Runs locally on this Mac and keeps text only. Each utterance passes through a private temporary file that is deleted right away.")
+                    : L("Runs locally on this Mac and keeps text only (no audio files)."), lines: 2)
             }
         }
     }

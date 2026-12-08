@@ -144,7 +144,7 @@ enum Transcript {
         return "\(line.flagged ? "⚑ " : "")[\(clock(line.start))] **\(who):** \(line.text)"
     }
 
-    static func header(title: String, started: Date, language: String, agreed: String) -> String {
+    static func header(title: String, started: Date, language: String, agreed: String, engine: String = "Whisper") -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH:mm"
@@ -153,8 +153,8 @@ enum Transcript {
         # \(name) — \(f.string(from: started))
 
         - Them = what this Mac played (every app), Me = the microphone (anyone near it). No audio was kept.
-        - Language: \(language). Written by Whisper on this Mac; it can mishear names, terms and numbers.
-        - ⚑ = the line has a number: check it before relying on it. (?) = a word Whisper was unsure of.
+        - Language: \(language). Written by \(engine) on this Mac; it can mishear names, terms and numbers.
+        - ⚑ = the line has a number: check it before relying on it. (?) = a word \(engine) was unsure of.
           Me (echo?) = the microphone may have heard the speakers: probably the Them line next to it.
         - Everyone agreed: \(agreed.isEmpty ? "not recorded" : "confirmed in AI Face at " + agreed).
 
