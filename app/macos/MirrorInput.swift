@@ -17,6 +17,9 @@ final class MirrorInput {
         var title: String
     }
 
+    /// The host is sharing with a viewer and KakaoTalk is ready; checked again right before each
+    /// event, so events queued before the role was turned off or the Mac locked are dropped.
+    let enabled = Locked(false)
     /// The frontmost app's pid, kept by the host from NSWorkspace's notifications.
     let frontmost = Locked<pid_t>(0)
     /// KakaoTalk's windows as last sent, by window id.
@@ -36,6 +39,12 @@ final class MirrorInput {
     }
 
     // MARK: Rules (pure, tested in tools/tests/mirror_check)
+
+    /// The login session's screen is locked (the same check as KakaoApp.screenLocked).
+    static var screenLocked: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+        return (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue ?? false
+    }
 
     static let modifiers: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl]
 
@@ -86,8 +95,8 @@ final class MirrorInput {
     // MARK: Events
 
     private func apply(_ input: [String: Any], pid: pid_t) {
-        guard pid > 0, let id = (input["id"] as? NSNumber)?.uint32Value, let type = input["type"] as? String,
-              let target = targets.get[id] else { return }
+        guard enabled.get, !Self.screenLocked, pid > 0, let id = (input["id"] as? NSNumber)?.uint32Value,
+              let type = input["type"] as? String, let target = targets.get[id] else { return }
         switch type {
         case "click":
             let phase = input["phase"] as? String ?? "click"
@@ -135,6 +144,9 @@ final class MirrorInput {
         if frontmost.get != pid {
             guard raise else { return false }
             if let w = window(pid, target) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             DispatchQueue.main.async { self.activate?(pid) }
             for _ in 0..<25 where frontmost.get != pid { Thread.sleep(forTimeInterval: 0.02) }
             guard frontmost.get == pid else { return false }

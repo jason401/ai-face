@@ -1171,13 +1171,22 @@ final class SettingsStore: NSObject, ObservableObject {
             self.kakaoHideCodes = (s["hide_codes"] as? Bool) ?? true
             self.kakaoGroups = (s["show_groups"] as? Bool) ?? true
             self.kakaoOpenClosed = (s["open_closed"] as? Bool) ?? false
-            self.kakaoHidden = ((s["hidden"] as? [Any]) ?? []).compactMap { $0 as? String }
+            self.kakaoHidden = Self.kakaoHiddenRooms()
             self.kakaoLast = (s["last"] as? String) ?? ""
             self.kakaoPeer = (s["peer"] as? String) ?? ""
             self.kakaoPeerConnected = (s["connected"] as? Bool) ?? false
             self.kakaoPeerAIs = ((s["allowed_ais"] as? [Any]) ?? []).compactMap { $0 as? String }
             if self.kakaoState == "ready" && self.kakaoOn { self.loadKakaoRooms(gen) } else { self.kakaoRooms = [] }
         }
+    }
+
+    /// Hidden room names straight from settings.json: /kakao/status, which any AI with the token
+    /// can ask, does not list them.
+    static func kakaoHiddenRooms() -> [String] {
+        guard !API.preview, let data = try? Data(contentsOf: MirrorConfig.settingsURL),
+              let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let kakao = all["kakao"] as? [String: Any] else { return [] }
+        return (kakao["hidden"] as? [Any] ?? []).compactMap { $0 as? String }
     }
 
     /// The room names for the hide switches, read by this app itself (`AIFace --kakao rooms`, as the

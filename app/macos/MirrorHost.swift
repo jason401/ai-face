@@ -71,10 +71,7 @@ final class MirrorHost {
             self?.capture.refreshSoon()
         }))
         input.frontmost.set(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
-        input.activate = { pid in
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.5)
-            AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        input.activate = { pid in   // main thread: no AX here (MirrorInput sets AXFrontmost on its own queue)
             NSRunningApplication(processIdentifier: pid)?.activate(options: [])
         }
         input.onUsed = { [weak self] type in DispatchQueue.main.async { self?.used(type) } }
@@ -115,6 +112,7 @@ final class MirrorHost {
         server.stop()
         viewers.set([:])
         capturing.set(false)
+        input.enabled.set(false)
         capture.stop()
         unread.stop()
         releaseDisplay?.cancel()
@@ -195,6 +193,7 @@ final class MirrorHost {
     private func updateCapture() {
         let want = running && !viewers.get.isEmpty && KakaoState.shared.value == .ready
         capturing.set(want)
+        input.enabled.set(want)
         if want {
             releaseDisplay?.cancel()
             releaseDisplay = nil

@@ -68,6 +68,9 @@ ERRORS = {
     'time_limit': ('카카오톡을 읽는 데 너무 오래 걸렸습니다. limit을 줄여 다시 해 주세요.', 'Reading KakaoTalk took too long. Try a smaller limit.'),
     'read_limit': ('읽을 양이 너무 많습니다. limit을 줄여 주세요.', 'Too much to read. Use a smaller limit.'),
 }
+# Room-type labels the room list puts before a name ("팀채팅, A"); chat windows and settings use the
+# name without them (KakaoRows.swift KakaoLabels.roomTypes).
+ROOM_TYPES = ('오픈채팅', '팀채팅', '나와의 채팅', 'Open Chat', 'OpenChat', 'Team Chat', 'Chat with Me', 'My Chatroom')
 PERMISSION_CODES = ('kakao_off', 'not_allowed', 'kakao_no_permission', 'kakao_room_hidden')
 
 
@@ -164,6 +167,15 @@ def _run(command, data=None, timeout=None):
     return result
 
 
+def room_title(name):
+    """A room name as its window is titled: without a room-type label."""
+    name = ' '.join(str(name or '').split())[:200]
+    for label in ROOM_TYPES:
+        if name.startswith(label + ', ') and len(name) > len(label) + 2:
+            return name[len(label) + 2:]
+    return name
+
+
 def _one_line(text, limit):
     return ' '.join(str(text or '').split())[:limit]
 
@@ -229,7 +241,8 @@ def status():
     """For the settings window: KakaoTalk's state and the choices, no room names (any AI with the
     token may ask). On a viewing Mac: where the calls go."""
     conf = settings()
-    out = dict(conf)
+    out = {k: v for k, v in conf.items() if k != 'hidden'}   # the settings window reads those from settings.json
+    out['hidden_count'] = len(conf['hidden'])
     if mirror_access.viewing():
         target = mirror_access.peer()
         out.update(state='forwarded', peer=target[2] if target else '', connected=target is not None,
@@ -247,6 +260,15 @@ def status():
         who = paths.AGENT_NAMES.get(last['ai'], last['ai'])
         last_str = T(f'{who} · {ago(last["time"])} 읽음', f'Read by {who} · {ago(last["time"])}')
     out.update(last=last_str, last_access=last)
+    return out
+
+
+def _groups(*_names):
+    """{room name: is a group} for the first 300 rooms of the list."""
+    out = {}
+    for r in _run('chats', dict(limit=300)).get('rooms') or []:
+        if isinstance(r, dict) and isinstance(r.get('name'), str):
+            out[r['name']] = out.get(r['name']) is True or r.get('group') is True
     return out
 
 
@@ -355,13 +377,11 @@ def read(agent, room, limit=50):
         _viewer_check(agent)
         return _forwarded(agent, 'read', dict(room=name, limit=limit))
     conf = _require(agent)
+    name = room_title(name)
     if name in conf['hidden']:
         raise error('kakao_room_hidden')
-    if not conf['show_groups']:
-        listed = [r for r in (_run('chats', dict(limit=300)).get('rooms') or [])
-                  if isinstance(r, dict) and r.get('name') == name]
-        if any(r.get('group') is True for r in listed):
-            raise error('kakao_room_hidden')
+    if not conf['show_groups'] and _groups(name).get(name) is not False:
+        raise error('kakao_room_hidden')   # with group rooms off, only rooms the list shows as 1:1
     open_closed = conf['open_closed'] and not mirror_access.busy()
     try:
         page = _run('read', dict(room=name, limit=limit, open_closed=open_closed))
@@ -370,7 +390,7 @@ def read(agent, room, limit=50):
             raise error('kakao_busy')   # allowed, but the mirror is in use
         raise
     conf = _require(agent)
-    if name in conf['hidden']:
+    if name in conf['hidden'] or room_title(page.get('room') or name) in conf['hidden']:
         raise error('kakao_room_hidden')
     rows = [m for m in page.get('messages') or [] if isinstance(m, dict)]
     lines = [f"KakaoTalk room \"{_one_line(page.get('room') or name, 120)}\": newest {len(rows)} row(s) of "
@@ -394,7 +414,7 @@ def search(agent, query, limit=30):
     limit = _number(limit, 30, 1, 50, 'limit')
     if mirror_access.viewing():
         _viewer_check(agent)
-        return _forwarded(agent, 'search', dict(query=q, limit=limit))
+        return _forwarded(agent, 'search', dict(q=q, limit=limit))
     conf = _require(agent)
     found = _run('search', dict(q=q, limit=limit * 3))
     conf = _require(agent)
@@ -403,10 +423,13 @@ def search(agent, query, limit=30):
              and (q.lower() in str(r.get('name') or '').lower()
                   or messages_access._match(messages_access._marked(r.get('preview')) if hide else str(r.get('preview') or ''),
                                             q, hide) is not None)][:limit]
+    groups = None if conf['show_groups'] else _groups()
     msgs = []
     for m in found.get('messages') or []:
-        if not isinstance(m, dict) or m.get('room') in conf['hidden']:
+        if not isinstance(m, dict) or room_title(m.get('room')) in conf['hidden']:
             continue
+        if groups is not None and groups.get(m.get('room')) is not False:
+            continue   # group rooms off: only rooms the list shows as 1:1
         snippet = messages_access._snippet(m.get('text'), q, hide)
         if snippet is None:
             continue   # the match was in a hidden code or link

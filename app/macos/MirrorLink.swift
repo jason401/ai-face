@@ -35,6 +35,7 @@ enum Tailscale {
         var host: String        // its Tailscale address (IPv4 first)
         var os: String
         var online: Bool
+        var login = ""          // the node owner's login: only the same login as this Mac's is linked
     }
 
     struct Status: Equatable {
@@ -110,10 +111,13 @@ enum Tailscale {
            let user = users[uid.stringValue] as? [String: Any] {
             s.login = user["LoginName"] as? String ?? ""
         }
+        let users = o["User"] as? [String: Any] ?? [:]
         for case let p as [String: Any] in (o["Peer"] as? [String: Any] ?? [:]).values {
             let ips = (p["TailscaleIPs"] as? [String] ?? []).filter(isTailscaleAddress)
             guard let host = ips.first(where: { !$0.contains(":") }) ?? ips.first else { continue }
-            s.peers.append(Peer(name: name(p), host: host, os: p["OS"] as? String ?? "", online: p["Online"] as? Bool ?? false))
+            let owner = (p["UserID"] as? NSNumber).flatMap { users[$0.stringValue] as? [String: Any] }
+            s.peers.append(Peer(name: name(p), host: host, os: p["OS"] as? String ?? "", online: p["Online"] as? Bool ?? false,
+                                login: owner?["LoginName"] as? String ?? ""))
         }
         s.peers.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return s
@@ -594,7 +598,9 @@ final class MirrorClient {
         case .failure(let f): problem(Tailscale.text(f)); later(); return
         case .success(let s): status = s
         }
-        let macs = status.peers.filter { $0.online && $0.os == "macOS" }
+        // Only the user's own Macs: a node shared in from another account never gets the mirror's
+        // input or the AIs' KakaoTalk calls, whatever it answers.
+        let macs = status.peers.filter { $0.online && $0.os == "macOS" && !status.login.isEmpty && $0.login == status.login }
         guard !macs.isEmpty else {
             DispatchQueue.main.async { self.onPeers?([]) }
             problem(L("No other Mac of yours is online on Tailscale."))

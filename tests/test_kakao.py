@@ -212,11 +212,21 @@ class KakaoAccessTests(unittest.TestCase):
 
     def test_hidden_room_and_hidden_groups(self):
         self.on(hidden=['엄마'])
-        with self.assertRaisesRegex(PermissionError, r'\[kakao_room_hidden\]'):
-            kakao.read('claude', '엄마')
-        kakao.save(dict(show_groups=False))
+        for asked in ('엄마', '팀채팅, 엄마', ' 엄마 '):
+            with self.assertRaisesRegex(PermissionError, r'\[kakao_room_hidden\]'):
+                kakao.read('claude', asked)
+        kakao.save(dict(show_groups=False, hidden=[]))
         with self.assertRaisesRegex(PermissionError, r'\[kakao_room_hidden\]'):
             kakao.read('claude', '연구실')
+        with self.assertRaisesRegex(PermissionError, r'\[kakao_room_hidden\]'):
+            kakao.read('claude', '목록에 없는 방')   # not confirmed 1:1
+        self.assertNotIn('김치찌개 먹자', kakao.search('claude', '김치'), 'group rooms off in search too')
+
+    def test_status_never_lists_hidden_rooms(self):
+        self.on(hidden=['비밀방'])
+        s = kakao.status()
+        self.assertNotIn('hidden', s)
+        self.assertEqual(s['hidden_count'], 1)
 
     def test_search_skips_hidden_and_codes(self):
         self.on(hidden=['비밀방'])
@@ -328,6 +338,7 @@ class MirrorAccessTests(unittest.TestCase):
         self.assertFalse(kakao.allowed('gpt'))
         text = kakao.chats('claude', 5)
         self.assertEqual(text, "rooms for claude: {'limit': 5, 'unread': False}")
+        self.assertEqual(kakao.search('claude', '김치', 3), "rooms for claude: {'q': '김치', 'limit': 3}")
         hello = mac.calls[0][1]
         self.assertEqual((mac.calls[0][0], hello['role'], mac.calls[0][2]), (1, 'ai', 8))
         with self.assertRaisesRegex(PermissionError, r'\[not_allowed\]'):
