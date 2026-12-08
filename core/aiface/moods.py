@@ -601,6 +601,10 @@ def load_settings():
         out['mail']=data['mail']   # which AIs may read mail (mail_access.py)
     if isinstance(data.get('messages'),dict):
         out['messages']=data['messages']   # which AIs may read the Messages history (messages_access.py)
+    if isinstance(data.get('kakao'),dict):
+        out['kakao']=data['kakao']   # which AIs may read KakaoTalk (kakao_access.py)
+    if isinstance(data.get('mirror'),dict):
+        out['mirror']=data['mirror']   # this Mac's mirroring role, never synced (mirror_access.py)
     if isinstance(data.get('folders'),dict):
         out['folders']=data['folders']   # shared folders and which AIs may read them (folder_access.py)
     if isinstance(data.get('transcripts'),dict):

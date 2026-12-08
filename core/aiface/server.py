@@ -23,7 +23,9 @@ from . import i18n
 from .i18n import T
 from . import integrations
 from . import mail_access
+from . import kakao_access
 from . import messages_access
+from . import mirror_access
 from . import transcript_access
 from . import updater
 from . import weather
@@ -423,6 +425,34 @@ def main():
                 except ValueError as exc:
                     return self.reply(400, {'message': str(exc)})
                 return self.reply(404, {})
+            if self.path.startswith('/kakao/'):   # KakaoTalk: token needed (personal data)
+                if self.headers.get('X-ESP-Token') != token:
+                    return self.reply(403, {'message': 'Invalid token'})
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                arg = lambda k: (query.get(k) or [None])[0]
+                route = urllib.parse.urlparse(self.path).path
+                try:
+                    if route == '/kakao/status':
+                        return self.reply(200, kakao_access.status())
+                    if route == '/kakao/ai_status':
+                        return self.reply(200, {'text': kakao_access.ai_status(arg('agent'))})
+                    if route == '/kakao/chats':
+                        return self.reply(200, {'text': kakao_access.chats(arg('agent'), arg('limit'), arg('unread') == '1')})
+                    if route == '/kakao/read':
+                        return self.reply(200, {'text': kakao_access.read(arg('agent'), arg('room'), arg('limit'))})
+                    if route == '/kakao/search':
+                        return self.reply(200, {'text': kakao_access.search(arg('agent'), arg('q'), arg('limit'))})
+                except PermissionError as exc:
+                    return self.reply(403, {'message': str(exc)})
+                except ValueError as exc:
+                    return self.reply(400, {'message': str(exc)})
+                return self.reply(404, {})
+            if self.path.startswith('/mirror/'):   # this Mac's mirroring choices: token needed
+                if self.headers.get('X-ESP-Token') != token:
+                    return self.reply(403, {'message': 'Invalid token'})
+                if urllib.parse.urlparse(self.path).path == '/mirror/status':
+                    return self.reply(200, dict(mirror_access.settings(), state=mirror_access.state()))
+                return self.reply(404, {})
             if self.path.startswith('/folders/'):   # shared folders: token needed (personal files)
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})
@@ -572,7 +602,7 @@ def main():
                     # A board that was plugged in after the app started is picked up here.
                     if action not in ('connect', 'disconnect', 'quit', 'firmware', 'mcp_install', 'mcp_remove',
                                       'awake_acquire', 'awake_release', 'awake_resume', 'awake_settings', 'calendar_settings',
-                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'messages_settings', 'transcript_settings', 'update_settings',
+                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'messages_settings', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
                                       'update_channel', 'update_check', 'update_install') \
                             and device.fd is None and not device.paused and ports():
                         try:
@@ -648,6 +678,10 @@ def main():
                         mail_access.save(data.get('changes'))
                     elif action == 'messages_settings':
                         messages_access.save(data.get('changes'))
+                    elif action == 'kakao_settings':
+                        kakao_access.save(data.get('changes'))
+                    elif action == 'mirror_settings':
+                        mirror_access.save(data.get('changes'))
                     elif action == 'transcript_settings':
                         transcript_access.save(data.get('changes'))
                     elif action == 'update_settings':

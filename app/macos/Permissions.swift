@@ -4,6 +4,7 @@
 // Calendar, Mail and Messages states come from the server's status checks (SettingsStore), the same
 // values the AI tab shows; Screen Recording and Microphone are read here, without asking.
 import AppKit
+import ApplicationServices
 import AVFoundation
 import CoreGraphics
 
@@ -79,11 +80,12 @@ enum PermissionState: Equatable {
 }
 
 enum Permission: CaseIterable {
-    case screen, systemAudio, microphone, calendar, mail, contacts, files, fullDisk
+    case screen, accessibility, systemAudio, microphone, calendar, mail, contacts, files, fullDisk
 
     var title: String {
         switch self {
         case .screen: return L("Screen recording")
+        case .accessibility: return L("Accessibility")
         case .systemAudio: return L("System audio")
         case .microphone: return L("Microphone")
         case .calendar: return L("Calendar")
@@ -98,6 +100,7 @@ enum Permission: CaseIterable {
     func pane(macOS major: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> String {
         switch self {
         case .screen: return Permissions.privacy + "?Privacy_ScreenCapture"
+        case .accessibility: return Permissions.privacy + "?Privacy_Accessibility"
         // System Audio Recording Only is its own list from macOS 15; before, only Screen Recording.
         case .systemAudio: return Permissions.privacy + (major >= 15 ? "?Privacy_AudioCapture" : "?Privacy_ScreenCapture")
         case .microphone: return Permissions.privacy + "?Privacy_Microphone"
@@ -118,6 +121,7 @@ enum Permission: CaseIterable {
         case .systemAudio:
             return major >= 15 ? L("Privacy & Security › Screen & System Audio Recording › System Audio Recording Only")
                                : L("Privacy & Security › Screen Recording")
+        case .accessibility: return L("Privacy & Security › Accessibility")
         case .microphone: return L("Privacy & Security › Microphone")
         case .calendar: return L("Privacy & Security › Calendars")
         case .mail: return L("Privacy & Security › Automation › AI Face › Mail")
@@ -131,6 +135,7 @@ enum Permission: CaseIterable {
     var allows: String {
         switch self {
         case .screen: return L("Lets AI Face capture the screen and send frames to the board without saving them.")
+        case .accessibility: return L("Lets AI Face read what KakaoTalk shows on screen and, while you use the mirror, click and type in KakaoTalk's windows. AI Face uses it for nothing else.")
         case .systemAudio: return L("Lets AI Face Listener hear the sound this Mac plays. Only text is kept, never audio. macOS does not tell apps whether this is on, so its state shows only in System Settings.")
         case .microphone: return L("Lets AI Face Listener capture microphone audio for transcription. It saves only text. macOS asks the first time you start Transcribe.")
         case .calendar: return L("Lets AI Face read your calendars, and add or change events in the calendars you let the AIs write to.")
@@ -144,7 +149,12 @@ enum Permission: CaseIterable {
     /// Each feature of AI Face that needs it, and what for.
     var features: [(name: String, use: String)] {
         switch self {
-        case .screen: return [(L("Screen"), L("show the part of the screen around the pointer on the board"))]
+        case .screen: return [(L("Screen"), L("show the part of the screen around the pointer on the board")),
+                              (L("Mirroring"), L("send KakaoTalk's windows to your other Mac"))]
+        case .accessibility: return [
+            (L("AI access") + " › " + L("KakaoTalk"), L("let the AIs you allow read KakaoTalk chats")),
+            (L("Mirroring"), L("show KakaoTalk on your other Mac and pass on its clicks and typing")),
+        ]
         case .systemAudio: return [(L("Transcribe"), L("write down what this Mac plays"))]
         case .microphone: return [(L("Transcribe"), L("write down what you say"))]
         case .calendar: return [(L("AI access") + " › " + L("Calendar"), L("let the AIs you allow see and plan your schedule"))]
@@ -169,7 +179,7 @@ enum Permission: CaseIterable {
     /// Access cannot be asked for, and audio is asked only by AI Face Listener.
     func asks(_ state: PermissionState) -> Bool {
         switch self {
-        case .screen: return state != .allowed
+        case .screen, .accessibility: return state != .allowed
         case .calendar, .mail, .contacts: return state == .notAsked
         case .systemAudio, .microphone, .files, .fullDisk: return false
         }
@@ -190,6 +200,7 @@ final class Permissions: ObservableObject {
     static let everything = privacy + "?Privacy"
 
     @Published var screen = PermissionState.other("…")
+    @Published var accessibility = PermissionState.other("…")
     @Published var microphone = PermissionState.other("…")
     /// Preview renders set fixed states and must not read this Mac's.
     var fixed = false
@@ -197,7 +208,9 @@ final class Permissions: ObservableObject {
     func refresh() {
         let screen: PermissionState = CGPreflightScreenCaptureAccess() ? .allowed : .denied
         let microphone = PermissionState.microphone(AVCaptureDevice.authorizationStatus(for: .audio))
+        let accessibility: PermissionState = AXIsProcessTrusted() ? .allowed : .denied
         if self.screen != screen { self.screen = screen }
+        if self.accessibility != accessibility { self.accessibility = accessibility }
         if self.microphone != microphone { self.microphone = microphone }
     }
 
@@ -205,6 +218,13 @@ final class Permissions: ObservableObject {
     func askScreen() {
         _ = CGRequestScreenCaptureAccess()
         open(Permission.screen.pane())
+    }
+
+    /// Accessibility: like Screen Recording, macOS's prompt shows once and the page opens too.
+    func askAccessibility() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        open(Permission.accessibility.pane())
     }
 
     func open(_ pane: String) {

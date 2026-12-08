@@ -132,6 +132,7 @@ struct PermissionsCard: View {
     private func state(_ permission: Permission) -> PermissionState {
         switch permission {
         case .screen: return permissions.screen
+        case .accessibility: return permissions.accessibility
         case .systemAudio, .files: return .other(L("In Settings"))
         case .microphone: return permissions.microphone
         case .calendar: return .calendar(store.calAccess)
@@ -150,6 +151,7 @@ struct PermissionsCard: View {
         guard asks else { permissions.open(permission.pane()); return }
         switch permission {
         case .screen: permissions.askScreen()
+        case .accessibility: permissions.askAccessibility()
         case .calendar: store.requestCalendarAccess()
         case .mail: store.requestMailAccess()
         case .contacts: store.requestMessagesContacts()
@@ -433,6 +435,15 @@ struct AITab: View {
         return (String(format: L("%d of %d chats"), shown, store.messagesChats.count), shown > 0)
     }
 
+    private var kakaoSummary: (String, Bool) {
+        if store.kakaoState == "forwarded" { return (store.kakaoStateText, store.kakaoPeerConnected) }
+        if !store.kakaoOn { return (L("Off"), false) }
+        if store.kakaoState != "ready" { return (store.kakaoStateText, false) }
+        if store.kakaoRooms.isEmpty { return (L("Allowed"), true) }
+        let shown = store.kakaoRooms.filter { $0.shown }.count
+        return (String(format: L("%d of %d rooms"), shown, store.kakaoRooms.count), shown > 0)
+    }
+
     private var awakeSummary: (String, Bool) {
         if !store.awakeReady { return (L("Not set up"), false) }
         if !store.awakeAIOn { return (L("Off"), false) }
@@ -459,6 +470,7 @@ struct AITab: View {
         let calInfo = calendarSummary
         let mailInfo = mailSummary
         let messagesInfo = messagesSummary
+        let kakaoInfo = kakaoSummary
         let awakeInfo = awakeSummary
         let transcribeInfo = transcribeSummary
 
@@ -523,6 +535,16 @@ struct AITab: View {
                     switchHelp: L("Off: no AI can read messages. Your choices below are kept for when you turn it back on."),
                     active: store.activeAIDetail == .messages
                 ) { store.openAIDetail?(.messages) }
+                Divider()
+                AIFeatureRow(
+                    title: L("KakaoTalk"),
+                    subtitle: kakaoInfo.0,
+                    ok: kakaoInfo.1,
+                    switchTitle: L("KakaoTalk") + " · " + L("AI access"),
+                    isOn: store.kakaoState == "forwarded" ? nil : Binding(get: { store.kakaoOn }, set: { store.setKakao(["on": $0]) }),
+                    switchHelp: L("Off: no AI can read KakaoTalk. Your choices below are kept for when you turn it back on."),
+                    active: store.activeAIDetail == .kakaoTalk
+                ) { store.openAIDetail?(.kakaoTalk) }
                 if store.awakeSupported {
                     Divider()
                     AIFeatureRow(
@@ -568,7 +590,7 @@ struct AITab: View {
                     .textSelection(.enabled)
             }
         }
-        .onAppear { store.loadCalendar(); store.loadMail(); store.loadMessages(); store.loadFolders(); store.loadTranscripts() }
+        .onAppear { store.loadCalendar(); store.loadMail(); store.loadMessages(); store.loadKakao(); store.loadFolders(); store.loadTranscripts() }
     }
 }
 
@@ -818,6 +840,7 @@ struct AIDetailWindowView: View {
             case .calendar: CalendarDetailView(store: store)
             case .mail: MailDetailView(store: store)
             case .messages: MessagesDetailView(store: store)
+            case .kakaoTalk: KakaoDetailView(store: store)
             case .keepAwake: KeepAwakeDetailView(store: store)
             case .transcribe: TranscribeDetailView(store: store)
             }
@@ -1169,6 +1192,120 @@ struct MessagesDetailView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.loadMessages()
+        }
+    }
+}
+
+struct KakaoDetailView: View {
+    @ObservedObject var store: SettingsStore
+    @ObservedObject var permissions = Permissions.shared
+
+    var body: some View {
+        SettingsPage {
+            if store.kakaoState == "forwarded" {
+                // A Mac set to view mirroring reads nothing itself: the sharing Mac's settings decide.
+                SettingsCard(title: L("AI access")) {
+                    SettingsRow(title: L("KakaoTalk")) {
+                        SettingsStatus(text: store.kakaoStateText, ok: store.kakaoPeerConnected)
+                    }
+                    if store.kakaoPeerConnected {
+                        Divider()
+                        SettingsRow(title: L("Can read")) {
+                            Text(store.kakaoPeerAIs.isEmpty ? L("No AI")
+                                 : store.kakaoPeerAIs.map { ["claude": "Claude", "gpt": "GPT", "illuminati": "AI Illuminati"][$0] ?? $0 }.joined(separator: ", "))
+                                .foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    SettingsNote(text: L("This Mac views mirroring: the AIs' KakaoTalk reads go to the sharing Mac, and its settings decide."), lines: 3)
+                }
+            } else {
+                SettingsCard(title: L("AI access")) {
+                    if store.kakaoState == "kakao_not_installed" {
+                        SettingsNote(text: L("KakaoTalk is not installed on this Mac."), lines: 2).padding(.top, 8)
+                        Divider()
+                    }
+                    accessStatusRow(permissions.accessibility.title, ok: permissions.accessibility == .allowed,
+                                    button: permissions.accessibility == .allowed ? nil : L("Allow…"),
+                                    title: L("Accessibility")) { permissions.askAccessibility() }
+                        .help(Permission.accessibility.info)
+                    Divider()
+                    SettingsRow(title: L("KakaoTalk")) {
+                        SettingsStatus(text: store.kakaoStateText, ok: store.kakaoState == "ready")
+                    }
+                    Divider()
+                    SettingsRow(title: L("AI access")) {
+                        SettingsSwitch(title: L("AI access"), isOn: Binding(get: { store.kakaoOn }, set: { store.setKakao(["on": $0]) }))
+                            .help(L("Off: no AI can read KakaoTalk. Your choices below are kept for when you turn it back on."))
+                    }
+                    if store.kakaoOn {
+                        Divider()
+                        SettingsRow(title: L("Can read")) {
+                            perAICheckboxes(store, store.kakaoClaude, store.kakaoGPT, store.kakaoIlluminati) { ai, on in
+                                store.setKakao(["apps": [ai: on]])
+                            }
+                        }
+                        Divider()
+                        SettingsRow(title: L("Codes")) {
+                            Toggle(L("Hide codes and links"), isOn: Binding(get: { store.kakaoHideCodes }, set: { store.setKakao(["hide_codes": $0]) }))
+                                .toggleStyle(.checkbox)
+                                .help(L("Sign-in codes and passwords are left out and a link shows only its site."))
+                        }
+                        Divider()
+                        SettingsRow(title: L("Group chats")) {
+                            Toggle(L("Include group chats"), isOn: Binding(get: { store.kakaoGroups }, set: { store.setKakao(["show_groups": $0]) }))
+                                .toggleStyle(.checkbox)
+                        }
+                        Divider()
+                        SettingsRow(title: L("Closed rooms")) {
+                            Toggle(L("AI may open closed rooms"), isOn: Binding(get: { store.kakaoOpenClosed }, set: { store.setKakao(["open_closed": $0]) }))
+                                .toggleStyle(.checkbox)
+                                .help(L("Off: AIs read only rooms whose window is open, plus the room list's previews. On: an AI may open a closed room to read it and closes it again; opening a room can mark its messages read."))
+                        }
+                        if !store.kakaoLast.isEmpty {
+                            Divider()
+                            SettingsRow(title: L("Last read")) {
+                                Text(store.kakaoLast).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    SettingsNote(text: L("Read only: never sends, deletes or marks messages read. Accessibility lets AI Face read KakaoTalk's screen."), lines: 3)
+                        .help(L("Only the AIs you allow can read the rooms you leave on. AI Face reads what KakaoTalk shows through Accessibility; it never opens KakaoTalk's data files. After a change, quit that AI app (⌘Q) and open it again."))
+                }
+
+                if store.kakaoOn && store.kakaoState == "ready" {
+                    SettingsCard(title: L("Rooms")) {
+                        if store.kakaoRooms.isEmpty {
+                            SettingsNote(text: L("Reading the room list…"), lines: 2).padding(.top, 8)
+                        } else {
+                            HStack(spacing: 0) {
+                                Spacer()
+                                Text(L("Read")).frame(width: 48)
+                            }
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
+                            Divider()
+                            ForEach(store.kakaoRooms) { room in
+                                let off = room.group && !store.kakaoGroups
+                                HStack(spacing: 0) {
+                                    nameLabel(room.name, room.group ? L("Group chat") : "")
+                                    Toggle(L("Read"), isOn: Binding(get: { room.shown }, set: { store.setKakaoShown(room, $0) }))
+                                        .labelsHidden().toggleStyle(.checkbox).frame(width: 48)
+                                        .disabled(off)
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .help(off ? L("Group chats are off above.") : room.name)
+                                if room.id != store.kakaoRooms.last?.id { Divider() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { if !permissions.fixed { permissions.refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !permissions.fixed { permissions.refresh() }
+            store.loadKakao()
         }
     }
 }

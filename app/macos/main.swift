@@ -89,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         handle.readabilityHandler = nil
         syncTranscriptFolder()
         status?.start()
+        // Mirroring needs the server (its AI calls go through it); nothing runs while the role is Off.
+        DispatchQueue.main.async { MirrorController.shared.start() }
         Deployment.acknowledge { [weak self] in
             guard let self else { return }
             if !self.background { self.settings.show() }
@@ -151,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         VideoStreamController.shared.shutdown()   // the board back before the server goes
+        MirrorController.shared.shutdown()
         if let task = server, task.isRunning {
             task.terminationHandler = nil
             task.terminate()
@@ -201,6 +204,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--mail") {
 // AIFace --messages: answer a read-only Messages request and exit.
 if let i = CommandLine.arguments.firstIndex(of: "--messages") {
     exit(MessagesCLI.run(Array(CommandLine.arguments[(i + 1)...])))
+}
+// `AIFace --kakao status|chats|read|search`: read KakaoTalk through accessibility and exit (Kakao.swift).
+if let i = CommandLine.arguments.firstIndex(of: "--kakao") {
+    exit(KakaoCLI.run(Array(CommandLine.arguments[(i + 1)...])))
 }
 // `AIFace --pdf FILE FIRST LAST`: a PDF's page text for the shared folders (Folders.swift).
 if let i = CommandLine.arguments.firstIndex(of: "--pdf") {

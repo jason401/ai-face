@@ -22,11 +22,15 @@ CANDIDATE="$STAGING/$APP"
 mkdir -p "$CANDIDATE/Contents/MacOS" "$CANDIDATE/Contents/Helpers" "$CANDIDATE/Contents/Resources"
 ARCH="${AIFACE_BUILD_ARCH:-$(uname -m)}"
 case "$ARCH" in arm64|x86_64) ;; *) echo "Unsupported architecture: $ARCH" >&2; exit 2 ;; esac
-xcrun clang -target "$ARCH-apple-macos13.0" -fobjc-arc -c app/macos/MessagesArchive.m \
-  -o "$STAGING/MessagesArchive.o" >"$LOG" 2>&1
+: >"$LOG"
+OBJECTS=()
+for SOURCE in app/macos/*.m; do   # MessagesArchive.m, VirtualDisplay.m (headers in Bridge.h)
+  xcrun clang -target "$ARCH-apple-macos13.0" -fobjc-arc -c "$SOURCE" -o "$STAGING/${SOURCE:t:r}.o" >>"$LOG" 2>&1
+  OBJECTS+=("$STAGING/${SOURCE:t:r}.o")
+done
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" \
-  -import-objc-header app/macos/Bridge.h "$STAGING/MessagesArchive.o" \
-  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage -framework Metal -framework RealityKit \
+  -import-objc-header app/macos/Bridge.h "${OBJECTS[@]}" \
+  -framework Cocoa -framework SwiftUI -framework ServiceManagement -framework EventKit -framework Contacts -framework PDFKit -framework ScreenCaptureKit -framework CoreMedia -framework AVFoundation -framework CoreVideo -framework CoreImage -framework Metal -framework RealityKit -framework VideoToolbox -framework Network -framework ApplicationServices \
   -o "$CANDIDATE/Contents/MacOS/AIFace" app/macos/*.swift >>"$LOG" 2>&1
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" -framework Cocoa tools/install_bridge.swift \
   -o "$CANDIDATE/Contents/Helpers/InstallBridge" >>"$LOG" 2>&1

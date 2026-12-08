@@ -29,7 +29,7 @@ expect(PermissionState.microphone(.authorized) == .allowed && PermissionState.mi
 expect([PermissionState.calendar(""), .mail(""), .fullDisk(""), .contacts("")].allSatisfy { $0 == .other("…") },
        "a state not read yet shows as …")
 
-let anchors: [Permission: String] = [.screen: "Privacy_ScreenCapture", .systemAudio: "Privacy_AudioCapture",
+let anchors: [Permission: String] = [.screen: "Privacy_ScreenCapture", .accessibility: "Privacy_Accessibility", .systemAudio: "Privacy_AudioCapture",
     .microphone: "Privacy_Microphone", .calendar: "Privacy_Calendars", .mail: "Privacy_Automation",
     .files: "Privacy_FilesAndFolders", .fullDisk: "Privacy_AllFiles", .contacts: "Privacy_Contacts"]
 expect(Permission.allCases.allSatisfy { $0.pane(macOS: 27) == "com.apple.preference.security?" + anchors[$0]! },
@@ -43,7 +43,8 @@ expect(Permission.systemAudio.place(macOS: 27) == L("Privacy & Security › Scre
 expect(Permission.allCases.allSatisfy { !$0.asks(.allowed) }, "an allowed permission opens Settings")
 expect([Permission.calendar, .mail, .contacts].allSatisfy { $0.asks(.notAsked) && !$0.asks(.denied) },
        "an unanswered permission is asked for; a refused one opens Settings, since macOS will not ask again")
-expect(Permission.screen.asks(.denied), "Screen recording reads only as allowed or not: Allow… asks and opens the page")
+expect(Permission.screen.asks(.denied) && Permission.accessibility.asks(.denied),
+       "Screen recording and Accessibility read only as allowed or not: Allow… asks and opens the page")
 expect([Permission.systemAudio, .microphone, .files, .fullDisk].allSatisfy { !$0.asks(.notAsked) && !$0.asks(.other("")) },
        "Full Disk Access cannot be asked for, and only AI Face Listener asks for audio")
 
@@ -51,7 +52,7 @@ expect(Permission.allCases.allSatisfy { p in
     !p.features.isEmpty && p.features.allSatisfy { p.info.contains("• \($0.name) — \($0.use)") }
         && p.info.hasPrefix(p.allows) && p.info.contains(p.place())
 }, "each permission's info says what it allows, the features that use it, and where to turn it off")
-expect(Permission.screen.features.map(\.name) == [L("Screen")]
+expect(Permission.screen.features.map(\.name) == [L("Screen"), L("Mirroring")]
        && Permission.screen.info.contains(L("After a change, quit and reopen AI Face.")),
        "Screen recording lists Screen, and says to restart")
 expect(Set(Permission.allCases.map(\.title)).count == Permission.allCases.count, "row titles differ")

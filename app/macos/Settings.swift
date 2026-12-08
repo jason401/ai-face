@@ -1,4 +1,4 @@
-// The settings window: toolbar tabs (General · AI · Board · History), compact cards like AI Illuminati's.
+// The settings window: toolbar tabs (General · Appearance · AI · Mirroring · History), compact cards like AI Illuminati's.
 // This file holds the shared state; the tabs are in SettingsTabs.swift.
 import Cocoa
 import ServiceManagement
@@ -120,6 +120,13 @@ struct MessagesChat: Identifiable, Hashable {
     var rowid: Int? { return Int(id.dropFirst()) }
 }
 
+struct KakaoRoom: Identifiable, Hashable {
+    let name: String    // as KakaoTalk lists it: rooms have no other id
+    let group: Bool
+    var shown: Bool
+    var id: String { return name }
+}
+
 struct LibraryItem: Identifiable, Hashable {
     let name: String
     let mtime: Int
@@ -131,6 +138,7 @@ enum AIDetailSection: String, Equatable {
     case calendar
     case mail
     case messages
+    case kakaoTalk
     case keepAwake
     case transcribe
 
@@ -140,6 +148,7 @@ enum AIDetailSection: String, Equatable {
         case .calendar: return L("Calendar")
         case .mail: return L("Mail")
         case .messages: return L("Messages")
+        case .kakaoTalk: return L("KakaoTalk")
         case .keepAwake: return L("Keep awake")
         case .transcribe: return L("Transcribe")
         }
@@ -301,6 +310,26 @@ final class SettingsStore: NSObject, ObservableObject {
     /// in-between status reply would undo the checkboxes just changed.
     private var messagesGen = 0
     private var messagesWrites = 0
+    // KakaoTalk (read only, through Accessibility): its state, which AIs, which rooms, codes, groups, opening rooms
+    @Published var kakaoState = ""          // KakaoReader states ("ready", "kakao_not_running"...), "forwarded" on a viewing Mac
+    @Published var kakaoVersion = ""
+    @Published var kakaoOn = false
+    @Published var kakaoClaude = true
+    @Published var kakaoGPT = false
+    @Published var kakaoIlluminati = false
+    @Published var kakaoHideCodes = true
+    @Published var kakaoGroups = true
+    @Published var kakaoOpenClosed = false
+    @Published var kakaoRooms: [KakaoRoom] = []
+    @Published var kakaoHidden: [String] = []
+    @Published var kakaoLast = ""
+    @Published var kakaoPeer = ""           // viewing Mac: the sharing Mac its calls go to
+    @Published var kakaoPeerConnected = false
+    @Published var kakaoPeerAIs: [String] = []
+    private var kakaoGen = 0
+    private var kakaoWrites = 0
+    // Mirroring: this Mac's role and choices (settings.json "mirror", this Mac only)
+    @Published var mirrorConfig = MirrorConfig.load()
     // Shared folders (read only): which folders, which AIs may read them
     @Published var folders: [SharedFolder] = []
     @Published var folderOn = true
@@ -1123,6 +1152,157 @@ final class SettingsStore: NSObject, ObservableObject {
         }
     }
 
+    // MARK: KakaoTalk (read only)
+
+    func loadKakao() {
+        kakaoGen += 1
+        let gen = kakaoGen
+        // The server asks AIFace --kakao status (up to 10 s); the room names are read here, below.
+        API.shared.getJSON("kakao/status", timeout: 15) { [weak self] json in
+            guard let self = self, gen == self.kakaoGen, self.kakaoWrites == 0,
+                  let s = json as? [String: Any] else { return }
+            self.kakaoState = (s["state"] as? String) ?? ""
+            self.kakaoVersion = (s["version"] as? String) ?? ""
+            self.kakaoOn = (s["on"] as? Bool) ?? false
+            let apps = (s["apps"] as? [String: Any]) ?? [:]
+            self.kakaoClaude = (apps["claude"] as? Bool) ?? true
+            self.kakaoGPT = (apps["gpt"] as? Bool) ?? false
+            self.kakaoIlluminati = (apps["illuminati"] as? Bool) ?? false
+            self.kakaoHideCodes = (s["hide_codes"] as? Bool) ?? true
+            self.kakaoGroups = (s["show_groups"] as? Bool) ?? true
+            self.kakaoOpenClosed = (s["open_closed"] as? Bool) ?? false
+            self.kakaoHidden = ((s["hidden"] as? [Any]) ?? []).compactMap { $0 as? String }
+            self.kakaoLast = (s["last"] as? String) ?? ""
+            self.kakaoPeer = (s["peer"] as? String) ?? ""
+            self.kakaoPeerConnected = (s["connected"] as? Bool) ?? false
+            self.kakaoPeerAIs = ((s["allowed_ais"] as? [Any]) ?? []).compactMap { $0 as? String }
+            if self.kakaoState == "ready" && self.kakaoOn { self.loadKakaoRooms(gen) } else { self.kakaoRooms = [] }
+        }
+    }
+
+    /// The room names for the hide switches, read by this app itself (`AIFace --kakao rooms`, as the
+    /// server would): the server, which any AI with the token can ask, never lists them.
+    private func loadKakaoRooms(_ gen: Int) {
+        guard let exe = Bundle.main.executablePath else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [[String: Any]] = []
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: exe)
+            task.arguments = ["--kakao", "rooms"]
+            let input = Pipe(), output = Pipe()
+            task.standardInput = input
+            task.standardOutput = output
+            task.standardError = FileHandle.nullDevice
+            if (try? task.run()) != nil {
+                let timer = DispatchWorkItem { if task.isRunning { task.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 45, execute: timer)
+                input.fileHandleForWriting.write((try? JSONSerialization.data(withJSONObject: ["limit": 100])) ?? Data())
+                try? input.fileHandleForWriting.close()
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                task.waitUntilExit()
+                timer.cancel()
+                let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                found = (reply?["rooms"] as? [[String: Any]]) ?? []
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, gen == self.kakaoGen, self.kakaoWrites == 0 else { return }
+                var seen = Set<String>()
+                self.kakaoRooms = found.compactMap { r in
+                    guard let name = r["name"] as? String, !name.isEmpty, seen.insert(name).inserted else { return nil }
+                    let group = (r["group"] as? Bool) ?? false
+                    return KakaoRoom(name: String(name.prefix(200)), group: group,
+                                     shown: !self.kakaoHidden.contains(name) && (self.kakaoGroups || !group))
+                }
+            }
+        }
+    }
+
+    func setKakao(_ changes: [String: Any]) {
+        if let on = changes["on"] as? Bool {
+            kakaoOn = on
+            // Accessibility is asked for the first time AI access is turned on, not before.
+            if on && !AXIsProcessTrusted() && !API.preview { Permissions.shared.askAccessibility() }
+        }
+        if let apps = changes["apps"] as? [String: Bool] {
+            if let v = apps["claude"] { kakaoClaude = v }
+            if let v = apps["gpt"] { kakaoGPT = v }
+            if let v = apps["illuminati"] { kakaoIlluminati = v }
+        }
+        if let v = changes["hide_codes"] as? Bool { kakaoHideCodes = v }
+        if let v = changes["show_groups"] as? Bool { kakaoGroups = v }
+        if let v = changes["open_closed"] as? Bool { kakaoOpenClosed = v }
+        kakaoGen += 1
+        kakaoWrites += 1
+        API.shared.call("kakao_settings", ["changes": changes]) { [weak self] ok, reply in
+            guard let self = self else { return }
+            self.kakaoWrites -= 1
+            if !ok { self.aiNotice = (reply["message"] as? String) ?? "" }
+            else { self.aiNotice = L("Saved. Quit that AI app (⌘Q) and open it again for the change to apply.") }
+            if self.kakaoWrites == 0 { self.loadKakao() }
+        }
+    }
+
+    /// Hidden rooms are kept by name, including ones no longer among the rooms shown here.
+    func setKakaoShown(_ room: KakaoRoom, _ on: Bool) {
+        var hidden = kakaoHidden.filter { $0 != room.name }
+        if !on { hidden.append(room.name) }
+        kakaoHidden = hidden
+        if let i = kakaoRooms.firstIndex(where: { $0.id == room.id }) { kakaoRooms[i].shown = on }
+        setKakao(["hidden": hidden])
+    }
+
+    var kakaoStateText: String {
+        switch kakaoState {
+        case "ready": return L("Running") + (kakaoVersion.isEmpty ? "" : " · " + kakaoVersion)
+        case "forwarded": return kakaoPeerConnected ? String(format: L("Passed on to %@"), kakaoPeer) : L("Not linked to the sharing Mac")
+        case "kakao_not_installed": return L("KakaoTalk is not installed")
+        case "kakao_not_running": return L("KakaoTalk is not running")
+        case "kakao_locked": return L("The Mac is locked")
+        case "kakao_no_permission": return L("No Accessibility permission")
+        case "kakao_logged_out": return L("KakaoTalk is logged out")
+        case "kakao_no_window": return L("KakaoTalk's window is closed")
+        case "kakao_unresponsive": return L("KakaoTalk is not responding")
+        case "": return "…"
+        default: return L("Unavailable")
+        }
+    }
+
+    // MARK: Mirroring
+
+    /// Share asks for Screen Recording and Accessibility the first time it is picked; View and
+    /// Off ask for nothing.
+    func setMirrorRole(_ role: MirrorConfig.Role) {
+        if role == .share && !API.preview {
+            if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+            if !AXIsProcessTrusted() {
+                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            }
+        }
+        setMirror(["role": role.rawValue])
+    }
+
+    func setMirror(_ changes: [String: Any]) {
+        var next = mirrorConfig
+        if let r = changes["role"] as? String, let role = MirrorConfig.Role(rawValue: r) { next.role = role }
+        if let apps = changes["apps"] as? [String: Bool], let k = apps["kakao"] { next.kakao = k }
+        if let v = changes["keep_display_on"] as? Bool { next.keepDisplayOn = v }
+        if let v = changes["notify"] as? Bool { next.notify = v }
+        if let v = changes["notify_preview"] as? Bool { next.notifyPreview = v }
+        if let v = changes["peer"] as? String { next.peer = v }
+        let before = mirrorConfig
+        mirrorConfig = next
+        API.shared.call("mirror_settings", ["changes": changes]) { [weak self] ok, reply in
+            guard let self = self else { return }
+            if ok {
+                MirrorController.shared.apply(next)
+            } else {
+                self.mirrorConfig = before
+                self.notice = (reply["message"] as? String) ?? ""
+            }
+        }
+    }
+
     // MARK: Shared folders
 
     func applyFolders(_ s: [String: Any]) {
@@ -1580,6 +1760,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             tabs.addTabViewItem(tab(GeneralTab(store: store), L("General"), "gearshape"))
             tabs.addTabViewItem(tab(AppearanceTab(store: store), L("Appearance"), "paintbrush"))
             tabs.addTabViewItem(tab(AITab(store: store), L("AI"), "sparkles"))
+            tabs.addTabViewItem(tab(MirrorTab(store: store), L("Mirroring"), "rectangle.on.rectangle"))
             tabs.addTabViewItem(tab(HistoryTab(store: store), L("History"), "chart.bar"))
             let w = NSWindow(contentViewController: tabs)
             w.styleMask = [.titled, .closable, .miniaturizable]
@@ -1629,6 +1810,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case .calendar: store.loadCalendar()
         case .mail: store.loadMail()
         case .messages: store.loadMessages()
+        case .kakaoTalk: store.loadKakao()
         case .keepAwake: store.refresh(); store.refreshAI()
         case .transcribe: store.loadTranscripts()
         }
