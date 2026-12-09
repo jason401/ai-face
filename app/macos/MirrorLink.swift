@@ -62,6 +62,12 @@ enum Tailscale {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
+        // Tailscale.app's binary acts as the CLI only when it sees TERM or TAILSCALE_BE_CLI; an app
+        // started from Finder has neither, and the binary then tries to start a second GUI and fails.
+        var env = ProcessInfo.processInfo.environment
+        env["TAILSCALE_BE_CLI"] = "1"
+        if env["TERM"] == nil { env["TERM"] = "dumb" }
+        process.environment = env
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice

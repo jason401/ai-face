@@ -93,6 +93,9 @@ class SourceRules(unittest.TestCase):
         self.assertIn('who == self.login', link)
         self.assertIn('/Applications/Tailscale.app/Contents/MacOS/Tailscale', link)
         self.assertIn('static let timeout: TimeInterval = 5', link)
+        # Without TERM/TAILSCALE_BE_CLI the app binary starts as a GUI and every call fails.
+        self.assertIn('env["TAILSCALE_BE_CLI"] = "1"', link)
+        self.assertIn('process.environment = env', link)
         self.assertIn('dispatchPrecondition(condition: .notOnQueue(.main))', link)
 
     def test_reconnect_and_ping(self):
