@@ -390,6 +390,9 @@ final class MirrorCapture {
     private var again = false
     private var soon: DispatchWorkItem?
     private var mainFrame: CGRect?
+    /// Frames of KakaoTalk's accessibility windows (nil: not known), and the windows found among them.
+    private var axFrames: [CGRect]?
+    private var real: Set<UInt32> = []
     private var axBusy = false
     private let axQueue = DispatchQueue(label: "local.aiface.mirror-ax")
     private var observer: AXObserver?
@@ -454,8 +457,8 @@ final class MirrorCapture {
         }
     }
 
-    /// The main window's frame (its accessibility identifier tells it apart), and the observer
-    /// that asks for a refresh when KakaoTalk opens, moves or closes a window.
+    /// The main window's frame (its accessibility identifier tells it apart), every window's frame,
+    /// and the observer that asks for a refresh when KakaoTalk opens, moves or closes a window.
     private func lookUpMain() {
         guard !axBusy, let pid = KakaoApp.running?.processIdentifier else { return }
         axBusy = true
@@ -463,6 +466,11 @@ final class MirrorCapture {
         axQueue.async { [weak self] in
             let ax = KakaoAX(pid: pid, perRequest: 0.5, stall: 2, total: 3)
             let frame = (try? ax.mainWindow()).flatMap { $0 }.flatMap { try? ax.frame($0) }
+            // Every window's frame or none: a window left out would never be shown.
+            let frames = (try? ax.windows()).flatMap { list -> [CGRect]? in
+                let found = list.compactMap { try? ax.frame($0) }
+                return found.count == list.count ? found : nil
+            }
             var made: AXObserver?
             if attach, AXObserverCreate(pid, mirrorAXCallback, &made) == .success, let made {
                 let app = ax.app
@@ -476,6 +484,7 @@ final class MirrorCapture {
                 guard let self else { return }
                 self.axBusy = false
                 self.mainFrame = frame
+                self.axFrames = frames
                 guard self.running, attach, let made else { return }
                 self.unobserve()
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
@@ -499,11 +508,15 @@ final class MirrorCapture {
         let kakao = all.filter {
             $0.owningApplication?.bundleIdentifier == KakaoApp.bundleID && $0.isOnScreen && $0.frame.width >= 40 && $0.frame.height >= 20
         }
+        real.formIntersection(kakao.map(\.windowID))
+        let shown = kakao.filter { w in
+            Self.shown(layer: w.windowLayer, title: w.title ?? "", frame: w.frame, known: real.contains(w.windowID), axFrames: axFrames) { real.insert(w.windowID) }
+        }
         let order = Self.order()
         let pid = KakaoApp.running?.processIdentifier ?? -1
         var list: [MirrorWindow] = []
         var found: [UInt32: SCWindow] = [:]
-        for w in kakao.sorted(by: { (order[$0.windowID] ?? .max) < (order[$1.windowID] ?? .max) }).prefix(MirrorWire.maxWindows) {
+        for w in shown.sorted(by: { (order[$0.windowID] ?? .max) < (order[$1.windowID] ?? .max) }).prefix(MirrorWire.maxWindows) {
             let title = w.title ?? ""
             let kind: String
             if w.windowLayer != 0 {
@@ -542,6 +555,19 @@ final class MirrorCapture {
                 s.start()
             }
         }
+    }
+
+    /// Menus and pop-ups (above the normal level) always; a normal window only when it is one of
+    /// KakaoTalk's accessibility windows. While a window is captured, KakaoTalk opens a small window
+    /// of its own ("Window", 66×20 pt, macOS 27) that is not one: it would show as a tiny mirror of
+    /// the captured window. Once found, a window stays shown while it moves; when accessibility
+    /// does not answer, everything but that small window is shown.
+    static func shown(layer: Int, title: String, frame: CGRect, known: Bool, axFrames: [CGRect]?, found: () -> Void = {}) -> Bool {
+        if layer != 0 || known { return true }
+        guard let axFrames else { return !(title == "Window" && frame.width <= 100 && frame.height <= 40) }
+        guard axFrames.contains(where: { same($0, frame) }) else { return false }
+        found()
+        return true
     }
 
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {

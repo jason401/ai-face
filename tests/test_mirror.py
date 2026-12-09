@@ -130,6 +130,36 @@ class SourceRules(unittest.TestCase):
         for route in ('kakao/ai_status', 'kakao/chats', 'kakao/read', 'kakao/search'):
             self.assertIn(route, host)
 
+    @unittest.skipUnless(shutil.which('xcrun'), 'needs Xcode command line tools')
+    def test_only_kakaos_own_windows_are_shared(self):
+        """KakaoTalk opens a small "Window" of its own while it is captured; it is not one of its
+        accessibility windows and must not be shared (it showed as a tiny second mirror)."""
+        host = source('MirrorHost.swift')
+        self.assertIn('let shown = kakao.filter', host)
+        self.assertIn('for w in shown.sorted(', host)
+        rules = host.split('    static func shown(')[1].split('\n    static func same(')[0]
+        same = host.split('    static func same(')[1].split('\n    }\n')[0]
+        program = ('import CoreGraphics\nenum C {\n    static func shown(' + rules + '\n    static func same(' + same + '\n    }\n}\n'
+                   'let main = CGRect(x: 60, y: 60, width: 400, height: 642)\n'
+                   'let helper = CGRect(x: 66, y: 66, width: 66, height: 20)\n'
+                   'var found = 0\n'
+                   'precondition(C.shown(layer: 0, title: "KakaoTalk", frame: main, known: false, axFrames: [main]) { found += 1 })\n'
+                   'precondition(found == 1)\n'
+                   'precondition(!C.shown(layer: 0, title: "Window", frame: helper, known: false, axFrames: [main]) { found += 1 })\n'
+                   'precondition(found == 1)\n'
+                   'precondition(C.shown(layer: 101, title: "", frame: helper, known: false, axFrames: [main]))\n'
+                   'precondition(C.shown(layer: 0, title: "KakaoTalk", frame: main.offsetBy(dx: 300, dy: 0), known: true, axFrames: [main]))\n'
+                   'precondition(!C.shown(layer: 0, title: "Window", frame: helper, known: false, axFrames: nil))\n'
+                   'precondition(C.shown(layer: 0, title: "동생", frame: main, known: false, axFrames: nil))\n'
+                   'print("ok")\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'main.swift').write_text(program)
+            built = subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-Onone', '-o', str(Path(tmp) / 'shown'),
+                                    str(Path(tmp) / 'main.swift')], capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            ran = subprocess.run([str(Path(tmp) / 'shown')], capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.stdout.strip(), 'ok', ran.stderr[-2000:])
+
     def test_input_is_checked_before_every_event(self):
         rules = source('MirrorInput.swift')
         apply = rules.split('private func apply(')[1].split('\n    }\n')[0]

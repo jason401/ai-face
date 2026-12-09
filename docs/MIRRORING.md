@@ -50,7 +50,11 @@ Details both sides keep:
   A viewer whose link is full skips that window's frames until a keyframe can go.
 - `windows`: `x, y, w, h` in points of the sharing Mac's screen (top-left origin), `z` 0 = frontmost,
   `kind` main (KakaoTalk's main window, by its accessibility identifier), chat, or menu (a window above
-  the normal level: context menus, pop-ups).
+  the normal level: context menus, pop-ups). Only windows of KakaoTalk's own process that are on screen
+  and at least 40×20 pt; a normal-level window only when it is one of KakaoTalk's accessibility windows.
+  While a window is captured, KakaoTalk opens a 66×20 pt window titled "Window" that is not one
+  (macOS 27, KakaoTalk 26.10): shared, it showed as a small extra window with a tiny copy of the
+  captured one. It is left out also when accessibility does not answer (title "Window", at most 100×40 pt).
 - `input` (points from the window's top-left corner):
   `click {x, y, button: left|right, phase: down|drag|up|click, count}` · `scroll {x, y, dx, dy}` (pixels) ·
   `key {key: virtual key code, mods: [cmd, shift, opt, ctrl]}` · `text {text}` (finished text) ·

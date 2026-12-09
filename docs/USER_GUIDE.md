@@ -172,6 +172,7 @@ Use the KakaoTalk of one Mac (the always-on Mac mini) from another (the MacBook)
 - **View** needs no permissions and no KakaoTalk sign-in (signing in here would sign the Mac mini out). It finds the sharing Mac by itself; with several, pick one in **Connect to**. Korean is composed on this Mac and only finished text is sent. New message notifications are optional.
 - When the sharing Mac is locked, KakaoTalk quits or the link drops, the window dims with one line and recovers by itself. There are no recovery buttons: fix it over Screen Sharing.
 - While you use the mirror (input in the last 30 s), AIs do not open, scroll or search rooms on the sharing Mac.
+- **What is shared:** KakaoTalk's main window and every chat window it has open (each its own window here; closing one here closes it there, closing the main window only hides it here), KakaoTalk's other windows (profiles, pictures, settings), and its menus, pop-ups and tooltips, drawn over their window: windows on screen and at least 40×20 pt, up to 24 at a time. **Not shared:** other apps, the menu bar and Dock, minimized KakaoTalk windows, and windows macOS draws for KakaoTalk (file pickers, notification banners, permission prompts, Emoji & Symbols).
 
 Details: [MIRRORING.md](MIRRORING.md).
 
