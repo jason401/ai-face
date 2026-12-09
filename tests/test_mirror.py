@@ -136,7 +136,11 @@ class SourceRules(unittest.TestCase):
         for event in ('"click"', '"scroll"', '"key"', '"text"'):
             self.assertIn(event, apply)
         self.assertEqual(apply.count('ready(pid, target'), 4)
-        self.assertIn('return Self.owner(at: p) == pid', rules)
+        self.assertIn('return Self.owner(at: p) == pid && enabled.get && !Self.screenLocked && frontmost.get == pid', rules)
+        self.assertIn('release || ready(pid, target, at: p', rules)
+        # The window list counts the Dock's click-through full-screen window as on top of KakaoTalk.
+        self.assertIn('AXUIElementCopyElementAtPosition', rules)
+        self.assertNotIn('CGWindowListCopyWindowInfo', rules)
         self.assertIn('if frontmost.get != pid {', rules)
         self.assertIn('keyboardSetUnicodeString', rules)
         self.assertIn('e.postToPid(pid)', rules)

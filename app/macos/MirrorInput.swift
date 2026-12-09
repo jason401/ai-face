@@ -78,18 +78,18 @@ final class MirrorInput {
         mods.reduce(CGEventFlags()) { $0.union(modifiers[$1] ?? []) }
     }
 
-    /// The owner of the topmost window at `p` (global, top-left), from the window server's list
-    /// front to back; invisible windows do not count.
+    /// The app that would get a click at `p` (global, top-left): the window server's own hit test,
+    /// through accessibility. Windows that let clicks through do not count: the Dock keeps a
+    /// full-screen window above every app that the window list reports as opaque (2026-12-08).
     static func owner(at p: CGPoint) -> pid_t? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        for w in list {
-            guard let bounds = w[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(p) else { continue }
-            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
-            if let layer = w[kCGWindowLayer as String] as? Int, layer >= 1000 { continue }   // the cursor, screen overlays
-            return (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
-        }
-        return nil
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.5)
+        var element: AXUIElement?
+        guard p.x.isFinite, p.y.isFinite, AXUIElementCopyElementAtPosition(system, Float(p.x), Float(p.y), &element) == .success,
+              let element else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return nil }
+        return pid
     }
 
     // MARK: Events
@@ -101,8 +101,10 @@ final class MirrorInput {
         case "click":
             let phase = input["phase"] as? String ?? "click"
             let holding = buttonDown?.id == id
+            // Releasing the button KakaoTalk got pressed always goes, so it is never left held down.
+            let release = phase == "up" && holding
             guard let p = Self.point(input, in: target.frame, clamp: phase != "down" && phase != "click" && holding),
-                  ready(pid, target, at: p, raise: phase == "down" || phase == "click") else {
+                  release || ready(pid, target, at: p, raise: phase == "down" || phase == "click") else {
                 return
             }
             mouse(input, phase: phase, id: id, at: p)
@@ -151,8 +153,9 @@ final class MirrorInput {
             for _ in 0..<25 where frontmost.get != pid { Thread.sleep(forTimeInterval: 0.02) }
             guard frontmost.get == pid else { return false }
         }
-        if let p { return Self.owner(at: p) == pid }
-        return true
+        guard let p else { return true }
+        // The hit test can take a moment: the Mac may have locked or another app come forward meanwhile.
+        return Self.owner(at: p) == pid && enabled.get && !Self.screenLocked && frontmost.get == pid
     }
 
     /// Keys and text only into the window they were typed for: it is raised first when another
