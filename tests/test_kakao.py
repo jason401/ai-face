@@ -237,6 +237,33 @@ class KakaoAccessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             kakao.search('claude', '김')
 
+    def test_new_rooms_off_reads_only_the_rooms_turned_on(self):
+        self.on(new_rooms=False, shown=['엄마'], hidden=['엄마'])   # the hidden list waits unused
+        text = kakao.chats('claude')
+        self.assertIn('엄마 · 1:1', text)
+        self.assertNotIn('연구실', text)
+        self.assertNotIn('비밀방', text, 'a room never turned on stays closed')
+        for asked in ('연구실', '팀채팅, 연구실', '목록에 없는 방'):
+            with self.assertRaisesRegex(PermissionError, r'\[kakao_room_hidden\]'):
+                kakao.read('claude', asked)
+        with self.assertRaisesRegex(ValueError, r'\[kakao_room_closed\]'):
+            kakao.read('claude', '팀채팅, 엄마')   # allowed: only closed
+        self.assertNotIn('김치찌개 먹자', kakao.search('claude', '김치'))
+        s = kakao.status()
+        self.assertNotIn('shown', s)
+        self.assertEqual((s['new_rooms'], s['shown_count']), (False, 1))
+        kakao.save(dict(new_rooms=True))
+        self.assertNotIn('엄마', kakao.chats('claude'), 'back to the hidden list')
+        self.assertIn('연구실', kakao.chats('claude'))
+
+    def test_room_names_are_folded_and_lists_never_cut(self):
+        self.on(hidden=['엄마'])
+        self.assertTrue(kakao._room_off(' 엄마 ', kakao.settings()))
+        self.assertTrue(kakao._room_off('A  B', kakao.save(dict(hidden=['A B']))))
+        with self.assertRaises(ValueError):
+            kakao.save(dict(hidden=[f'방{i}' for i in range(kakao.ROOM_NAMES_MAX)]))
+        self.assertEqual(kakao.settings()['hidden'], ['A B'], 'a refused save changes nothing')
+
     def test_states_become_coded_errors_and_the_app_survives(self):
         self.on()
         for state, kind in (('kakao_not_installed', ValueError), ('kakao_not_running', ValueError),

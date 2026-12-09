@@ -321,7 +321,9 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var kakaoGroups = true
     @Published var kakaoOpenClosed = false
     @Published var kakaoRooms: [KakaoRoom] = []
-    @Published var kakaoHidden: [String] = []
+    @Published var kakaoHidden: [String] = []       // new rooms on: every room but these
+    @Published var kakaoShownList: [String] = []    // new rooms off: only these
+    @Published var kakaoNewRooms = true
     @Published var kakaoLast = ""
     @Published var kakaoPeer = ""           // viewing Mac: the sharing Mac its calls go to
     @Published var kakaoPeerConnected = false
@@ -1171,7 +1173,9 @@ final class SettingsStore: NSObject, ObservableObject {
             self.kakaoHideCodes = (s["hide_codes"] as? Bool) ?? true
             self.kakaoGroups = (s["show_groups"] as? Bool) ?? true
             self.kakaoOpenClosed = (s["open_closed"] as? Bool) ?? false
-            self.kakaoHidden = Self.kakaoHiddenRooms()
+            self.kakaoNewRooms = (s["new_rooms"] as? Bool) ?? true
+            self.kakaoHidden = Self.kakaoRoomList("hidden")
+            self.kakaoShownList = Self.kakaoRoomList("shown")
             self.kakaoLast = (s["last"] as? String) ?? ""
             self.kakaoPeer = (s["peer"] as? String) ?? ""
             self.kakaoPeerConnected = (s["connected"] as? Bool) ?? false
@@ -1180,13 +1184,24 @@ final class SettingsStore: NSObject, ObservableObject {
         }
     }
 
-    /// Hidden room names straight from settings.json: /kakao/status, which any AI with the token
-    /// can ask, does not list them.
-    static func kakaoHiddenRooms() -> [String] {
+    /// Room names ("hidden" or "shown") straight from settings.json: /kakao/status, which any AI with
+    /// the token can ask, does not list them.
+    static func kakaoRoomList(_ key: String) -> [String] {
         guard !API.preview, let data = try? Data(contentsOf: MirrorConfig.settingsURL),
               let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let kakao = all["kakao"] as? [String: Any] else { return [] }
-        return (kakao["hidden"] as? [Any] ?? []).compactMap { $0 as? String }
+        return (kakao[key] as? [Any] ?? []).compactMap { $0 as? String }
+    }
+
+    /// A room name as kakao_access.py _key keeps it: spaces folded, at most 200 characters.
+    static func kakaoKey(_ name: String) -> String {
+        return String(name.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(200))
+    }
+
+    /// The user's choice for one room, as kakao_access.py _room_off decides it (group rooms aside).
+    func kakaoRoomOn(_ name: String) -> Bool {
+        let key = Self.kakaoKey(name)
+        return kakaoNewRooms ? !kakaoHidden.contains(key) : kakaoShownList.contains(key)
     }
 
     /// The room names for the hide switches, read by this app itself (`AIFace --kakao rooms`, as the
@@ -1205,7 +1220,7 @@ final class SettingsStore: NSObject, ObservableObject {
             if (try? task.run()) != nil {
                 let timer = DispatchWorkItem { if task.isRunning { task.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 45, execute: timer)
-                input.fileHandleForWriting.write((try? JSONSerialization.data(withJSONObject: ["limit": 100])) ?? Data())
+                input.fileHandleForWriting.write((try? JSONSerialization.data(withJSONObject: ["limit": 1000])) ?? Data())
                 try? input.fileHandleForWriting.close()
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 task.waitUntilExit()
@@ -1220,7 +1235,7 @@ final class SettingsStore: NSObject, ObservableObject {
                     guard let name = r["name"] as? String, !name.isEmpty, seen.insert(name).inserted else { return nil }
                     let group = (r["group"] as? Bool) ?? false
                     return KakaoRoom(name: String(name.prefix(200)), group: group,
-                                     shown: !self.kakaoHidden.contains(name) && (self.kakaoGroups || !group))
+                                     shown: self.kakaoRoomOn(name) && (self.kakaoGroups || !group))
                 }
             }
         }
@@ -1251,13 +1266,44 @@ final class SettingsStore: NSObject, ObservableObject {
         }
     }
 
-    /// Hidden rooms are kept by name, including ones no longer among the rooms shown here.
+    /// Rooms are kept by name, including ones no longer among the rooms shown here.
     func setKakaoShown(_ room: KakaoRoom, _ on: Bool) {
-        var hidden = kakaoHidden.filter { $0 != room.name }
-        if !on { hidden.append(room.name) }
-        kakaoHidden = hidden
-        if let i = kakaoRooms.firstIndex(where: { $0.id == room.id }) { kakaoRooms[i].shown = on }
-        setKakao(["hidden": hidden])
+        setKakaoRooms([room.name], on)
+    }
+
+    /// Every room the switches below can change: with group chats off, group rooms stay as they are.
+    func setKakaoAll(_ on: Bool) {
+        setKakaoRooms(kakaoRooms.filter { kakaoGroups || !$0.group }.map { $0.name }, on)
+    }
+
+    /// Both lists follow every switch, so a room keeps its choice in either mode, also once it is no
+    /// longer among the rooms listed here.
+    private func setKakaoRooms(_ names: [String], _ on: Bool) {
+        let set = Set(names)
+        guard !set.isEmpty else { return }
+        for i in kakaoRooms.indices where set.contains(kakaoRooms[i].name) { kakaoRooms[i].shown = on }
+        let keys = names.map(Self.kakaoKey)
+        let keySet = Set(keys)
+        kakaoHidden = kakaoHidden.filter { !keySet.contains($0) } + (on ? [] : keys)
+        kakaoShownList = kakaoShownList.filter { !keySet.contains($0) } + (on ? keys : [])
+        setKakao(["hidden": kakaoHidden, "shown": kakaoShownList])
+    }
+
+    /// New rooms on: every room but the hidden ones. Off: only the rooms turned on. Switching keeps
+    /// what each room is now; only rooms never switched and not listed here differ.
+    func setKakaoNewRooms(_ on: Bool) {
+        guard on != kakaoNewRooms else { return }
+        let names = kakaoRooms.map { Self.kakaoKey($0.name) }
+        let known = Set(names)
+        if on {
+            let shown = Set(kakaoShownList)
+            kakaoHidden = kakaoHidden.filter { !known.contains($0) && !shown.contains($0) } + names.filter { !shown.contains($0) }
+        } else {
+            let hidden = Set(kakaoHidden)
+            kakaoShownList = kakaoShownList.filter { !known.contains($0) && !hidden.contains($0) } + names.filter { !hidden.contains($0) }
+        }
+        kakaoNewRooms = on
+        setKakao(["new_rooms": on, "hidden": kakaoHidden, "shown": kakaoShownList])
     }
 
     var kakaoStateText: String {

@@ -1277,6 +1277,18 @@ struct KakaoDetailView: View {
                         if store.kakaoRooms.isEmpty {
                             SettingsNote(text: L("Reading the room list…"), lines: 2).padding(.top, 8)
                         } else {
+                            SettingsRow(title: L("New rooms"), info: L("On: a room that appears later can be read by the AIs until you turn it off below. Off: it stays closed to the AIs until you turn it on below.")) {
+                                Toggle(L("Read by AIs"), isOn: Binding(get: { store.kakaoNewRooms }, set: { store.setKakaoNewRooms($0) }))
+                                    .toggleStyle(.checkbox)
+                            }
+                            Divider()
+                            HStack(spacing: 6) {
+                                SettingsAction(title: L("Turn all on")) { store.setKakaoAll(true) }
+                                SettingsAction(title: L("Turn all off")) { store.setKakaoAll(false) }
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .help(store.kakaoGroups ? "" : L("Group chats are off above, so they stay as they are."))
+                            Divider()
                             HStack(spacing: 0) {
                                 Spacer()
                                 Text(L("Read")).frame(width: 48)

@@ -7,7 +7,9 @@ from it under a time limit, so a KakaoTalk that hangs only fails the one request
 in the app (AI tab → KakaoTalk) whether any AI may read KakaoTalk (off by default: Accessibility is
 a strong permission), which AIs (Claude only by default), which rooms, whether group rooms count,
 whether codes and links are hidden and whether an AI may open a closed room (off by default:
-opening a room can mark it read). Rooms are known by name: KakaoTalk shows no ids.
+opening a room can mark it read). Rooms are known by name: KakaoTalk shows no ids. Which rooms:
+with new_rooms on (the default) every room but the `hidden` ones; with it off only the `shown`
+ones, so a room that appears later stays closed to the AIs until the user turns it on.
 
 On a Mac whose mirroring role is View, the calls go to the sharing Mac (mirror_access.forward),
 whose own settings decide. kakao-access.jsonl records who read what kind of thing and when, never
@@ -26,8 +28,9 @@ from . import paths
 from .folder_access import ago
 from .i18n import T
 
-DEFAULTS = dict(on=False, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], hide_codes=True,
-                show_groups=True, open_closed=False)
+DEFAULTS = dict(on=False, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], shown=[],
+                new_rooms=True, hide_codes=True, show_groups=True, open_closed=False)
+ROOM_LISTS = ('hidden', 'shown')   # room names: never in /kakao/status, which any AI with the token may ask
 LOG = paths.DATA / 'kakao-access.jsonl'
 LOG_KEEP = 1000
 TIMEOUT = 45           # the binary stops itself at 40 s
@@ -87,13 +90,21 @@ def binary():
     return paths.app_executable()
 
 
+ROOM_NAMES_MAX = 5000
+
+
+def _key(name):
+    """A room name as the settings keep it: spaces folded, at most 200 characters."""
+    return ' '.join(str(name or '').split())[:200]
+
+
 def _names(values):
     out = []
     for v in values:
-        name = ' '.join(str(v or '').split())[:200]
+        name = _key(v)
         if name and name not in out:
             out.append(name)
-    return out[:500]
+    return out[:ROOM_NAMES_MAX]
 
 
 def settings():
@@ -103,8 +114,10 @@ def settings():
         out['on'] = data.get('on') is True
         if isinstance(data.get('apps'), dict):
             out['apps'].update({k: v is True for k, v in data['apps'].items() if k in out['apps']})
-        if isinstance(data.get('hidden'), list):
-            out['hidden'] = _names(data['hidden'])
+        for key in ROOM_LISTS:
+            if isinstance(data.get(key), list):
+                out[key] = _names(data[key])
+        out['new_rooms'] = data.get('new_rooms') is not False
         out['hide_codes'] = data.get('hide_codes') is not False
         out['show_groups'] = data.get('show_groups') is not False
         out['open_closed'] = data.get('open_closed') is True
@@ -112,8 +125,8 @@ def settings():
 
 
 def save(changes):
-    """changes: any of on, apps {claude, gpt, illuminati}, hidden [room names], hide_codes,
-    show_groups, open_closed."""
+    """changes: any of on, apps {claude, gpt, illuminati}, hidden / shown [room names], new_rooms,
+    hide_codes, show_groups, open_closed."""
     if not isinstance(changes, dict):
         raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
     current = settings()
@@ -122,9 +135,13 @@ def save(changes):
             current[key] = changes[key] is True
     if isinstance(changes.get('apps'), dict):
         current['apps'].update({k: v is True for k, v in changes['apps'].items() if k in current['apps']})
-    if isinstance(changes.get('hidden'), list):
-        current['hidden'] = _names(changes['hidden'])
-    for key in ('hide_codes', 'show_groups'):
+    for key in ROOM_LISTS:
+        if isinstance(changes.get(key), list):
+            names = _names(changes[key])
+            if len(names) >= ROOM_NAMES_MAX:   # never cut a list: a hidden room dropped would become readable
+                raise ValueError(T('방 이름이 너무 많습니다.', 'Too many room names.'))
+            current[key] = names
+    for key in ('new_rooms', 'hide_codes', 'show_groups'):
         if key in changes:
             current[key] = changes[key] is not False
     settings_store.save_settings(kakao=current)
@@ -241,8 +258,9 @@ def status():
     """For the settings window: KakaoTalk's state and the choices, no room names (any AI with the
     token may ask). On a viewing Mac: where the calls go."""
     conf = settings()
-    out = {k: v for k, v in conf.items() if k != 'hidden'}   # the settings window reads those from settings.json
+    out = {k: v for k, v in conf.items() if k not in ROOM_LISTS}   # the settings window reads those from settings.json
     out['hidden_count'] = len(conf['hidden'])
+    out['shown_count'] = len(conf['shown'])
     if mirror_access.viewing():
         target = mirror_access.peer()
         out.update(state='forwarded', peer=target[2] if target else '', connected=target is not None,
@@ -272,8 +290,14 @@ def _groups(*_names):
     return out
 
 
+def _room_off(name, conf):
+    """The user keeps this room from the AIs: hidden, or not turned on while new rooms are off."""
+    name = _key(name)
+    return name in conf['hidden'] if conf['new_rooms'] else name not in conf['shown']
+
+
 def _visible(room, conf):
-    return room.get('name') not in conf['hidden'] and (conf['show_groups'] or room.get('group') is not True)
+    return not _room_off(room.get('name'), conf) and (conf['show_groups'] or room.get('group') is not True)
 
 
 def _room_line(r, conf):
@@ -378,7 +402,7 @@ def read(agent, room, limit=50):
         return _forwarded(agent, 'read', dict(room=name, limit=limit))
     conf = _require(agent)
     name = room_title(name)
-    if name in conf['hidden']:
+    if _room_off(name, conf):
         raise error('kakao_room_hidden')
     if not conf['show_groups'] and _groups(name).get(name) is not False:
         raise error('kakao_room_hidden')   # with group rooms off, only rooms the list shows as 1:1
@@ -390,7 +414,7 @@ def read(agent, room, limit=50):
             raise error('kakao_busy')   # allowed, but the mirror is in use
         raise
     conf = _require(agent)
-    if name in conf['hidden'] or room_title(page.get('room') or name) in conf['hidden']:
+    if _room_off(name, conf) or _room_off(room_title(page.get('room') or name), conf):
         raise error('kakao_room_hidden')
     rows = [m for m in page.get('messages') or [] if isinstance(m, dict)]
     lines = [f"KakaoTalk room \"{_one_line(page.get('room') or name, 120)}\": newest {len(rows)} row(s) of "
@@ -426,7 +450,7 @@ def search(agent, query, limit=30):
     groups = None if conf['show_groups'] else _groups()
     msgs = []
     for m in found.get('messages') or []:
-        if not isinstance(m, dict) or room_title(m.get('room')) in conf['hidden']:
+        if not isinstance(m, dict) or _room_off(room_title(m.get('room')), conf):
             continue
         if groups is not None and groups.get(m.get('room')) is not False:
             continue   # group rooms off: only rooms the list shows as 1:1

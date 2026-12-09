@@ -260,7 +260,7 @@ enum KakaoCLI {
         guard state == "ready", let ax else { return ["error": state, "version": KakaoApp.version ?? NSNull()] }
         do {
             let open = Set(try ax.chatWindows().map { $0.title })
-            let found = try KakaoReader.rooms(ax, limit: number(options["limit"], 30, 1, 300),
+            let found = try KakaoReader.rooms(ax, limit: number(options["limit"], 30, 1, 1000),
                                               mayChange: options["may_change"] as? Bool == true)
             return ["rooms": found.rooms.map { $0.json(open: open.contains($0.title)) }, "total": found.total,
                     "version": KakaoApp.version ?? NSNull()]

@@ -162,6 +162,27 @@ import SwiftUI
         hiddenProbe.setMessagesShown(hiddenProbe.messagesChats[1], true)
         precondition(hiddenProbe.messagesHidden == [99, 12] && hiddenProbe.messagesChats.map { $0.shown } == [false, true],
                      "Read checkboxes must edit the hidden ROWID list")
+        let kakaoProbe = SettingsStore()
+        kakaoProbe.kakaoGroups = false
+        kakaoProbe.kakaoRooms = [KakaoRoom(name: "G", group: true, shown: false), KakaoRoom(name: "A", group: false, shown: true),
+                                 KakaoRoom(name: "B", group: false, shown: false)]
+        kakaoProbe.kakaoHidden = ["B", "Gone"]
+        kakaoProbe.setKakaoNewRooms(false)
+        precondition(kakaoProbe.kakaoShownList == ["G", "A"] && !kakaoProbe.kakaoNewRooms,
+                     "Turning new rooms off must keep every listed room as it was")
+        kakaoProbe.setKakaoAll(false)
+        precondition(kakaoProbe.kakaoShownList == ["G"], "Turn all off must leave group rooms alone while groups are off")
+        kakaoProbe.setKakaoAll(true)
+        precondition(kakaoProbe.kakaoShownList == ["G", "A", "B"] && kakaoProbe.kakaoRooms.map { $0.shown } == [false, true, true],
+                     "Turn all on must turn on every room the switches can change")
+        kakaoProbe.setKakaoNewRooms(true)
+        precondition(kakaoProbe.kakaoHidden == ["Gone"], "Turning new rooms on must keep the listed rooms and unlisted hidden names")
+        kakaoProbe.setKakaoShown(kakaoProbe.kakaoRooms[1], false)
+        kakaoProbe.kakaoRooms = []
+        kakaoProbe.setKakaoNewRooms(false)
+        precondition(!kakaoProbe.kakaoRoomOn("A") && kakaoProbe.kakaoRoomOn("B") && !kakaoProbe.kakaoRoomOn("Gone"),
+                     "A room turned off must stay off in the other mode, also once it is no longer listed")
+        precondition(SettingsStore.kakaoKey(" A \n  B ") == "A B", "Room names must be folded as kakao_access.py does")
         store.kakaoState = "ready"; store.kakaoVersion = "26.10.0"; store.kakaoOn = true; store.kakaoGroups = true
         store.kakaoRooms = [KakaoRoom(name: "Lab group", group: true, shown: true), KakaoRoom(name: "Mom", group: false, shown: true),
                             KakaoRoom(name: "Ad channel", group: false, shown: false)]

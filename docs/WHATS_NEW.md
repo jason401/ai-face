@@ -4,7 +4,7 @@ Changes since the [v2.2.0 source installation release](https://github.com/jason4
 
 ## Available on Beta (main)
 
-- **KakaoTalk for the AIs (read only).** Settings → AI → KakaoTalk lets the AIs you pick read the room list and open rooms through Accessibility, with hidden rooms, group and code masking, and an off-by-default switch for opening closed rooms. See [KakaoTalk](USER_GUIDE.md#kakaotalk-read-only).
+- **KakaoTalk for the AIs (read only).** Settings → AI → KakaoTalk lets the AIs you pick read the room list and open rooms through Accessibility, with per-room switches (Turn all on / off, and new rooms closed to the AIs if you choose), group and code masking, and an off-by-default switch for opening closed rooms. See [KakaoTalk](USER_GUIDE.md#kakaotalk-read-only).
 - **Mirroring.** A new Settings tab: one Mac shares its KakaoTalk windows, another views and uses them over Tailscale. Off by default. See [Mirroring](MIRRORING.md).
 - **YouTube on the board.** The same Video button handles local files and YouTube links. Paste a single public video URL with ⌘V or **Paste Link**. Long links wrap. Play recorded videos and supported public HLS livestreams. The speaker button controls playback sound on the Mac. You need yt-dlp, FFmpeg and a supported JavaScript runtime. See [setup and limits](USER_GUIDE.md#youtube-video).
 - **3D face.** The cube button in the panel (where the board monitor was) keeps a 3D face on the board. Expressions change smoothly, and between them it breathes, blinks, glances around and now and then looks aside, tilts or nods by itself. It stays on until you turn it off. Requires macOS 15. See [3D face](USER_GUIDE.md#3d-face). The board monitor (virtual display) is removed.
