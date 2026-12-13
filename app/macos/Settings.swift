@@ -1617,7 +1617,7 @@ final class SettingsStore: NSObject, ObservableObject {
 
         let alert = NSAlert()
         alert.messageText = String(format: L("Paste into %@’s MCP settings"), name)
-        alert.informativeText = L("1. Open that app's MCP settings and paste (⌘V). If it already has mcpServers, add only the \"ai-face\" part inside it.\n2. Quit the app (⌘Q) and open it again.\n3. Here the row shows when it first used the key. Keep the key private; Disconnect stops it, then connect again for a new one.")
+        alert.informativeText = L("1. Open that app's MCP settings and paste (⌘V). If it already has mcpServers, add only the \"ai-face\" part inside it (replace an older \"ai-face\" there).\n2. Quit the app (⌘Q) and open it again.\n3. Here the row shows when it first used the key. Keep the key private; Disconnect stops it, then connect again for a new one.")
         alert.accessoryView = scroll
         alert.addButton(withTitle: L("Done"))
         alert.addButton(withTitle: L("Copy JSON again"))
