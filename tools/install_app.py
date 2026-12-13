@@ -69,6 +69,17 @@ def app_pids(app):
     return found
 
 
+def launched_app_pids(app):
+    """The app as macOS opened it (parent launchd), not the short-lived copies of its executable
+    it starts for `AIFace --mail|--calendar|--kakao ...`; those are children of the app or its server."""
+    found = app_pids(app)
+    if not found:
+        return []
+    parents = subprocess.check_output(['/bin/ps', '-o', 'pid=,ppid=', '-p', ','.join(map(str, found))], text=True)
+    return [pid for pid, parent in (map(int, line.split()) for line in parents.splitlines() if line.strip())
+            if parent == 1]
+
+
 def stop_app(app):
     for pid in app_pids(app):
         subprocess.run([str(Path(app) / 'Contents/Helpers/InstallBridge'), str(pid), str(app)],
@@ -227,7 +238,7 @@ def main():
         raise InterruptedError('Installation cancelled before completion')
     signal.signal(signal.SIGTERM, cancelled)
     if args.legacy:
-        candidates = app_pids(Path(args.current).resolve())
+        candidates = launched_app_pids(Path(args.current).resolve())
         if len(candidates) != 1:
             raise RuntimeError('Expected exactly one legacy app at the update target')
         args.pid = candidates[0]

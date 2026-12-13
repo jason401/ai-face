@@ -122,6 +122,14 @@ class InstallerTests(unittest.TestCase):
         record = json.loads((self.support / 'updates/transaction.json').read_text())
         self.assertTrue((Path(record['work']) / 'previous.app').exists())
 
+    def test_legacy_ignores_the_apps_own_cli_copies(self):
+        # `AIFace --mail status` etc. run the same executable; only the launchd-started app counts.
+        with patch.object(m, 'app_pids', return_value=[500, 501]), \
+                patch.object(m.subprocess, 'check_output', return_value='  500     1\n  501   499\n'):
+            self.assertEqual(m.launched_app_pids(self.current), [500])
+        with patch.object(m, 'app_pids', return_value=[]):
+            self.assertEqual(m.launched_app_pids(self.current), [])
+
 
 if __name__ == '__main__':
     unittest.main()
