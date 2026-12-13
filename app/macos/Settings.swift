@@ -139,7 +139,7 @@ struct AIConnection: Identifiable, Hashable {
     let id: String
     let app: String
     let name: String
-    let used: Double
+    var used: Double
     let limits: [String]
     let limitsKept: Bool
 
@@ -462,6 +462,7 @@ final class SettingsStore: NSObject, ObservableObject {
 
     @objc private func tickTimer() {
         refresh()
+        refreshConnectionUsage()
     }
 
     func refresh() {
@@ -1542,6 +1543,19 @@ final class SettingsStore: NSObject, ObservableObject {
                 return AIConnection(id: id, app: app, name: (c["name"] as? String) ?? app,
                                     used: (c["used"] as? NSNumber)?.doubleValue ?? 0,
                                     limits: (c["limits"] as? [String]) ?? [], limitsKept: (c["limits_kept"] as? Bool) ?? false)
+            }
+        }
+    }
+
+    private func refreshConnectionUsage() {
+        guard !connections.isEmpty else { return }
+        API.shared.getJSON("mcp/usage") { [weak self] json in
+            guard let self = self, let usage = json as? [String: Double] else { return }
+            for index in self.connections.indices {
+                let connection = self.connections[index]
+                if let used = usage[connection.id], used > connection.used {
+                    self.connections[index].used = used
+                }
             }
         }
     }

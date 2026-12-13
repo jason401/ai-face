@@ -321,7 +321,8 @@ def main():
             return self.headers.get('Host') == '127.0.0.1:' + str(self.server.server_port)
 
         def do_GET(self):
-            if self.path in ('/', '/view', '/status', '/update', '/emotions', '/recent', '/awake', '/expression', '/stream/info'):
+            if self.path in ('/', '/view', '/status', '/update', '/emotions', '/recent', '/awake', '/expression',
+                             '/stream/info', '/mcp/usage'):
                 return self.handle_get()
             self.tracked(self.handle_get)
 
@@ -568,6 +569,10 @@ def main():
                 return self.reply(200, {'text': awake.describe(), 'status': awake.status()})
             if self.path == '/mcp':
                 return self.reply(200, dict(integrations.status(), connections=integrations.connected_apps()))
+            if self.path == '/mcp/usage':
+                if self.headers.get('X-ESP-Token') != token:
+                    return self.reply(403, {'message': 'Invalid token'})
+                return self.reply(200, {c['id']: c.get('used', 0) for c in connections.load()})
             if self.path == '/weather':
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})
@@ -810,8 +815,13 @@ def main():
                     elif action == 'light':
                         device.set_light(data.get('light'))
                     elif action == 'mcp_install':
-                        integrations.install(data.get('target'))
-                        device.message = T('연결했습니다. 그 앱을 완전히 종료(Cmd+Q)한 뒤 다시 실행하세요.', 'Connected. Quit that app completely (Cmd+Q) and open it again.')
+                        target = data.get('target')
+                        integrations.install(target)
+                        if target == 'claude_code_awake':
+                            device.message = T('Claude Code 깨어 있기 훅을 등록했습니다.', 'Installed the Claude Code keep-awake hook.')
+                        else:
+                            device.message = T('등록했습니다. 해당 앱 줄의 안내를 따르세요.',
+                                               'Registered. Follow the instructions on the app’s row.')
                     elif action == 'mcp_other':   # "Connect another app…": the entry is copied by the app
                         self.reply(200, integrations.connect_other(str(data.get('name') or '')[:60]))
                         return
@@ -821,11 +831,16 @@ def main():
                         connections.remove(cid=str(data.get('id') or ''))
                         awake.release('mcp:' + str(data.get('id') or ''))   # its keep-awake request ends too
                     elif action == 'mcp_remove':
-                        gone = connections.by_app(data.get('target'))
-                        integrations.remove(data.get('target'))
+                        target = data.get('target')
+                        gone = connections.by_app(target)
+                        integrations.remove(target)
                         if gone:
                             awake.release('mcp:' + gone['id'])
-                        device.message = T('연결을 해제했습니다. 그 앱을 다시 실행하면 반영됩니다.', 'Disconnected. It takes effect when that app restarts.')
+                        if target == 'claude_code_awake':
+                            device.message = T('Claude Code 깨어 있기 훅을 해제했습니다.', 'Removed the Claude Code keep-awake hook.')
+                        else:
+                            device.message = T('연결을 해제했습니다. 해당 앱의 다음 요청부터 거절합니다.',
+                                               'Disconnected. AI Face will refuse that app’s next request.')
                     elif action == 'quit':
                         device.close()
                         device.message = T('종료되었습니다.', 'Stopped.')

@@ -110,6 +110,7 @@ class IntegrationTests(unittest.TestCase):
         key = out['entry']['mcpServers']['ai-face']['env']['AIFACE_KEY']
         self.assertEqual(connections.find(key)['name'], 'Cursor')
         self.assertNotIn('hash', out['connection'])
+        self.assertFalse(connections.old_path_open())                         # never pasted: no keyless door
         cfg = integrations.claude_config()
         cfg.parent.mkdir(parents=True)
         integrations.install('claude')
@@ -168,8 +169,16 @@ class IntegrationTests(unittest.TestCase):
                 c['agent'] = 'gone_kind'
         connections._save(items)
         _, gpt_key = connections.create('other', name='Zed', agent='gpt')   # the old default for other apps
+        items = connections.load()
+        for c in items:
+            del c['pasted']                                                  # saved before 'pasted' existed
+        connections._save(items)
+        self.assertTrue(connections.old_path_open())
         integrations.refresh()
         moved, zed = connections.find(key), connections.find(gpt_key)
+        self.assertEqual((moved['pasted'], zed['pasted']), (False, True))  # Zed's key was made to paste
+        connections.touch(moved)
+        self.assertFalse(connections.old_path_open())                       # unused Zed does not keep it open
         self.assertEqual((moved['app'], moved['agent'], moved['name']), ('other', 'other', 'Old app'))
         self.assertEqual((moved['limits'], moved['limits_kept']), (['mail'], True))   # same key and limits
         self.assertEqual((zed['app'], zed['agent']), ('other', 'other'))

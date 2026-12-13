@@ -189,17 +189,21 @@ import SwiftUI
                             KakaoRoom(name: "Ad channel", group: false, shown: false)]
         store.kakaoHidden = ["Ad channel"]
         store.kakaoLast = "Read by Claude · 1 min ago"
-        // Connected apps: one used a while ago, one waiting for its restart, one keeping old limits.
-        store.claude = "on"; store.codex = "on"; store.codexAvailable = true; store.claudeCodeAvailable = true
+        // Show all four registration instructions, a pasted entry awaiting use and apps with usage timestamps.
+        store.claude = "on"; store.codex = "on"; store.codexAvailable = true
+        store.claudeCode = "on"; store.claudeCodeAvailable = true
         store.illuminati = "on"; store.illuminatiAvailable = true
         store.calWrite = true
         let wallNow = Date().timeIntervalSince1970
         store.connections = [
-            AIConnection(id: "k1", app: "claude", name: "Claude desktop", used: wallNow - 120, limits: [], limitsKept: false),
+            AIConnection(id: "k1", app: "claude", name: "Claude desktop", used: 0, limits: [], limitsKept: false),
             AIConnection(id: "k2", app: "codex", name: "Codex", used: 0, limits: ["mail"], limitsKept: false),
             AIConnection(id: "k3", app: "other", name: "Zed", used: wallNow - 7200,
                          limits: ["calendar", "mail", "messages"], limitsKept: true),
-            AIConnection(id: "k4", app: "other", name: "Cursor", used: wallNow - 86400, limits: [], limitsKept: false)]
+            AIConnection(id: "k4", app: "other", name: "Cursor", used: wallNow - 86400, limits: [], limitsKept: false),
+            AIConnection(id: "k5", app: "other", name: "Other MCP client", used: 0, limits: [], limitsKept: false),
+            AIConnection(id: "k6", app: "claude_code", name: "Claude Code", used: 0, limits: [], limitsKept: false),
+            AIConnection(id: "k7", app: "illuminati", name: "AI Illuminati", used: 0, limits: [], limitsKept: false)]
         let forwardStore = SettingsStore()
         forwardStore.kakaoState = "forwarded"; forwardStore.kakaoPeer = "Mac mini"; forwardStore.kakaoPeerConnected = true
         forwardStore.kakaoPeerAIs = ["claude"]

@@ -700,7 +700,7 @@ def remove(target):
 def connect_other(name=''):
     """"Connect another app…": a key and the entry to paste into that app's MCP settings."""
     install_server()
-    record, key = connections.create('other', name=name.strip() or T('다른 앱', 'Other app'))
+    record, key = connections.create('other', name=name.strip() or T('다른 앱', 'Other app'), pasted=True)
     entry = {'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_KEY': key}}
     return dict(connection=connections.public(record), entry={'mcpServers': {NAME: entry}})
 

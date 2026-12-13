@@ -14,7 +14,8 @@ read mail). When an app is moved to a key, its old limits are written into that 
 where AI Face can write and read them back (Codex config.toml, Claude Code settings.json); for the other
 apps (Claude desktop, AI Illuminati, other apps) AI Face keeps applying the old limits to that connection
 ('limits_kept') until the user lifts them. Requests without a key (servers started before the update)
-keep the old per-AI limits, and are refused once every connection has used its key. Standard library only.
+keep the old per-AI limits, and are refused once every connection has used its key (keys made for pasting
+into another app do not count). Standard library only.
 """
 import hashlib
 import hmac
@@ -90,14 +91,17 @@ def by_app(app):
     return next((c for c in load() if c.get('app') == app), None)
 
 
-def create(app, limits=(), kept=False, name=None, agent=None):
+def create(app, limits=(), kept=False, name=None, agent=None, pasted=False):
     """A new connection for app (replacing that app's old one). -> (record, key). The key is shown
-    only here: it goes into the app's MCP entry and only its hash is kept."""
+    only here: it goes into the app's MCP entry and only its hash is kept. pasted: made by "Connect
+    another app…" for the user to paste; no server of that app ran before it, so it never keeps the
+    old path open."""
     default_name, default_agent = APPS.get(app, ('Other app', 'other'))
     key = secrets.token_urlsafe(32)
     record = dict(id='k' + secrets.token_hex(4), app=app, name=str(name or default_name)[:60],
                   agent=agent if agent in AGENTS else default_agent, hash=_hash(key), created=int(time.time()),
-                  used=0, limits=sorted(f for f in set(limits) if f in FEATURES), limits_kept=bool(kept and limits))
+                  used=0, limits=sorted(f for f in set(limits) if f in FEATURES), limits_kept=bool(kept and limits),
+                  pasted=bool(pasted))
     with _lock:
         items = [c for c in load() if app == 'other' or c.get('app') != app]
         items.append(record)
@@ -158,12 +162,16 @@ def touch(record, now=None):
 def adopt():
     """Connections an earlier version made for an app that has no Connect button now, or with an AI kind
     that is gone, become "other app" connections: same key, name and limits, so they keep working. Other
-    apps connected before they had their own ring color ('gpt', the old default) get it too."""
+    apps connected before they had their own ring color ('gpt', the old default) get it too. Connections
+    of earlier versions without 'pasted': the "other" ones were made by "Connect another app…"."""
     with _lock:
         items = load()
         changed = False
         for c in items:
             app, agent = c.get('app'), c.get('agent')
+            if 'pasted' not in c:
+                c['pasted'] = app == 'other'
+                changed = True
             if app not in APPS and app != 'other' or agent not in AGENTS or (app, agent) == ('other', 'gpt'):
                 c['app'] = app if app in APPS else 'other'
                 c['agent'] = APPS[app][1] if app in APPS else 'other'
@@ -175,9 +183,11 @@ def adopt():
 
 def old_path_open(items=None):
     """Requests without a key are still taken (with the old per-AI limits) while some connection has
-    not used its key yet: its app runs a server started before the update."""
+    not used its key yet: its app runs a server started before the update. A key made for pasting
+    does not count: nobody may have pasted it, and that app had no server before."""
     items = load() if items is None else items
-    return any(not c.get('used') for c in items)
+    # Keep this rule in sync with the standalone MCP shim's connection().
+    return any(not c.get('used') and not c.get('pasted', c.get('app') == 'other') for c in items)
 
 
 def old_limits(agent, settings=None):
@@ -239,7 +249,7 @@ class Caller:
 
 REMOVED = ('This app was disconnected from AI Face. Connect it again in AI Face settings → AI → Connected apps.')
 NO_KEY = ('This AI app connects to AI Face without its key. Connect it again in AI Face settings → AI → '
-          'Connected apps, then restart the app.')
+          'Connected apps and follow the instructions on its row.')
 
 
 def caller(key, agent=None):

@@ -138,19 +138,33 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(code, 200)
             other_key = body['entry']['mcpServers']['ai-face']['env']['AIFACE_KEY']
             code, body = req('/mcp')
-            self.assertEqual({c['name'] for c in body['connections']}, {'Zed', 'Cursor'})
+            self.assertEqual(code, 200)
+            apps = {c['name']: c['id'] for c in body['connections']}
+            self.assertEqual(set(apps), {'Zed', 'Cursor'})
+            code, used = req('/mcp/usage')
+            self.assertEqual(code, 200)
+            self.assertGreater(used[apps['Zed']], 0)
+            self.assertEqual(used[apps['Cursor']], 0)
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(base + '/mcp/usage')
+            self.assertEqual(denied.exception.code, 403)
+            denied.exception.close()
             req('/api', {'action': 'mcp_lift', 'id': 'kabc'})
             self.assertEqual(req('/folders/list?agent=claude', key=key)[0], 200)
             req('/api', {'action': 'mcp_forget', 'id': 'kabc'})
             code, body = req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'claude'}, key=key)
             self.assertEqual(code, 403)                                         # disconnected
             self.assertEqual(req('/folders/list', key=key)[0], 403)
-            # Cursor has not used its key: the old path is still open, with the old per-AI limits.
-            self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'gpt'})[0], 200)
-            self.assertEqual(req('/mail/messages?agent=gpt')[0], 403)
-            self.assertEqual(req('/whatsapp/chats', key=other_key)[0], 403)      # WhatsApp is off by default
+            # Cursor has not used its key, but it was made for pasting: no old path for it.
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'gpt'})[0], 403)
+            self.assertEqual(req('/whatsapp/chats', key=other_key)[0], 403)      # WhatsApp is off by default
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy'})[0], 200)   # the app's own buttons
+            code, body = req('/api', {'action': 'mcp_install', 'target': 'illuminati'})
+            self.assertEqual(code, 200)
+            self.assertIn('Registered.', body['message'])
+            code, body = req('/api', {'action': 'mcp_remove', 'target': 'illuminati'})
+            self.assertEqual(code, 200)
+            self.assertIn('next request', body['message'])
 
 
 if __name__ == '__main__':

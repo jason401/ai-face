@@ -34,8 +34,9 @@ sent again (notifications/tools/list_changed) when the user changes a switch.
 Each connection has its own key (AIFACE_KEY in the environment), written by AI Face's Connect button;
 it goes with every request and the app refuses a key it removed (Disconnect). A connection may still carry old per-AI limits (connections.json limits_kept):
 those tools are left out of its list. A server without a key (started before the update) keeps the old
-per-AI limits until every connection has used its key. A refused server (removed key, or no key once keys
-are required) answers initialize, tools/list and tools/call with a JSON-RPC error (-32001) that says why.
+per-AI limits until every connection has used its key, excluding keys made for pasting into another app.
+A refused server (removed key, or no key once keys are required) answers initialize, tools/list and
+tools/call with a JSON-RPC error (-32001) that says why.
 
 The ring around the face shows which AI chose it: Claude orange, GPT green, any other app sky blue.
 The AI comes from the connection, else from AIFACE_AGENT (claude / gpt; the older ESP32_AGENT is
@@ -69,7 +70,7 @@ WATCH_SECONDS = 3  # how often the tool list is compared, to tell the app when i
 REMOVED = ('This app was disconnected from AI Face. The user can connect it again in AI Face settings '
            '→ AI → Connected apps.')
 NO_KEY = ('This AI app connects to AI Face without its key. The user can connect it again in AI Face '
-          'settings → AI → Connected apps, then restart the app.')
+          'settings → AI → Connected apps and follow the instructions on its row.')
 REFUSED = -32001   # JSON-RPC server error: this connection is refused (disconnected, or no key)
 
 
@@ -82,7 +83,7 @@ KEY = _key()
 
 def connection():
     """(record, state): state 'key' (a known connection), 'removed' (unknown key: disconnected),
-    'old' (no key, old per-AI limits) or 'closed' (no key, and every connection uses its key)."""
+    'old' (no key, old per-AI limits) or 'closed' (no key and the old path is closed)."""
     try:
         items = json.loads(CONNECTIONS.read_text()).get('connections')
         items = [c for c in items if isinstance(c, dict) and isinstance(c.get('hash'), str)]
@@ -92,7 +93,9 @@ def connection():
         digest = hashlib.sha256(KEY.encode()).hexdigest()
         record = next((c for c in items if hmac.compare_digest(c['hash'], digest)), None)
         return (record, 'key') if record else (None, 'removed')
-    return None, ('old' if any(not c.get('used') for c in items) else 'closed')
+    # The standalone shim follows the same rule as connections.old_path_open().
+    old_path_open = any(not c.get('used') and not c.get('pasted', c.get('app') == 'other') for c in items)
+    return None, ('old' if old_path_open else 'closed')
 
 
 def agent():

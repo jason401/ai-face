@@ -384,35 +384,49 @@ struct AITab: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var whatsApp = WhatsAppStore.shared
 
-    func statusText(_ s: String) -> String {
-        switch s {
-        case "on": return L("Connected")
+    func connectionText(_ status: String, used: TimeInterval, pending: String) -> String {
+        switch status {
+        case "on":
+            guard used > 0 else { return pending }
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = APP_LOCALE
+            let ago = formatter.localizedString(for: Date(timeIntervalSince1970: used), relativeTo: Date())
+            return L("Connected") + " · " + ago
         case "other": return L("Connected to another location")
         case "error": return L("Cannot read its settings file")
+        case "not_installed": return L("Not installed")
         default: return L("Not connected")
         }
     }
 
-    /// "Connected · 2 hours ago", "Connected · restart that app" (its new key not used yet) or the plain status.
-    func connectionText(_ status: String, _ c: AIConnection?) -> String {
-        guard status == "on", let c = c else { return statusText(status) }
-        if c.used <= 0 { return L("Connected · restart that app") }   // its new key not used yet
-        let ago = RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: c.used), relativeTo: Date())
-        return L("Connected") + " · " + ago
+    func connectionRow(_ title: String, status: String, connection: AIConnection?, pending: String,
+                       button: String?, action: @escaping () -> Void) -> some View {
+        let used = status == "on" ? (connection?.used ?? 0) : 0
+        let text = connectionText(status, used: used, pending: pending)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                Text(text).font(.system(size: 10))
+                    .foregroundStyle(used > 0 ? Color.green : Color.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(text)
+            if let button = button {
+                SettingsAction(title: button, action: action).frame(width: 84)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(minHeight: 38)
     }
 
-    func appRow(_ title: String, _ status: String, _ target: String, available: Bool = true) -> some View {
+    func appRow(_ title: String, _ status: String, _ target: String, nextStep: String, available: Bool = true) -> some View {
         let c = store.connection(target)
-        let text = available ? connectionText(status, c) : L("Not installed")
         return VStack(spacing: 0) {
-            SettingsRow(title: title) {
-                SettingsStatus(text: text, ok: status == "on")
-                    .help(text)
-                if available {
-                    SettingsAction(title: status == "on" ? L("Disconnect") : L("Connect")) {
-                        store.setAI(target, on: status != "on")
-                    }.frame(width: 84)
-                }
+            connectionRow(title, status: available ? status : "not_installed", connection: c,
+                          pending: String(format: L("Registered · %@"), nextStep),
+                          button: available ? (status == "on" ? L("Disconnect") : L("Connect")) : nil) {
+                store.setAI(target, on: status != "on")
             }
             if status == "on", let c = c, c.limitsKept { oldLimitsRow(c) }
         }
@@ -501,18 +515,18 @@ struct AITab: View {
 
         SettingsPage {
             SettingsCard(title: L("Connected apps")) {
-                appRow(L("Claude desktop"), store.claude, "claude")
+                appRow(L("Claude desktop"), store.claude, "claude", nextStep: L("reopen Claude"))
                 Divider()
-                appRow("Codex (GPT)", store.codex, "codex", available: store.codexAvailable)
+                appRow("Codex (GPT)", store.codex, "codex", nextStep: L("restart Codex"), available: store.codexAvailable)
                 Divider()
-                appRow("Claude Code", store.claudeCode, "claude_code", available: store.claudeCodeAvailable)
+                appRow("Claude Code", store.claudeCode, "claude_code", nextStep: L("start a new session"), available: store.claudeCodeAvailable)
                 Divider()
-                appRow("AI Illuminati", store.illuminati, "illuminati", available: store.illuminatiAvailable)
+                appRow("AI Illuminati", store.illuminati, "illuminati", nextStep: L("enable in AI Illuminati"), available: store.illuminatiAvailable)
                 ForEach(store.connections.filter { $0.app == "other" }) { c in
                     Divider()
-                    SettingsRow(title: c.name) {
-                        SettingsStatus(text: connectionText("on", c), ok: true)
-                        SettingsAction(title: L("Disconnect")) { store.forgetConnection(c) }.frame(width: 84)
+                    connectionRow(c.name, status: "on", connection: c,
+                                  pending: L("Not used yet · paste into the app’s MCP settings"), button: L("Disconnect")) {
+                        store.forgetConnection(c)
                     }
                     if c.limitsKept { oldLimitsRow(c) }
                 }
@@ -522,7 +536,7 @@ struct AITab: View {
                         .help(L("For an app that is not listed: makes a key just for it and shows what to paste into its MCP settings. Disconnect here stops it."))
                 }
                 SettingsNote(text: store.aiNotice.isEmpty ? L("Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request.") : store.aiNotice, lines: 3)
-                    .help(L("Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, other apps sky blue, your own picks white."))
+                    .help(L("Follow the instructions on the app’s row after clicking Connect. Each app gets its own key. Disconnect removes it. Ring colors: Claude orange, GPT green, other apps sky blue, your own picks white."))
             }
 
             SettingsCard(title: L("AI access")) {

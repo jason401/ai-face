@@ -20,7 +20,8 @@ def old_path(test, mcp=None, data=None):
     import json
     from pathlib import Path
     from unittest.mock import patch
-    record = json.dumps({'connections': [{'id': 'k0', 'app': 'other', 'hash': 'x' * 64, 'used': 0}]})
+    record = json.dumps({'connections': [{'id': 'k0', 'app': 'other', 'agent': 'other', 'hash': 'x' * 64, 'used': 0,
+                                          'pasted': False}]})
     if data is not None:
         Path(data).mkdir(parents=True, exist_ok=True)
         (Path(data) / 'connections.json').write_text(record)

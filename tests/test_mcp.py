@@ -348,6 +348,8 @@ class KeyTests(Base):
     def test_no_key_refused_once_keys_are_required_else_old_limits(self):
         mcp.CONNECTIONS.write_text(json.dumps({'connections': []}))
         self.connect()                          # every connection has used its key: the old path is closed
+        self.connect(key='key-p', app='other', used=0, pasted=True)
+        self.connect(key='key-l', app='other', used=0)  # a pasted key saved before the field was added
         p = patch.object(mcp, 'KEY', ''); p.start(); self.addCleanup(p.stop)
         for method in ('initialize', 'tools/list'):
             r = call(method)
