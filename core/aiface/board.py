@@ -35,6 +35,7 @@ class Device:
         self.mode = ''
         self.emotion = ''
         self.owner = ''  # user / claude / gpt / other: who chose the current face
+        self.app_color_key = None  # the connected app's Mac color preference
         self.owner_colors = 3   # owner ring colors the board knows (OWNERS reply), set in prepare()
         self.photos = []  # photo ids stored on the board
         self.current_photo = -1
@@ -627,7 +628,7 @@ class Device:
         self.mode = mode['name']
         self.message = mode['name'] + T(' 재생 중', ' playing')
 
-    def show_emotion(self, preset, owner='user', record=True):
+    def show_emotion(self, preset, owner='user', record=True, *, app_color_key=None):
         """Show a mood: on the board when one is connected, and always in the menu bar."""
         face_modes.owner_command(owner)   # validate
         if self.fd is None and ports():
@@ -642,7 +643,8 @@ class Device:
                 self.upload(preset, owner)
             except OSError:
                 self.close()
-        self.owner, self.emotion, self.screen, self.changed = owner, preset['id'], 'face', time.time()
+        self.owner, self.app_color_key = owner, app_color_key
+        self.emotion, self.screen, self.changed = preset['id'], 'face', time.time()
         if record:
             history.record(owner, preset['id'])
         self.mode = preset['name']
@@ -658,7 +660,7 @@ class Device:
             return False
         calm = next(m for m in face_modes.emotions() if m['id'] == 'calm')
         changed = self.changed
-        self.show_emotion(calm, self.owner, record=False)
+        self.show_emotion(calm, self.owner, record=False, app_color_key=self.app_color_key)
         self.changed = changed   # the screen saver keeps counting from the AI's last change
         return True
 
@@ -703,7 +705,7 @@ class Device:
                     emotion=emotion if kind == 'face' else '',
                     name={'clock': T('시계', 'Clock'), 'fire': T('모닥불', 'Campfire'), 'photo': T('사진', 'Photo')}.get(kind)
                     or names.get(emotion, emotion),
-                    owner=self.owner or 'user', board=self.fd is not None,
+                    owner=self.owner or 'user', app_color_key=self.app_color_key, board=self.fd is not None,
                     timer=dict(left=left, total=timer['total'], color=timer['color']) if left else None)
 
     def status(self):

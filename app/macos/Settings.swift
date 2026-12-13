@@ -1569,7 +1569,13 @@ final class SettingsStore: NSObject, ObservableObject {
 
     /// Removes one connection (e.g. another app): its key stops working right away.
     func forgetConnection(_ c: AIConnection) {
-        API.shared.call("mcp_forget", ["id": c.id]) { [weak self] _, _ in self?.refreshAI() }
+        API.shared.call("mcp_forget", ["id": c.id]) { [weak self] ok, _ in
+            if ok {
+                AppColorWindow.dismiss(colorKey: c.id)
+                AppRingColors.shared.set(nil, for: c.id)
+            }
+            self?.refreshAI()
+        }
     }
 
     /// "Connect another app…": asks for the app's name, makes a new key and shows how to paste the
@@ -2012,9 +2018,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         // The store keeps polling while any settings window is still open.
         let closed = notification.object as? NSWindow
-        if closed === window, let monitor = clickMonitor {
-            NSEvent.removeMonitor(monitor)
-            clickMonitor = nil
+        if closed === window {
+            AppColorWindow.dismiss()
+            if let monitor = clickMonitor {
+                NSEvent.removeMonitor(monitor)
+                clickMonitor = nil
+            }
         }
         if closed === aiDetailWindow {
             store.activeAIDetail = nil

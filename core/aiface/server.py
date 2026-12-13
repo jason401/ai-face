@@ -671,7 +671,8 @@ def main():
                         raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
                     action = data.get('action')
                     # An AI's request (the MCP server sends its key; old servers only an agent): a removed
-                    # key is refused, and the ring color / keep-awake owner come from the connection.
+                    # key is refused, and the face / keep-awake attribution comes from the connection.
+                    who = None
                     ai_request = bool(self.headers.get('X-AIFace-Key')) or (
                         action == 'emotion' and data.get('agent') not in (None, 'user')) or (
                         action in ('awake_acquire', 'awake_release') and str(data.get('id', '')).startswith('mcp:'))
@@ -679,8 +680,6 @@ def main():
                         if action not in AI_ACTIONS or (action == 'awake' and data.get('minutes') != 0):
                             raise PermissionError('Not available to AI apps.')
                         who = ai_caller(self.headers, data.get('agent') or str(data.get('id', ''))[4:])
-                        if action == 'emotion':
-                            data['agent'] = who.agent
                         if action in ('awake_acquire', 'awake_release') or (action == 'awake' and data.get('minutes') == 0):
                             who.require('awake')
                             if not awake.ai_on():
@@ -706,8 +705,8 @@ def main():
                         preset = next((m for m in face_modes.emotions() if m['id'] == data.get('id')), None)
                         if preset is None:
                             raise ValueError(T('감정을 선택해 주세요.', 'Choose a mood.'))
-                        # 'agent' is set by the MCP server; buttons in this app leave it out (white ring).
-                        device.show_emotion(preset, data.get('agent', 'user'))
+                        owner = who.agent if who else data.get('agent', 'user')
+                        device.show_emotion(preset, owner, app_color_key=who.app_color_key if who else None)
                     elif action == 'disconnect':
                         device.close()
                         device.paused = True   # until 'connect': lets Arduino IDE use the port

@@ -50,12 +50,13 @@ class ViewTests(unittest.TestCase):
     def test_working_mood_left_on_returns_to_calm(self):
         from aiface import history
         by = {m['id']: m for m in face_modes.emotions()}
-        self.d.show_emotion(by['processing'], 'claude')
+        self.d.show_emotion(by['processing'], 'claude', app_color_key='claude_code')
         start = self.d.changed
         self.assertFalse(self.d.expire_working(start + 60))
         logged = len(history.recent(50))
         self.assertTrue(self.d.expire_working(start + 200))
         self.assertEqual((self.d.emotion, self.d.owner, self.d.changed), ('calm', 'claude', start))
+        self.assertEqual(self.d.view()['app_color_key'], 'claude_code')
         self.assertEqual(len(history.recent(50)), logged)   # not logged as a choice
         self.d.show_emotion(by['thinking'], 'claude')        # a reply's tone: stays
         self.assertFalse(self.d.expire_working(self.d.changed + 999))

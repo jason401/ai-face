@@ -8,6 +8,7 @@ final class StatusController: NSObject, FacePanelActions {
     let animator = FaceAnimator()
     let fire = Campfire()
     var view = FaceView()
+    private var appColorKey: String?
     var name = L("Starting…")
     var board = false
     var moods: [String: [String: Any]] = [:]
@@ -198,6 +199,7 @@ final class StatusController: NSObject, FacePanelActions {
         if kind == "fire" && view.kind != "fire" { fire.warmUp() }   // flames already up
         view.kind = kind
         view.owner = (v["owner"] as? String) ?? "user"
+        appColorKey = v["app_color_key"] as? String
         if let e = v["emotion"] as? String, !e.isEmpty { applyEmotion(e) }
         let now = Date.timeIntervalSinceReferenceDate
         if let t = v["timer"] as? [String: Any] {
@@ -280,12 +282,18 @@ final class StatusController: NSObject, FacePanelActions {
 
     // MARK: - Drawing
 
+    private var menuBarView: FaceView {
+        var styled = view
+        if let appColorKey { styled.ringColor = AppRingColors.shared.customColor(for: appColorKey) }
+        return styled
+    }
+
     @objc func tick() {
         let now = Date.timeIntervalSinceReferenceDate
         animator.step(now)
         if view.kind == "fire" { fire.step() }
         let side = NSStatusBar.system.thickness
-        let face = renderFace(side: side, inset: 2, view: view, pose: animator.pose, fire: fire, now: now,
+        let face = renderFace(side: side, inset: 2, view: menuBarView, pose: animator.pose, fire: fire, now: now,
                               offset: bounce(now))
         item.button?.image = Transcriber.shared.capturing ? Self.recDot(face) : face
         if let face = item.button?.window?.frame, API.shared.ready {
@@ -299,7 +307,7 @@ final class StatusController: NSObject, FacePanelActions {
         let m = panel.model
         let video = VideoStreamController.shared
         if !video.state.active {
-            m.face.image = renderFace(side: 56, inset: 1, view: view, pose: animator.pose, fire: fire, now: now,
+            m.face.image = renderFace(side: 56, inset: 1, view: menuBarView, pose: animator.pose, fire: fire, now: now,
                                       offset: bounce(now))
         }
         m.set(\.title, name.isEmpty ? "AI Face" : name)

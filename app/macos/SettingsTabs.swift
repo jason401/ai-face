@@ -399,11 +399,12 @@ struct AITab: View {
         }
     }
 
-    func connectionRow(_ title: String, status: String, connection: AIConnection?, pending: String,
+    func connectionRow(_ title: String, colorKey: String, status: String, connection: AIConnection?, pending: String,
                        button: String?, action: @escaping () -> Void) -> some View {
         let used = status == "on" ? (connection?.used ?? 0) : 0
         let text = connectionText(status, used: used, pending: pending)
         return HStack(spacing: 8) {
+            AppColorButton(title: title, colorKey: colorKey)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 Text(text).font(.system(size: 10))
@@ -423,7 +424,7 @@ struct AITab: View {
     func appRow(_ title: String, _ status: String, _ target: String, nextStep: String, available: Bool = true) -> some View {
         let c = store.connection(target)
         return VStack(spacing: 0) {
-            connectionRow(title, status: available ? status : "not_installed", connection: c,
+            connectionRow(title, colorKey: target, status: available ? status : "not_installed", connection: c,
                           pending: String(format: L("Registered · %@"), nextStep),
                           button: available ? (status == "on" ? L("Disconnect") : L("Connect")) : nil) {
                 store.setAI(target, on: status != "on")
@@ -524,7 +525,7 @@ struct AITab: View {
                 appRow("AI Illuminati", store.illuminati, "illuminati", nextStep: L("enable in AI Illuminati"), available: store.illuminatiAvailable)
                 ForEach(store.connections.filter { $0.app == "other" }) { c in
                     Divider()
-                    connectionRow(c.name, status: "on", connection: c,
+                    connectionRow(c.name, colorKey: c.id, status: "on", connection: c,
                                   pending: L("Not used yet · paste into the app’s MCP settings"), button: L("Disconnect")) {
                         store.forgetConnection(c)
                     }
@@ -536,7 +537,7 @@ struct AITab: View {
                         .help(L("For an app that is not listed: makes a key just for it and shows what to paste into its MCP settings. Disconnect here stops it."))
                 }
                 SettingsNote(text: store.aiNotice.isEmpty ? L("Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request.") : store.aiNotice, lines: 3)
-                    .help(L("Follow the instructions on the app’s row after clicking Connect. Each app gets its own key. Disconnect removes it. Ring colors: Claude orange, GPT green, other apps sky blue, your own picks white."))
+                    .help(L("Click the color dot beside an app to change its Mac menu bar face ring."))
             }
 
             SettingsCard(title: L("AI access")) {

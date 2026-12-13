@@ -40,6 +40,20 @@ class ConnectionTests(unittest.TestCase):
         self.assertIsNone(connections.find(''))
         self.assertNotIn('hash', connections.public(again))
 
+    def test_color_keys_follow_built_in_apps_and_manual_connections(self):
+        for target in connections.APPS:
+            record, key = connections.create(target)
+            self.assertEqual(connections.caller(key).app_color_key, target)
+            connections.remove(app=target)
+            new_record, new_key = connections.create(target)
+            self.assertNotEqual(record['id'], new_record['id'])
+            self.assertEqual(connections.caller(new_key).app_color_key, target)
+
+        for _ in range(2):
+            record, key = connections.create('other', name='Same name')
+            self.assertEqual(connections.caller(key).app_color_key, record['id'])
+        self.assertIsNone(connections.Caller(agent='claude').app_color_key)
+
     def test_caller_by_key_and_old_path(self):
         record, key = connections.create('claude_code', limits=['mail'], kept=True)
         with self.assertRaises(connections.Refused):
@@ -127,9 +141,11 @@ class ServerTests(unittest.TestCase):
             code, body = req('/folders/list?agent=claude', key=key)
             self.assertEqual(code, 403)                                         # its old limit
             self.assertIn('old limit', body['message'])
-            code, _ = req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'claude'}, key=key)
+            code, _ = req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'claude',
+                                  'app_color_key': 'claude_code'}, key=key)
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(urllib.request.urlopen(base + '/view').read())['owner'], 'other')
+            view = req('/view')[1]
+            self.assertEqual((view['owner'], view['app_color_key']), ('other', record['id']))
             code, _ = req('/api', {'action': 'messages_settings', 'changes': {'on': False}}, key=key)
             self.assertEqual(code, 403)                                         # not an AI action
             code, _ = req('/api', {'action': 'awake', 'minutes': 60}, key=key)
@@ -158,7 +174,11 @@ class ServerTests(unittest.TestCase):
             # Cursor has not used its key, but it was made for pasting: no old path for it.
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'gpt'})[0], 403)
             self.assertEqual(req('/whatsapp/chats', key=other_key)[0], 403)      # WhatsApp is off by default
+            self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy'}, key=other_key)[0], 200)
+            self.assertEqual(req('/view')[1]['app_color_key'], apps['Cursor'])
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy'})[0], 200)   # the app's own buttons
+            view = req('/view')[1]
+            self.assertEqual((view['owner'], view['app_color_key']), ('user', None))
             code, body = req('/api', {'action': 'mcp_install', 'target': 'illuminati'})
             self.assertEqual(code, 200)
             self.assertIn('Registered.', body['message'])

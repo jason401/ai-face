@@ -234,6 +234,14 @@ class Caller:
         self.name = record['name'] if record else paths.AGENT_NAMES.get(self.agent, self.agent)
         self.blocked = set(blocked)
 
+    @property
+    def app_color_key(self):
+        if not self.record:
+            return None
+        app = self.record.get('app')
+        # A Connect button keeps the same preference when its connection key is replaced.
+        return app if app in APPS else self.id
+
     def require(self, feature):
         if feature in self.blocked:
             raise PermissionError(

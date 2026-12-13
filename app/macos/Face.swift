@@ -491,6 +491,7 @@ struct FaceView {
     var clockOnPhoto = false     // clock hands drawn over the photo
     var mono = false             // monochrome style: grays, owner shown by the ring pattern
     var owner = "user"           // user / claude / gpt / other: ring color
+    var ringColor: NSColor? = nil // custom color for the Mac menu bar face
     var timerEnd = 0.0           // seconds since the reference date; 0 = no timer
     var timerTotal = 1.0
     var timerColor = 2
@@ -602,7 +603,7 @@ func drawFaceRing(_ v: FaceView, now: Double, owned: Bool, width RW: Double = 12
         if let dash = ownerDash(v.owner) { circle.setLineDash(dash, count: dash.count, phase: 0) }
         circle.stroke()
     } else {
-        ownerColor(v.owner).setStroke()
+        (v.ringColor ?? ownerColor(v.owner)).setStroke()
         circle.stroke()
     }
     if v.awake {   // keep awake: a small sun on the ring, top right
