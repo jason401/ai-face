@@ -158,61 +158,40 @@ class IntegrationTests(unittest.TestCase):
             integrations.install('claude')
         self.assertEqual(cfg.read_text(), '{broken')
 
-    def test_illuminati_file(self):
-        cfg = integrations.illuminati_config()
-        self.assertEqual(integrations.illuminati_status(), 'off')
-        integrations.install('illuminati')             # creates the file (and its folder)
-        entry = json.loads(cfg.read_text())['mcpServers']['ai-face']
-        key = entry['env']['AIFACE_KEY']
-        # AI Illuminati's launcher passes args, not env: the key is an argument too
-        self.assertEqual(entry, {'command': '/usr/bin/python3', 'args': [str(integrations.server_path()), '--key', key],
-                                 'env': {'AIFACE_AGENT': 'illuminati', 'AIFACE_KEY': key}})
-        self.assertEqual(connections.find(key)['agent'], 'illuminati')
-        self.assertTrue(integrations.server_path().is_file())
-        self.assertEqual(integrations.illuminati_status(), 'on')
-        self.assertTrue(integrations.illuminati_available())
-        integrations.remove('illuminati')              # nothing else in it: the file goes
-        self.assertFalse(cfg.exists())
-        self.assertEqual(integrations.illuminati_status(), 'off')
-        # other entries and keys stay; an entry pointing elsewhere is 'other' and moves on refresh
-        cfg.write_text(json.dumps({'mcpServers': {'notes': {'command': 'n'}, 'ai-face': {'command': 'x', 'args': ['/old.py']}},
-                                   'v': 1}))
-        self.assertEqual(integrations.illuminati_status(), 'other')
+    def test_connections_of_apps_without_a_button_become_other_apps(self):
+        # an earlier version had a Connect button for an app that is now connected like any other app
+        _, key = connections.create('gone_app', limits=['mail'], kept=True, name='Old app', agent='claude')
+        record = connections.find(key)
+        items = connections.load()
+        for c in items:
+            if c['id'] == record['id']:
+                c['agent'] = 'gone_kind'
+        connections._save(items)
+        _, gpt_key = connections.create('other', name='Zed', agent='gpt')   # the old default for other apps
         integrations.refresh()
-        self.assertEqual(integrations.illuminati_status(), 'on')
-        integrations.remove('illuminati')
-        self.assertEqual(json.loads(cfg.read_text()), {'mcpServers': {'notes': {'command': 'n'}}, 'v': 1})
-        cfg.write_text('{broken')
-        self.assertEqual(integrations.illuminati_status(), 'error')
+        moved, zed = connections.find(key), connections.find(gpt_key)
+        self.assertEqual((moved['app'], moved['agent'], moved['name']), ('other', 'other', 'Old app'))
+        self.assertEqual((moved['limits'], moved['limits_kept']), (['mail'], True))   # same key and limits
+        self.assertEqual((zed['app'], zed['agent']), ('other', 'other'))
+        self.assertFalse(connections.adopt())                                # once
+        self.assertNotIn('gone_app', integrations.status())
         with self.assertRaises(ValueError):
-            integrations.install('illuminati')
-        self.assertEqual(cfg.read_text(), '{broken')
+            integrations.install('gone_app')
 
-    def test_illuminati_key_from_env_or_argument(self):
-        integrations.install('illuminati')
-        cfg = integrations.illuminati_config()
-        data = json.loads(cfg.read_text())
-        entry = data['mcpServers']['ai-face']
-        key = entry['env']['AIFACE_KEY']
-        entry['args'] = [str(integrations.server_path())]                    # env only (later form)
-        cfg.write_text(json.dumps(data))
-        self.assertEqual(integrations.illuminati_status(), 'on')
-        entry['env'] = {}
-        entry['args'] = [str(integrations.server_path()), '--key', key]     # argument only (older form)
-        cfg.write_text(json.dumps(data))
-        self.assertEqual(integrations.illuminati_status(), 'on')
-        entry['env'] = {'AIFACE_KEY': '  '}                                  # blank env: the argument counts
-        cfg.write_text(json.dumps(data))
-        self.assertEqual(integrations.illuminati_status(), 'on')
-        entry['env'] = {}
-        entry['args'] = [str(integrations.server_path())]                    # no key at all
-        cfg.write_text(json.dumps(data))
-        self.assertEqual(integrations.illuminati_status(), 'other')
+    def test_keyless_request_of_an_unknown_kind_gets_no_old_permissions(self):
+        connections.create('claude')                                         # unused key: old path open
+        from aiface import moods
+        moods.save_settings(mail=dict(on=True, apps=dict(gpt=True)))
+        self.assertNotIn('mail', connections.caller(None, 'gpt').blocked)    # GPT was allowed mail
+        for kind in ('gone_kind', '', None):
+            who = connections.caller(None, kind)
+            self.assertEqual(who.agent, 'other')
+            self.assertIn('mail', who.blocked)
 
     def test_key_files_are_private_and_written_in_one_step(self):
         import os
         import stat
-        for target in ('illuminati', 'claude', 'codex'):
+        for target in ('claude', 'codex'):
             integrations.claude_config().parent.mkdir(parents=True, exist_ok=True)
             integrations.codex_config().parent.mkdir(parents=True, exist_ok=True)
             integrations.install(target)
@@ -252,12 +231,12 @@ class IntegrationTests(unittest.TestCase):
     def test_old_key_files_made_private_on_start(self):
         import os
         import stat
-        integrations.install('illuminati')
-        cfg = integrations.illuminati_config()
+        integrations.install('claude')
+        cfg = integrations.claude_config()
         os.chmod(cfg, 0o644)                          # as written by an earlier version
-        other = integrations.claude_config()
+        other = integrations.codex_config()
         other.parent.mkdir(parents=True, exist_ok=True)
-        other.write_text('{"mcpServers": {}}')       # no AI Face key in it: left alone
+        other.write_text('model = "x"\n')            # no AI Face key in it: left alone
         os.chmod(other, 0o644)
         integrations.refresh()
         self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o600)

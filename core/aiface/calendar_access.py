@@ -27,8 +27,8 @@ from . import moods as settings_store
 from . import paths
 from .i18n import T
 
-DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], details=False,
-                write_apps=dict(claude=False, gpt=False, illuminati=False), write=False, writable=None, confirm=True)
+DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False), hidden=[], details=False,
+                write_apps=dict(claude=False, gpt=False), write=False, writable=None, confirm=True)
 # apps / write_apps: the per-AI switches of earlier versions. They are kept as they were (the old limits of
 # connections made before keys come from them, connections.py) but no longer decide anything here: which
 # app may use which tool is that app's rule. 'write' is the one switch "AI may change events".

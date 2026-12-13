@@ -129,7 +129,7 @@ class ServerTests(unittest.TestCase):
             self.assertIn('old limit', body['message'])
             code, _ = req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'claude'}, key=key)
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(urllib.request.urlopen(base + '/view').read())['owner'], 'illuminati')
+            self.assertEqual(json.loads(urllib.request.urlopen(base + '/view').read())['owner'], 'other')
             code, _ = req('/api', {'action': 'messages_settings', 'changes': {'on': False}}, key=key)
             self.assertEqual(code, 403)                                         # not an AI action
             code, _ = req('/api', {'action': 'awake', 'minutes': 60}, key=key)

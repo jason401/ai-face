@@ -201,8 +201,8 @@ class ForwardingTests(Base):
         reading = {'messages_chats', 'messages_read', 'messages_search'}
         self.assertFalse(reading & names())                       # GPT: off by default
         self.assertEqual(call('tools/call', {'name': 'messages_chats'})['error']['code'], -32602)
-        with patch.object(mcp, 'CLIENT_NAME', 'AI Illuminati'):
-            self.assertFalse(reading & names())                   # AI Illuminati: off by default
+        with patch.object(mcp, 'CLIENT_NAME', 'some-app'):
+            self.assertFalse(reading & names())                   # any other app: off by default
         with patch.object(mcp, 'CLIENT_NAME', 'claude-ai'):
             tools = {t['name']: t for t in call('tools/list')['result']['tools']}
             self.assertEqual({n for n in tools if n.startswith('messages_')}, reading)   # no sending tool
@@ -297,7 +297,7 @@ class KeyTests(Base):
 
     def test_every_app_gets_the_same_tools(self):
         lists = []
-        for agent, client in (('gpt', 'codex-mcp-client'), ('illuminati', 'AI Illuminati'), ('claude', 'claude-ai')):
+        for agent, client in (('gpt', 'codex-mcp-client'), ('other', 'some-app'), ('claude', 'claude-ai')):
             self.connect(agent, key='key-' + agent)
             with patch.object(mcp, 'CLIENT_NAME', client):
                 lists.append(self.names())
@@ -379,7 +379,7 @@ class KeyTests(Base):
         self.assertEqual(call('tools/list')['error']['code'], mcp.REFUSED)
 
     def test_key_goes_with_every_request_and_agent_from_connection(self):
-        self.connect(agent='illuminati', key='key-z')
+        self.connect(agent='other', key='key-z')
         seen = []
         original = mcp.urllib.request.urlopen
 
@@ -391,12 +391,12 @@ class KeyTests(Base):
             tool('set_expression', emotion='happy')
             tool('get_expression')
         self.assertEqual(seen, ['key-z', 'key-z'])
-        self.assertEqual(app.calls[0]['agent'], 'illuminati')
+        self.assertEqual(app.calls[0]['agent'], 'other')
 
-    def test_key_from_argument_for_ai_illuminati(self):
+    def test_key_only_from_the_environment(self):
         with patch.dict(os.environ, {'AIFACE_KEY': ''}), patch.object(sys, 'argv', ['x.py', '--key', 'abc']):
-            self.assertEqual(mcp._key(), 'abc')
-        with patch.dict(os.environ, {'AIFACE_KEY': 'env'}), patch.object(sys, 'argv', ['x.py', '--key', 'abc']):
+            self.assertEqual(mcp._key(), '')
+        with patch.dict(os.environ, {'AIFACE_KEY': ' env '}), patch.object(sys, 'argv', ['x.py']):
             self.assertEqual(mcp._key(), 'env')
 
     def test_list_changed_is_announced(self):
@@ -455,14 +455,12 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.agent({'AIFACE_AGENT': 'claude'}, 'codex-mcp-client'), 'claude')
         self.assertEqual(self.agent({'AIFACE_AGENT': 'Codex'}, 'claude-ai'), 'gpt')
         self.assertEqual(self.agent({'ESP32_AGENT': 'claude'}), 'claude')   # older registrations
-        # AI Illuminati is its own AI whichever model (Claude Code or Codex) answers inside it
-        self.assertEqual(self.agent({'AIFACE_AGENT': 'illuminati'}, 'claude-code'), 'illuminati')
-        self.assertEqual(self.agent({'AIFACE_AGENT': 'Illuminati'}, 'codex-mcp-client'), 'illuminati')
+        self.assertEqual(self.agent({'AIFACE_AGENT': 'gone_kind'}, 'codex-mcp-client'), 'other')   # never GPT's
 
     def test_client_name_fallback(self):
         self.assertEqual(self.agent({}, 'claude-ai'), 'claude')
         self.assertEqual(self.agent({}, 'codex-mcp-client'), 'gpt')
-        self.assertEqual(self.agent({}, 'AI Illuminati'), 'illuminati')
+        self.assertEqual(self.agent({}, 'some-app'), 'gpt')        # keyless servers: as before keys
 
 
 class ExpressionTextTests(unittest.TestCase):
@@ -476,10 +474,10 @@ class ExpressionTextTests(unittest.TestCase):
         self.assertIn('최근 2번의 변화', text)
         self.assertIn('GPT: 생각 중 (thinking)', text)
         self.assertIn('오늘 합계 2번', text)
-        history.record('illuminati', 'happy', now - 10)
-        text = server.expression_text({'name': '기쁨', 'owner': 'illuminati', 'board': False}, 5, now)
-        self.assertIn('고른 쪽: AI Illuminati', text)
-        self.assertIn('- AI Illuminati: 1번', text)
+        history.record('other', 'happy', now - 10)
+        text = server.expression_text({'name': '기쁨', 'owner': 'other', 'board': False}, 5, now)
+        self.assertIn('고른 쪽: Other app', text)
+        self.assertIn('- Other app: 1번', text)
 
 
 class EndToEndTests(unittest.TestCase):

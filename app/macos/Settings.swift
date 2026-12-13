@@ -63,14 +63,14 @@ struct PeriodRow: Identifiable, Equatable {
     var start = Date()                // week only: that day's midnight
 }
 
-let OWNERS = ["claude", "gpt", "illuminati", "user"]
-let OWNER_LABEL = ["claude": "Claude", "gpt": "GPT", "illuminati": "Illuminati", "user": L("You")]   // short: fits the history label column
+let OWNERS = ["claude", "gpt", "other", "user"]
+let OWNER_LABEL = ["claude": "Claude", "gpt": "GPT", "other": L("Other app"), "user": L("You")]   // short: fits the history label column
 let OWNER_COLOR: [String: Color] = [
     "claude": Color(nsColor: ownerColor("claude")),
     "gpt": Color(nsColor: ownerColor("gpt")),
-    // The icon's gold on dark backgrounds, a darker gold on light ones (like AI Illuminati's menu bar mark).
-    "illuminati": Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ownerColor("illuminati") : rgb(196, 146, 36)
+    // Sky blue on dark backgrounds, a darker blue on light ones (readable as text).
+    "other": Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ownerColor("other") : rgb(20, 140, 200)
     }),
     "user": Color.gray,
 ]
@@ -294,8 +294,6 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var codexAvailable = false
     @Published var claudeCode = "off"
     @Published var claudeCodeAvailable = false
-    @Published var illuminati = "off"
-    @Published var illuminatiAvailable = false
     @Published var serverPath = ""
     @Published var helperPath = ""
     @Published var connections: [AIConnection] = []
@@ -306,11 +304,9 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var calendars: [CalendarItem] = []
     @Published var calClaude = true
     @Published var calGPT = false
-    @Published var calIlluminati = false
     @Published var calDetails = false
     @Published var calWriteClaude = false
     @Published var calWriteGPT = false
-    @Published var calWriteIlluminati = false
     @Published var calConfirm = true
     @Published var calChanges: [CalendarChange] = []
     // Mail (read only): macOS permission, which AIs may read it, which accounts, links hidden
@@ -319,7 +315,6 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var mailAccounts: [MailAccount] = []
     @Published var mailClaude = true
     @Published var mailGPT = false
-    @Published var mailIlluminati = false
     @Published var mailHideLinks = true
     @Published var mailAsking = false
     private var mailPermissionGeneration = 0
@@ -329,7 +324,6 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var messagesOn = true
     @Published var messagesClaude = true
     @Published var messagesGPT = false
-    @Published var messagesIlluminati = false
     @Published var messagesHideCodes = true
     @Published var messagesGroups = true
     @Published var messagesChats: [MessagesChat] = []
@@ -346,7 +340,6 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var kakaoOn = false
     @Published var kakaoClaude = true
     @Published var kakaoGPT = false
-    @Published var kakaoIlluminati = false
     @Published var kakaoHideCodes = true
     @Published var kakaoGroups = true
     @Published var kakaoOpenClosed = false
@@ -367,14 +360,12 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var folderOn = true
     @Published var folderClaude = true
     @Published var folderGPT = false
-    @Published var folderIlluminati = false
     @Published var folderDropping = false
     @Published var folderNotice = ""
     // Transcribe (read only for AIs): which AIs may read saved transcripts
     @Published var transcriptOn = true
     @Published var transcriptClaude = true
     @Published var transcriptGPT = false
-    @Published var transcriptIlluminati = false
     @Published var transcriptCount = 0
     @Published var transcriptLast = ""
     @Published var transcriptBlocked = ""
@@ -417,7 +408,6 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var awakeCommand = false
     @Published var awakeClaude = true      // which AIs may keep the Mac awake (MCP keep_awake)
     @Published var awakeGPT = true
-    @Published var awakeIlluminati = true
     // Expression history (History tab)
     @Published var historyKind = "day"   // day, week, month, year
     @Published var historyDay = Calendar.current.startOfDay(for: Date())   // any day in the period
@@ -504,7 +494,6 @@ final class SettingsStore: NSObject, ObservableObject {
                 if let apps = a["apps"] as? [String: Bool] {
                     self.awakeClaude = apps["claude"] ?? true
                     self.awakeGPT = apps["gpt"] ?? true
-                    self.awakeIlluminati = apps["illuminati"] ?? true
                 }
             }
             let photos = ((s["photos"] as? [NSNumber]) ?? []).map { $0.intValue }
@@ -901,12 +890,10 @@ final class SettingsStore: NSObject, ObservableObject {
             let apps = (s["apps"] as? [String: Any]) ?? [:]
             self.calClaude = (apps["claude"] as? Bool) ?? true
             self.calGPT = (apps["gpt"] as? Bool) ?? false
-            self.calIlluminati = (apps["illuminati"] as? Bool) ?? false
             self.calDetails = (s["details"] as? Bool) ?? false
             let writers = (s["write_apps"] as? [String: Any]) ?? [:]
             self.calWriteClaude = (writers["claude"] as? Bool) ?? false
             self.calWriteGPT = (writers["gpt"] as? Bool) ?? false
-            self.calWriteIlluminati = (writers["illuminati"] as? Bool) ?? false
             self.calConfirm = (s["confirm"] as? Bool) ?? true
             self.calWrite = (s["write"] as? Bool) ?? false
             self.calendars = ((s["calendars"] as? [[String: Any]]) ?? []).compactMap { c in
@@ -977,7 +964,6 @@ final class SettingsStore: NSObject, ObservableObject {
             let apps = (s["apps"] as? [String: Any]) ?? [:]
             self.mailClaude = (apps["claude"] as? Bool) ?? true
             self.mailGPT = (apps["gpt"] as? Bool) ?? false
-            self.mailIlluminati = (apps["illuminati"] as? Bool) ?? false
             self.mailOn = (s["on"] as? Bool) ?? true
             self.mailHideLinks = (s["hide_links"] as? Bool) ?? true
             self.mailAccounts = ((s["accounts"] as? [[String: Any]]) ?? []).compactMap { a in
@@ -1041,7 +1027,6 @@ final class SettingsStore: NSObject, ObservableObject {
             let apps = (s["apps"] as? [String: Any]) ?? [:]
             self.messagesClaude = (apps["claude"] as? Bool) ?? true
             self.messagesGPT = (apps["gpt"] as? Bool) ?? false
-            self.messagesIlluminati = (apps["illuminati"] as? Bool) ?? false
             self.messagesHideCodes = (s["hide_codes"] as? Bool) ?? true
             self.messagesGroups = (s["show_groups"] as? Bool) ?? true
             self.messagesHidden = ((s["hidden"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue }
@@ -1121,7 +1106,6 @@ final class SettingsStore: NSObject, ObservableObject {
         if let apps = changes["apps"] as? [String: Bool] {
             if let v = apps["claude"] { messagesClaude = v }
             if let v = apps["gpt"] { messagesGPT = v }
-            if let v = apps["illuminati"] { messagesIlluminati = v }
         }
         if let v = changes["hide_codes"] as? Bool { messagesHideCodes = v }
         if let v = changes["show_groups"] as? Bool { messagesGroups = v }
@@ -1200,7 +1184,6 @@ final class SettingsStore: NSObject, ObservableObject {
             let apps = (s["apps"] as? [String: Any]) ?? [:]
             self.kakaoClaude = (apps["claude"] as? Bool) ?? true
             self.kakaoGPT = (apps["gpt"] as? Bool) ?? false
-            self.kakaoIlluminati = (apps["illuminati"] as? Bool) ?? false
             self.kakaoHideCodes = (s["hide_codes"] as? Bool) ?? true
             self.kakaoGroups = (s["show_groups"] as? Bool) ?? true
             self.kakaoOpenClosed = (s["open_closed"] as? Bool) ?? false
@@ -1281,7 +1264,6 @@ final class SettingsStore: NSObject, ObservableObject {
         if let apps = changes["apps"] as? [String: Bool] {
             if let v = apps["claude"] { kakaoClaude = v }
             if let v = apps["gpt"] { kakaoGPT = v }
-            if let v = apps["illuminati"] { kakaoIlluminati = v }
         }
         if let v = changes["hide_codes"] as? Bool { kakaoHideCodes = v }
         if let v = changes["show_groups"] as? Bool { kakaoGroups = v }
@@ -1396,7 +1378,6 @@ final class SettingsStore: NSObject, ObservableObject {
         let apps = (s["apps"] as? [String: Any]) ?? [:]
         folderClaude = (apps["claude"] as? Bool) ?? true
         folderGPT = (apps["gpt"] as? Bool) ?? false
-        folderIlluminati = (apps["illuminati"] as? Bool) ?? false
         folders = ((s["folders"] as? [[String: Any]]) ?? []).compactMap(SharedFolder.init)
     }
 
@@ -1509,7 +1490,6 @@ final class SettingsStore: NSObject, ObservableObject {
             let apps = (s["apps"] as? [String: Any]) ?? [:]
             self.transcriptClaude = (apps["claude"] as? Bool) ?? true
             self.transcriptGPT = (apps["gpt"] as? Bool) ?? false
-            self.transcriptIlluminati = (apps["illuminati"] as? Bool) ?? false
             self.transcriptCount = (s["count"] as? NSNumber)?.intValue ?? 0
             self.transcriptLast = (s["last"] as? String) ?? ""
             self.transcriptBlocked = (s["blocked"] as? String) ?? ""
@@ -1525,7 +1505,6 @@ final class SettingsStore: NSObject, ObservableObject {
         if let apps = changes["apps"] as? [String: Bool] {
             if let v = apps["claude"] { transcriptClaude = v }
             if let v = apps["gpt"] { transcriptGPT = v }
-            if let v = apps["illuminati"] { transcriptIlluminati = v }
         }
         API.shared.call("transcript_settings", ["changes": changes]) { [weak self] ok, reply in
             if !ok {
@@ -1551,8 +1530,6 @@ final class SettingsStore: NSObject, ObservableObject {
             self.codexAvailable = (s["codex_available"] as? Bool) ?? false
             self.claudeCode = (s["claude_code"] as? String) ?? "off"
             self.claudeCodeAvailable = (s["claude_code_available"] as? Bool) ?? false
-            self.illuminati = (s["illuminati"] as? String) ?? "off"
-            self.illuminatiAvailable = (s["illuminati_available"] as? Bool) ?? false
             self.serverPath = (s["server"] as? String) ?? ""
             self.helperPath = (s["helper"] as? String) ?? ""
             self.hooks = (s["claude_code_awake"] as? String) ?? "off"
@@ -1760,8 +1737,7 @@ final class SettingsStore: NSObject, ObservableObject {
     func setAwakeApps(_ ai: String, _ on: Bool) {
         switch ai {
         case "claude": awakeClaude = on
-        case "gpt": awakeGPT = on
-        default: awakeIlluminati = on
+        default: awakeGPT = on
         }
         API.shared.call("awake_settings", ["apps": [ai: on]]) { [weak self] ok, reply in
             if !ok { self?.aiNotice = (reply["message"] as? String) ?? "" }

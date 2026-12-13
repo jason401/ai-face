@@ -16,7 +16,6 @@
 "AI apps" = "AI 앱 연결";
 "Connected apps" = "연결된 앱";
 "Connected · restart that app" = "앱을 다시 켜세요";
-"Connected · check it is on in AI Illuminati" = "AI Illuminati에서 켰는지 확인";
 "Old limits kept:" = "옛 제한 유지 중:";
 "Lift" = "풀기";
 "Before, AI Face allowed each AI per feature. This app's own tool settings could not be checked, so AI Face still blocks these for it. Lift them when you have set the tools in that app." = "전에는 AI Face가 기능마다 AI별로 허용했어요. 이 앱의 도구 설정은 AI Face가 확인할 수 없어서, 이 기능들을 계속 막고 있어요. 그 앱에서 도구 허용을 정한 뒤 풀어 주세요.";
@@ -25,7 +24,7 @@
 "Copies MCP settings with a new key for an app that is not listed. Paste them into that app's MCP settings; Disconnect here stops it." = "목록에 없는 앱을 위해 새 열쇠가 든 MCP 설정을 복사해요. 그 앱의 MCP 설정에 붙여 넣으세요. 여기서 해제하면 그 앱은 더 못 써요.";
 "Copied the MCP settings with a new key. Paste them into that app's MCP settings." = "새 열쇠가 든 MCP 설정을 복사했어요. 그 앱의 MCP 설정에 붙여 넣으세요.";
 "Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request." = "어느 AI가 어떤 도구를 쓸지는 연결한 앱에서 정해요. 해제하면 그 앱은 다음 요청부터 아무것도 못 해요.";
-"Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, AI Illuminati gold, your own picks white." = "연결하면 AI가 답할 때마다 표정을 골라요. 연결한 뒤에는 그 앱을 완전히 종료(⌘Q)하고 다시 여세요. 앱마다 자기 열쇠를 받고, 해제하면 그 열쇠가 지워져요. 테두리 색: Claude 주황, GPT 초록, AI Illuminati 금색, 직접 고른 표정은 흰색.";
+"Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, other apps sky blue, your own picks white." = "연결하면 AI가 답할 때마다 표정을 골라요. 연결한 뒤에는 그 앱을 완전히 종료(⌘Q)하고 다시 여세요. 앱마다 자기 열쇠를 받고, 해제하면 그 열쇠가 지워져요. 테두리 색: Claude 주황, GPT 초록, 다른 앱 하늘색, 직접 고른 표정은 흰색.";
 "Turn AI access on or off here (the same for every connected app), or click ⋯ for item settings." = "여기서 AI 사용을 켜고 꺼요(연결한 모든 앱에 똑같이 적용). ⋯를 누르면 항목별 설정이 있어요.";
 "Off: no AI can read WhatsApp. Your choices below are kept for when you turn it back on." = "끄면 어떤 AI도 WhatsApp을 못 읽어요. 아래 설정은 남아 있어요.";
 "Changes" = "변경";
@@ -47,7 +46,7 @@
 "Change every" = "넘김 간격";
 "Chosen by Claude" = "Claude가 고른 표정";
 "Chosen by GPT" = "GPT가 고른 표정";
-"Chosen by AI Illuminati" = "AI Illuminati가 고른 표정";
+"Chosen by another app" = "다른 앱이 고른 표정";
 "Chosen by you" = "직접 고른 표정";
 "Claude desktop" = "Claude 데스크톱";
 "Click a photo to show it on the board. Right-click to delete." = "사진을 누르면 보드에 띄워요. 오른쪽 클릭으로 지울 수 있어요.";
@@ -65,7 +64,7 @@
 "Custom…" = "직접 입력…";
 "Delete from the board" = "보드에서 지우기";
 "Disconnect" = "해제";
-"Draws the menu bar face in grays and shows who chose it by the ring pattern: you = solid, Claude = short dashes, GPT = six long arcs, AI Illuminati = dots. The board always stays in color." = "메뉴바 얼굴을 흑백으로 그리고, 누가 고른 표정인지 테두리 무늬로 보여줘요. 직접 = 실선, Claude = 짧은 점선, GPT = 긴 조각 6개, AI Illuminati = 점. 보드 화면은 항상 컬러예요.";
+"Draws the menu bar face in grays and shows who chose it by the ring pattern: you = solid, Claude = short dashes, GPT = six long arcs, other apps = dots. The board always stays in color." = "메뉴바 얼굴을 흑백으로 그리고, 누가 고른 표정인지 테두리 무늬로 보여줘요. 직접 = 실선, Claude = 짧은 점선, GPT = 긴 조각 6개, 다른 앱 = 점. 보드 화면은 항상 컬러예요.";
 "Drop pictures here" = "사진을 여기로 끌어다 놓으세요";
 "Each face change is saved on this Mac: only the time, who chose it and the mood. No conversation text is saved." = "표정이 바뀔 때마다 시각, 누가 골랐는지, 무슨 표정인지만 맥에 저장해요. 대화 내용은 저장하지 않아요.";
 "Emotion groups" = "감정 분포";
@@ -90,7 +89,6 @@
 "Nothing recorded on this day." = "이 날은 기록이 없어요.";
 "OK" = "확인";
 "Off" = "사용 안 함";
-"Once connected, the AI picks a face for every reply. After connecting or disconnecting, quit that app (⌘Q) and open it again. Ring colors: Claude orange, GPT green, AI Illuminati gold, your own picks white." = "연결하면 AI가 대답할 때마다 표정을 골라요. 연결하거나 해제한 뒤에는 그 앱을 완전히 종료(⌘Q)하고 다시 실행하세요. 테두리 색: Claude 주황, GPT 초록, AI Illuminati 금색, 직접 고르면 흰색.";
 "Only picture files can be added." = "사진 파일만 넣을 수 있어요.";
 "Open at login" = "로그인 시 실행";
 "Other" = "기타";
@@ -386,7 +384,6 @@
 "Screen light, photos on the board, the photo library and firmware" = "화면 조명, 보드 사진, 사진 보관함, 펌웨어";
 "Screen light, photos and firmware are in Details." = "화면 조명, 사진, 펌웨어는 '자세히…'에 있어요.";
 "Plug in the board to change its settings." = "보드를 연결하면 설정을 바꿀 수 있어요.";
-"AI Illuminati shows its replies here as its own AI (gold ring), whichever model answers. After connecting, turn AI Face on in AI Illuminati Settings → MCP if it is off; which tools it may use is set there." = "AI Illuminati의 답을 하나의 AI로 보여줘요(금색 테두리). 안에서 어떤 모델이 답하든 같아요. 연결한 뒤 AI Illuminati 설정 → MCP에서 AI Face가 꺼져 있으면 켜 주세요. 어떤 도구를 쓸지도 거기서 정해요.";
 
 /* Shared General layout and live update progress */
 "Check automatically" = "자동 확인";

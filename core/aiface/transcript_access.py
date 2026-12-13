@@ -1,6 +1,6 @@
 """Meeting transcripts for the AIs: reading only. AIs can list, search and read transcripts saved by
 AI Face Listener when the user turns AI access on (Settings → AI → Transcribe), for the AIs the user
-allows (Claude on, GPT and AI Illuminati off by default).
+allows (Claude on, GPT off by default).
 
 Rules:
 - Read only: AIs never start, stop or control transcription, and never write, move or delete files.
@@ -22,7 +22,7 @@ from . import moods as settings_store
 from . import paths
 from .i18n import T
 
-DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False, illuminati=False), folder='')
+DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False), folder='')
 TEXT_SUFFIXES = {'.md', '.markdown', '.txt'}
 MAX_LIST = 50
 MAX_SEARCH = 30
@@ -58,7 +58,7 @@ def _save(conf):
 
 
 def save(changes):
-    """changes: any of on bool, apps {claude, gpt, illuminati: bool}, folder str ('' = default)."""
+    """changes: any of on bool, apps {claude, gpt: bool}, folder str ('' = default)."""
     if not isinstance(changes, dict):
         raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
     with _lock:

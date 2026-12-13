@@ -144,7 +144,7 @@ class KakaoAccessTests(unittest.TestCase):
     def test_defaults_off_and_claude_only(self):
         conf = kakao.settings()
         self.assertEqual((conf['on'], conf['apps'], conf['open_closed'], conf['hide_codes'], conf['show_groups']),
-                         (False, dict(claude=True, gpt=False, illuminati=False), False, True, True))
+                         (False, dict(claude=True, gpt=False), False, True, True))
         self.assertFalse(kakao.allowed('claude'))
         with self.assertRaisesRegex(PermissionError, r'\[kakao_off\]'):
             kakao.chats('claude')

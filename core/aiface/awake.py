@@ -96,7 +96,7 @@ def open_setup(remove=False):
     _cache['ready'] = None   # check again soon
 
 
-AGENTS = ('claude', 'gpt', 'illuminati')   # the AIs that may ask through MCP (default: all)
+AGENTS = ('claude', 'gpt', 'other')   # the AIs that may ask through MCP (default: all)
 
 
 def ai_on():

@@ -15,7 +15,7 @@ from . import paths
 OTHER = 'other'   # group of a mood that is not in the catalog any more
 
 FOLDER = paths.DATA / 'history'
-OWNERS = ('claude', 'gpt', 'illuminati', 'user')
+OWNERS = ('claude', 'gpt', 'other', 'user')
 KEEP_DAYS = 400
 LOCK = threading.RLock()
 
@@ -72,13 +72,15 @@ def decode_events(text):
             e = json.loads(line)
         except ValueError:
             continue
-        if (isinstance(e, dict) and e.get('owner') in OWNERS
+        if (isinstance(e, dict) and isinstance(e.get('owner'), str)
                 and isinstance(e.get('emotion'), str)
                 and type(e.get('t')) in (int, float) and math.isfinite(e['t'])):
             try:
                 _day(e['t'])
             except (ValueError, OverflowError, OSError):
                 continue
+            if e['owner'] not in OWNERS:   # an AI kind of an earlier version: counted as another app
+                e['owner'] = 'other'
             out.append(e)
     return out
 

@@ -126,9 +126,9 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(face_modes.owner_command('user'),('OWNER:0','OK OWNER'))
         self.assertEqual(face_modes.owner_command('claude'),('OWNER:1','OK OWNER'))
         self.assertEqual(face_modes.owner_command('gpt'),('OWNER:2','OK OWNER'))
-        self.assertEqual(face_modes.owner_command('illuminati'),('OWNER:3','OK OWNER'))
-        # a board without the gold (older firmware, 3 colors) gets white instead of a refused OWNER:3
-        self.assertEqual(face_modes.owner_command('illuminati',3),('OWNER:0','OK OWNER'))
+        self.assertEqual(face_modes.owner_command('other'),('OWNER:3','OK OWNER'))
+        # a board without the 4th color (older firmware, 3 colors) gets white instead of a refused OWNER:3
+        self.assertEqual(face_modes.owner_command('other',3),('OWNER:0','OK OWNER'))
         self.assertEqual(face_modes.owner_command('gpt',3),('OWNER:2','OK OWNER'))
         with self.assertRaises(ValueError): face_modes.owner_command('someone')
 

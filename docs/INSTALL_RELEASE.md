@@ -14,7 +14,7 @@ AI Face is free, open-source software under the [MIT License](../LICENSE). The M
 1. Download `AI-Face-2.2.0-source.zip` from the [latest GitHub release](https://github.com/jason401/ai-face/releases/latest). The ZIP is the only required download. You can compare `shasum -a 256 <filename>` with the value in the optional `SHA256SUMS.txt`.
 2. Extract the ZIP and double-click **Install AI Face.command**. The installer downloads the official tagged source, creates or reuses the **AI Face Local Signing** identity in your login keychain, and builds and opens AI Face in **Applications**. The installer itself does not ask for or store your password. macOS may show its own authorization prompt.
 3. The app is signed locally on your Mac. If macOS blocks the installer as from an unidentified developer and you trust the official download, open **System Settings → Privacy & Security → Open Anyway** for that file. Leave Gatekeeper enabled. See [Apple’s instructions](https://support.apple.com/en-us/102445).
-4. In the menu bar face panel, open **Settings → AI** and connect your AI client. Quit and reopen Claude desktop or Codex. Claude Code registration applies to new sessions. AI Illuminati picks up connection changes while running.
+4. In the menu bar face panel, open **Settings → AI** and connect your AI client. Quit and reopen Claude desktop or Codex. Claude Code registration applies to new sessions.
 
 If you use the ready-made 2.1.0 app, run the source installer once. It replaces that app and preserves its settings, photos and expression history. macOS may ask again for permissions because the signing identity changes. If the app is already signed on this Mac, use its own updater.
 

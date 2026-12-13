@@ -306,7 +306,7 @@ final class MirrorHost {
         guard let data = try? Data(contentsOf: MirrorConfig.settingsURL),
               let all = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let kakao = all["kakao"] as? [String: Any], kakao["on"] as? Bool == true else { return [] }
-        return ["claude", "gpt", "illuminati"]
+        return ["claude", "gpt", "other"]
     }
 
     /// The server route of an AI's KakaoTalk tool (docs/MIRRORING.md), nil for an unknown tool.

@@ -5,15 +5,14 @@ rules no AI can break (no sending, only AI-made events change, ...). Which AI ma
 decided in each AI app (always allow / ask / block per tool), the way Notion and Google MCP servers
 work. So every connection gets the same tools; what tells connections apart is their key.
 
-Connect writes a new random key into that app's MCP entry (env AIFACE_KEY; AI Illuminati gets it as
-an argument, its launcher passes no env). The MCP server sends it with every request and the app's
+Connect writes a new random key into that app's MCP entry (env AIFACE_KEY). The MCP server sends it with every request and the app's
 server checks it: Disconnect removes the key, so that app is refused from its next request on, even
 if its server process keeps running. Only a hash of each key is kept here (connections.json).
 
 Old limits: before keys, AI Face itself allowed each AI per feature (settings 'apps', e.g. GPT could not
 read mail). When an app is moved to a key, its old limits are written into that app's own tool rules
 where AI Face can write and read them back (Codex config.toml, Claude Code settings.json); for the other
-apps (Claude desktop, AI Illuminati) AI Face keeps applying the old limits to that connection
+apps (Claude desktop, other apps) AI Face keeps applying the old limits to that connection
 ('limits_kept') until the user lifts them. Requests without a key (servers started before the update)
 keep the old per-AI limits, and are refused once every connection has used its key. Standard library only.
 """
@@ -29,10 +28,9 @@ from . import moods as settings_store
 from . import paths
 
 FILE = 'connections.json'
-AGENTS = ('claude', 'gpt', 'illuminati')
-# Connect buttons: target -> (name shown, the AI kind for the ring color and logs)
-APPS = {'claude': ('Claude desktop', 'claude'), 'codex': ('Codex', 'gpt'),
-        'claude_code': ('Claude Code', 'claude'), 'illuminati': ('AI Illuminati', 'illuminati')}
+AGENTS = ('claude', 'gpt', 'other')   # the AI kind: ring color and logs ('other': any other MCP app)
+# Connect buttons: target -> (name shown, the AI kind). Any other app connects through "Connect another app…".
+APPS = {'claude': ('Claude desktop', 'claude'), 'codex': ('Codex', 'gpt'), 'claude_code': ('Claude Code', 'claude')}
 # Every feature an AI may be kept from, and its MCP tools (the app-side rules name tools).
 TOOLS = {
     'calendar': ('calendar_events', 'calendar_list'),
@@ -94,7 +92,7 @@ def by_app(app):
 def create(app, limits=(), kept=False, name=None, agent=None):
     """A new connection for app (replacing that app's old one). -> (record, key). The key is shown
     only here: it goes into the app's MCP entry and only its hash is kept."""
-    default_name, default_agent = APPS.get(app, ('Other app', 'gpt'))
+    default_name, default_agent = APPS.get(app, ('Other app', 'other'))
     key = secrets.token_urlsafe(32)
     record = dict(id='k' + secrets.token_hex(4), app=app, name=str(name or default_name)[:60],
                   agent=agent if agent in AGENTS else default_agent, hash=_hash(key), created=int(time.time()),
@@ -156,6 +154,24 @@ def touch(record, now=None):
         _save(items)
 
 
+def adopt():
+    """Connections an earlier version made for an app that has no Connect button now, or with an AI kind
+    that is gone, become "other app" connections: same key, name and limits, so they keep working. Other
+    apps connected before they had their own ring color ('gpt', the old default) get it too."""
+    with _lock:
+        items = load()
+        changed = False
+        for c in items:
+            app, agent = c.get('app'), c.get('agent')
+            if app not in APPS and app != 'other' or agent not in AGENTS or (app, agent) == ('other', 'gpt'):
+                c['app'] = app if app in APPS else 'other'
+                c['agent'] = APPS[app][1] if app in APPS else 'other'
+                changed = True
+        if changed:
+            _save(items)
+    return changed
+
+
 def old_path_open(items=None):
     """Requests without a key are still taken (with the old per-AI limits) while some connection has
     not used its key yet: its app runs a server started before the update."""
@@ -189,10 +205,12 @@ def old_limits(agent, settings=None):
 
 
 def agent_of(name):
+    """The AI kind a request without a key claims. An unknown name (e.g. a kind of an earlier version) is
+    'other', which had no old permissions: it never inherits GPT's."""
     name = str(name or '').strip().lower()
-    if name in ('claude', 'illuminati'):
+    if name in ('claude', 'gpt'):
         return name
-    return 'gpt'
+    return 'gpt' if name in ('chatgpt', 'codex', 'openai') else 'other'
 
 
 class Caller:
@@ -200,7 +218,7 @@ class Caller:
 
     def __init__(self, record=None, agent=None, blocked=()):
         self.record = record
-        self.agent = record['agent'] if record else agent_of(agent)
+        self.agent = (record.get('agent') if record.get('agent') in AGENTS else 'other') if record else agent_of(agent)
         self.id = record['id'] if record else self.agent
         self.name = record['name'] if record else paths.AGENT_NAMES.get(self.agent, self.agent)
         self.blocked = set(blocked)

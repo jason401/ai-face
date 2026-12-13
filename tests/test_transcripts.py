@@ -65,22 +65,22 @@ class Base(unittest.TestCase):
 
 class AccessAndSettings(Base):
     def test_defaults_and_master_switch(self):
-        for agent in ('claude', 'gpt', 'illuminati'):   # one switch; the app's own rules pick the AI
+        for agent in ('claude', 'gpt', 'other'):   # one switch; the app's own rules pick the AI
             self.assertTrue(transcripts.allowed(agent))
 
         transcripts.save({'apps': {'gpt': True}})
         self.assertTrue(transcripts.allowed('gpt'))
         s = transcripts.save({'on': False})
         self.assertFalse(s['on'])
-        for agent in ('claude', 'gpt', 'illuminati'):
+        for agent in ('claude', 'gpt', 'other'):
             with self.assertRaises(PermissionError):
                 transcripts.listing(agent)
 
         # Turning back on keeps the old per-AI choices (only the old limits read them now).
         s = transcripts.save({'on': True})
         self.assertTrue(s['on'])
-        self.assertTrue(transcripts.allowed('illuminati'))
-        self.assertEqual(transcripts.settings()['apps'], dict(claude=True, gpt=True, illuminati=False))
+        self.assertTrue(transcripts.allowed('other'))
+        self.assertEqual(transcripts.settings()['apps'], dict(claude=True, gpt=True))
 
     def test_custom_folder_and_blocked_folders(self):
         custom = Path(tempfile.mkdtemp(dir=self.home, prefix='custom-meetings-'))

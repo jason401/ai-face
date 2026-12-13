@@ -26,8 +26,8 @@ PROTOCOL = 'FACE8'
 WHITE, PINK, BLUE, YELLOW, RED, GREEN, PURPLE, ORANGE = range(8)
 # Who chose the face; the board draws a matching border ring.
 # user = picked in the Mac app (white), claude = #D97757 orange, gpt = #10A37F green,
-# illuminati = AI Illuminati gold #FFD673 (boards that answer OWNERS:4 only; older ones show white)
-OWNERS = ('user', 'claude', 'gpt', 'illuminati')
+# other = any other connected app, sky blue #5AC8FA (boards that answer OWNERS:4 only; older ones show white)
+OWNERS = ('user', 'claude', 'gpt', 'other')
 # Board slots: 0-6 dedicated moods, 7 shared by the other moods, 8 = "sleeping" (screen saver).
 SLOTS = 9
 SLEEPY_SLOT, SLEEPING_SLOT = 3, 8
@@ -665,9 +665,9 @@ def style_command(mono):
 
 
 def owner_command(owner, colors=len(OWNERS)):
-    """colors: how many owner colors the board knows (3 before AI Illuminati's gold); an owner the
+    """colors: how many owner colors the board knows (3 on older firmware); an owner the
     board does not know is sent as the user's white, so an older board keeps working."""
-    if owner not in OWNERS: raise ValueError(T('표정을 바꾼 주체는 user, claude, gpt, illuminati 중 하나여야 합니다.','Who chose the face must be user, claude, gpt or illuminati.'))
+    if owner not in OWNERS: raise ValueError(T('표정을 바꾼 주체는 user, claude, gpt, other 중 하나여야 합니다.','Who chose the face must be user, claude, gpt or other.'))
     slot = OWNERS.index(owner)
     return f'OWNER:{slot if slot < colors else 0}','OK OWNER'
 

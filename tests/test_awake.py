@@ -147,12 +147,12 @@ class AwakeTests(unittest.TestCase):
         saved = settings.read_text() if settings.exists() else None
         self.addCleanup(lambda: settings.write_text(saved) if saved is not None else settings.unlink(missing_ok=True))
         now = time.time()
-        self.assertEqual(awake.agents(), dict(claude=True, gpt=True, illuminati=True))   # default: all
+        self.assertEqual(awake.agents(), dict(claude=True, gpt=True, other=True))   # default: all
         self.assertTrue(awake.acquire('mcp:gpt', 20, 'GPT', auto=True, now=now))
         self.assertEqual(self.value(), '1')
         awake.save_agents({'gpt': False}, now)
         self.assertEqual(self.value(), '0')                     # its lease ended right away
-        self.assertEqual(awake.agents(), dict(claude=True, gpt=False, illuminati=True))
+        self.assertEqual(awake.agents(), dict(claude=True, gpt=False, other=True))
         # The per-AI choice is only an old limit now (the server applies it to keyless requests,
         # connections.py); a lease of a connection ('mcp:<id>') needs only the AI switch.
         self.assertTrue(awake.acquire('mcp:k1234', 20, 'Codex', auto=True, now=now))

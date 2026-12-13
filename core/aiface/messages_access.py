@@ -6,7 +6,7 @@ chat.db is opened only by the app binary in a command mode (`AI Face.app/Content
 Python gets JSON from it and never sees phone numbers or email addresses: people are names (or
 "모르는 번호 (…1234)") with an id like "p12", chats are "c<chat ROWID>".
 
-The user decides in the app which AIs may read messages (claude / gpt / illuminati; only Claude by
+The user decides in the app which AIs may read messages (claude / gpt; only Claude by
 default), which chats they see, whether group chats are included and whether codes and links are
 hidden. A query takes tens of milliseconds, so nothing is kept: every request runs the binary
 again, and no message text is ever written to disk. messages-access.jsonl records who read what
@@ -25,7 +25,7 @@ from . import paths
 from .folder_access import ago
 from .i18n import T
 
-DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], hide_codes=True,
+DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False), hidden=[], hide_codes=True,
                 show_groups=True)
 MAX_DAYS = 60          # the Swift search allows no more
 STOP_WAIT = 3          # seconds a stopped binary gets to remove its copy
@@ -136,7 +136,7 @@ def settings():
 
 
 def save(changes):
-    """changes: any of on bool, apps {claude, gpt, illuminati: bool}, hidden [chat ROWIDs or 'c12'],
+    """changes: any of on bool, apps {claude, gpt: bool}, hidden [chat ROWIDs or 'c12'],
     hide_codes bool, show_groups bool."""
     current = settings()
     if not isinstance(changes, dict):

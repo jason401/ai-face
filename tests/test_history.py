@@ -32,11 +32,15 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([e['owner'] for e in s['timeline']], ['claude', 'claude', 'claude', 'gpt', 'user'])
         w = history.week('2026-10-04')
         self.assertEqual(len(w), 7)
-        self.assertEqual(w[-1], dict(day='2026-10-04', claude=3, gpt=1, illuminati=0, user=1))
+        self.assertEqual(w[-1], dict(day='2026-10-04', claude=3, gpt=1, other=0, user=1))
         self.assertEqual(w[-2]['claude'], 1)
         r = history.recent(3, noon + 600)
         self.assertEqual([e['emotion'] for e in r], ['calm', 'sad', 'happy'])
         self.assertEqual(history.summary('bad-day', [])['total'], 0)
+
+    def test_ai_kinds_of_earlier_versions_count_as_other_apps(self):
+        text = '{"t": 1790000000, "owner": "gone_kind", "emotion": "happy"}\n{"t": 1790000001, "owner": 3, "emotion": "sad"}'
+        self.assertEqual([(e['owner'], e['emotion']) for e in history.decode_events(text)], [('other', 'happy')])
 
     def test_periods(self):
         # Sunday 2026-10-04 (week Mon 09-28 .. Sun 10-04), plus one change on 09-30 and one in March.
@@ -55,10 +59,10 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([len(r['timeline']) for r in w['rows']], [0, 0, 1, 0, 0, 0, 3])
         self.assertEqual(w['owners']['claude']['count'], 2)
         m = history.period('month', '2026-10-20', emotions)
-        self.assertEqual((len(m['rows']), m['total'], m['rows'][3]), (31, 3, dict(day='2026-10-04', claude=1, gpt=1, illuminati=0, user=1)))
+        self.assertEqual((len(m['rows']), m['total'], m['rows'][3]), (31, 3, dict(day='2026-10-04', claude=1, gpt=1, other=0, user=1)))
         y = history.period('year', '2026-06-01', emotions)
         self.assertEqual((len(y['rows']), y['total']), (12, 5))
-        self.assertEqual(y['rows'][2], dict(day='2026-03', claude=0, gpt=1, illuminati=0, user=0))
+        self.assertEqual(y['rows'][2], dict(day='2026-03', claude=0, gpt=1, other=0, user=0))
         self.assertEqual(y['rows'][8]['claude'], 1)
         self.assertEqual(history.period('nonsense', '2026-10-04', emotions)['kind'], 'day')
 

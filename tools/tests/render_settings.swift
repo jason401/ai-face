@@ -36,11 +36,10 @@ import SwiftUI
         store.awakeSupported = true
         store.awakeReady = true
         store.awakeCommand = true
-        store.updateText = String(format: L("New version available (%@)"), "90a4d6e") + "\nBuild like AI Illuminati\n" + String(format: L("Last checked %@"), "Oct 28, 11:13")
+        store.updateText = String(format: L("New version available (%@)"), "90a4d6e") + "\nNew build\n" + String(format: L("Last checked %@"), "Oct 28, 11:13")
         store.updateAvailable = true
         store.saverType = "slideshow"
         store.claude = "on"; store.claudeCode = "on"; store.claudeCodeAvailable = true; store.codexAvailable = true
-        store.illuminatiAvailable = true; store.illuminati = "on"
         store.hooks = "on"
         store.calAccess = "full"; store.calWriteClaude = true
         store.calendars = [CalendarItem(id: "1", title: "Home", account: "iCloud", shown: true, canWrite: true, write: true),
@@ -72,14 +71,14 @@ import SwiftUI
         store.library = (1...7).map { LibraryItem(name: "photo\($0).jpg", mtime: $0) }
         let base = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
         func tl(_ n: Int, _ day: Double) -> [[String: Any]] {
-            (0..<n).map { ["t": day + Double(30000 + $0 * 1700), "owner": $0 % 3 == 0 ? "claude" : $0 % 3 == 1 ? "gpt" : "illuminati", "name": "Happy"] }
+            (0..<n).map { ["t": day + Double(30000 + $0 * 1700), "owner": $0 % 3 == 0 ? "claude" : $0 % 3 == 1 ? "gpt" : "other", "name": "Happy"] }
         }
-        func counts(_ i: Int) -> [String: Any] { ["claude": (i * 7) % 11, "gpt": (i * 5) % 9, "illuminati": (i * 3) % 5, "user": i % 4 == 0 ? 2 : 0] }
+        func counts(_ i: Int) -> [String: Any] { ["claude": (i * 7) % 11, "gpt": (i * 5) % 9, "other": (i * 3) % 5, "user": i % 4 == 0 ? 2 : 0] }
         let owners: [String: Any] = [
             "claude": ["count": 14, "top": [["name": "Focused", "count": 3], ["name": "Proud", "count": 3], ["name": "Thinking", "count": 3]],
                        "groups": ["work": 8, "joy": 5, "oops": 1]],
             "gpt": ["count": 11, "top": [["name": "Happy", "count": 3], ["name": "Talking", "count": 3]], "groups": ["joy": 6, "work": 4, "wonder": 1]],
-            "illuminati": ["count": 6, "top": [["name": "Curious", "count": 2]], "groups": ["wonder": 4, "joy": 2]]]
+            "other": ["count": 6, "top": [["name": "Curious", "count": 2]], "groups": ["wonder": 4, "joy": 2]]]
         let periods: [String: [String: Any]] = [
             "day": ["kind": "day", "total": 25, "owners": owners, "timeline": tl(18, base), "rows": []],
             "week": ["kind": "week", "total": 25, "owners": owners, "timeline": [], "rows": (0..<7).map { i -> [String: Any] in
@@ -190,12 +189,12 @@ import SwiftUI
         store.kakaoLast = "Read by Claude · 1 min ago"
         // Connected apps: one used a while ago, one waiting for its restart, one keeping old limits.
         store.claude = "on"; store.codex = "on"; store.codexAvailable = true; store.claudeCodeAvailable = true
-        store.illuminati = "on"; store.illuminatiAvailable = true; store.calWrite = true
+        store.calWrite = true
         let wallNow = Date().timeIntervalSince1970
         store.connections = [
             AIConnection(id: "k1", app: "claude", name: "Claude desktop", used: wallNow - 120, limits: [], limitsKept: false),
             AIConnection(id: "k2", app: "codex", name: "Codex", used: 0, limits: ["mail"], limitsKept: false),
-            AIConnection(id: "k3", app: "illuminati", name: "AI Illuminati", used: wallNow - 7200,
+            AIConnection(id: "k3", app: "other", name: "Zed", used: wallNow - 7200,
                          limits: ["calendar", "mail", "messages"], limitsKept: true),
             AIConnection(id: "k4", app: "other", name: "Cursor", used: wallNow - 86400, limits: [], limitsKept: false)]
         let forwardStore = SettingsStore()

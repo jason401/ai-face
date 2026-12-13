@@ -236,7 +236,7 @@ struct AppearanceTab: View {
                 SettingsRow(title: L("Colors")) {
                     Toggle(L("Monochrome"), isOn: Binding(get: { store.mono }, set: { store.setMono($0) }))
                         .toggleStyle(.checkbox)
-                        .help(L("Draws the menu bar face in grays and shows who chose it by the ring pattern: you = solid, Claude = short dashes, GPT = six long arcs, AI Illuminati = dots. The board always stays in color."))
+                        .help(L("Draws the menu bar face in grays and shows who chose it by the ring pattern: you = solid, Claude = short dashes, GPT = six long arcs, other apps = dots. The board always stays in color."))
                 }
                 Divider()
                 SettingsRow(title: L("Screen saver")) {
@@ -396,9 +396,7 @@ struct AITab: View {
     /// "Connected · 2 hours ago", "Connected · restart that app" (its new key not used yet) or the plain status.
     func connectionText(_ status: String, _ c: AIConnection?) -> String {
         guard status == "on", let c = c else { return statusText(status) }
-        if c.used <= 0 {   // AI Illuminati keeps a new server off until it is turned on there (or it has not answered yet)
-            return c.app == "illuminati" ? L("Connected · check it is on in AI Illuminati") : L("Connected · restart that app")
-        }
+        if c.used <= 0 { return L("Connected · restart that app") }   // its new key not used yet
         let ago = RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: c.used), relativeTo: Date())
         return L("Connected") + " · " + ago
     }
@@ -508,11 +506,6 @@ struct AITab: View {
                 appRow("Codex (GPT)", store.codex, "codex", available: store.codexAvailable)
                 Divider()
                 appRow("Claude Code", store.claudeCode, "claude_code", available: store.claudeCodeAvailable)
-                if store.illuminatiAvailable {
-                    Divider()
-                    appRow("AI Illuminati", store.illuminati, "illuminati")
-                        .help(L("AI Illuminati shows its replies here as its own AI (gold ring), whichever model answers. After connecting, turn AI Face on in AI Illuminati Settings → MCP if it is off; which tools it may use is set there."))
-                }
                 ForEach(store.connections.filter { $0.app == "other" }) { c in
                     Divider()
                     SettingsRow(title: c.name) {
@@ -527,7 +520,7 @@ struct AITab: View {
                         .help(L("Copies MCP settings with a new key for an app that is not listed. Paste them into that app's MCP settings; Disconnect here stops it."))
                 }
                 SettingsNote(text: store.aiNotice.isEmpty ? L("Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request.") : store.aiNotice, lines: 3)
-                    .help(L("Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, AI Illuminati gold, your own picks white."))
+                    .help(L("Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, other apps sky blue, your own picks white."))
             }
 
             SettingsCard(title: L("AI access")) {
@@ -1212,7 +1205,7 @@ struct KakaoDetailView: View {
                         Divider()
                         SettingsRow(title: L("Can read")) {
                             Text(store.kakaoPeerAIs.isEmpty ? L("No AI")
-                                 : store.kakaoPeerAIs.map { ["claude": "Claude", "gpt": "GPT", "illuminati": "AI Illuminati"][$0] ?? $0 }.joined(separator: ", "))
+                                 : store.kakaoPeerAIs.map { ["claude": "Claude", "gpt": "GPT", "other": L("Other app")][$0] ?? $0 }.joined(separator: ", "))
                                 .foregroundStyle(.secondary).lineLimit(1)
                         }
                     }

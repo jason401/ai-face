@@ -31,16 +31,15 @@ calendar change tools only while "AI may change events" is on). Which AI may use
 each AI app (always allow / ask / block per tool), like Notion's or Google's MCP servers. The list is
 sent again (notifications/tools/list_changed) when the user changes a switch.
 
-Each connection has its own key (AIFACE_KEY in the environment, or "--key KEY" as an argument for AI
-Illuminati), written by AI Face's Connect button; it goes with every request and the app refuses a key
-it removed (Disconnect). A connection may still carry old per-AI limits (connections.json limits_kept):
+Each connection has its own key (AIFACE_KEY in the environment), written by AI Face's Connect button;
+it goes with every request and the app refuses a key it removed (Disconnect). A connection may still carry old per-AI limits (connections.json limits_kept):
 those tools are left out of its list. A server without a key (started before the update) keeps the old
 per-AI limits until every connection has used its key. A refused server (removed key, or no key once keys
 are required) answers initialize, tools/list and tools/call with a JSON-RPC error (-32001) that says why.
 
-The ring around the face shows which AI chose it: Claude orange, GPT green, AI Illuminati gold.
-The AI comes from the connection, else from AIFACE_AGENT (claude / gpt / illuminati; the older
-ESP32_AGENT is accepted too), else from the client name sent in "initialize".
+The ring around the face shows which AI chose it: Claude orange, GPT green, any other app sky blue.
+The AI comes from the connection, else from AIFACE_AGENT (claude / gpt; the older ESP32_AGENT is
+accepted too), else from the client name sent in "initialize".
 """
 import hashlib
 import hmac
@@ -64,7 +63,7 @@ SETTINGS = DATA / 'settings.json'      # the feature switches (set in the app)
 CONNECTIONS = DATA / 'connections.json'   # connected apps: key hashes and old limits (set in the app)
 TIMER_COLORS = ['white', 'pink', 'blue', 'yellow', 'red', 'green', 'purple', 'orange']
 GPT_ALIASES = ('gpt', 'chatgpt', 'codex', 'openai')
-AGENT_LABEL = {'claude': 'Claude', 'gpt': 'GPT', 'illuminati': 'AI Illuminati'}
+AGENT_LABEL = {'claude': 'Claude', 'gpt': 'GPT', 'other': 'Other app'}
 CLIENT_NAME = ''   # the chat app's name from "initialize"
 WATCH_SECONDS = 3  # how often the tool list is compared, to tell the app when it changed
 REMOVED = ('This app was disconnected from AI Face. The user can connect it again in AI Face settings '
@@ -75,10 +74,7 @@ REFUSED = -32001   # JSON-RPC server error: this connection is refused (disconne
 
 
 def _key():
-    key = (os.environ.get('AIFACE_KEY') or '').strip()
-    if not key and '--key' in sys.argv[1:-1]:
-        key = sys.argv[sys.argv.index('--key') + 1].strip()
-    return key
+    return (os.environ.get('AIFACE_KEY') or '').strip()
 
 
 KEY = _key()
@@ -100,21 +96,21 @@ def connection():
 
 
 def agent():
-    """Which AI uses this server: 'claude', 'gpt' or 'illuminati' (ring color). AI Illuminati is one
-    app to AI Face whichever model answers inside it."""
+    """Which AI uses this server: 'claude', 'gpt' or 'other' (ring color). A connection made through
+    "Connect another app…" is 'other', whichever model answers inside that app."""
     record, _ = connection() if KEY else (None, None)
-    if record and record.get('agent') in AGENT_LABEL:
-        return record['agent']
+    if record:
+        return record.get('agent') if record.get('agent') in AGENT_LABEL else 'other'
     configured = (os.environ.get('AIFACE_AGENT') or os.environ.get('ESP32_AGENT') or '').strip().lower()
-    if configured in ('claude', 'illuminati'):
+    if configured == 'claude':
         return configured
     if configured in GPT_ALIASES:
         return 'gpt'
-    # AI Illuminati introduces itself as "AI Illuminati"; Claude desktop / Claude Code report names
-    # with "claude"; anything else is taken as GPT (Codex reports "codex-mcp-client").
+    if configured:
+        return 'other'   # a kind AI Face does not know: no old permissions, never GPT's
+    # Servers without a key (started before keys): Claude desktop / Claude Code report names with
+    # "claude"; anything else is taken as GPT (Codex reports "codex-mcp-client").
     name = CLIENT_NAME.lower()
-    if 'illuminati' in name:
-        return 'illuminati'
     return 'claude' if 'claude' in name else 'gpt'
 
 
@@ -562,7 +558,7 @@ def face_tools():
                          'additionalProperties': False},
          'annotations': SAFE},
         {'name': 'get_expression', 'title': 'Read AI Face expressions',
-         'description': ("The face shown now and recent changes (mood, who chose it: claude, gpt, illuminati or user, "
+         'description': ("The face shown now and recent changes (mood, who chose it: claude, gpt, other app or user, "
                          "when), plus today's counts. Use when the user asks about the face or the day's "
                          "moods, or to react to another AI's face."),
          'inputSchema': {'type': 'object', 'properties': {

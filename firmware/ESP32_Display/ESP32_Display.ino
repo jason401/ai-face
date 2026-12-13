@@ -97,12 +97,12 @@ uint32_t frameStart=0, lastDraw=0;
 
 // ===== Owner ring: thin border showing who chose the face =====
 // 0 = picked in the Mac app (white), 1 = Claude (Anthropic orange #D97757),
-// 2 = GPT (ChatGPT green #10A37F), 3 = AI Illuminati (gold #FFD673). "OWNERS" answers how many
-// colors this firmware knows, so the Mac sends gold only to boards that have it (older ones would
-// refuse OWNER:3). A new owner "pours" in clockwise from
+// 2 = GPT (ChatGPT green #10A37F), 3 = any other connected app (sky blue #5AC8FA). "OWNERS" answers
+// how many colors this firmware knows, so the Mac sends the 4th only to boards that have it (older
+// ones would refuse OWNER:3). A new owner "pours" in clockwise from
 // 12 o'clock with a soft blended edge instead of switching at once.
 const int OWNER_COLORS=4;
-const uint8_t OWNER_RGB[OWNER_COLORS][3]={{255,255,255},{0xD9,0x77,0x57},{0x10,0xA3,0x7F},{0xFF,0xD6,0x73}};
+const uint8_t OWNER_RGB[OWNER_COLORS][3]={{255,255,255},{0xD9,0x77,0x57},{0x10,0xA3,0x7F},{0x5A,0xC8,0xFA}};
 const int RING_IN=117, RING_OUT=119, RING_SEGS=180;   // a thin 2 px band; 2-degree segments
 const float RING_BAND=60.0f;                          // width of the blended edge (degrees)
 const uint32_t RING_MS=1200;                          // sweep duration
@@ -119,7 +119,7 @@ void perfNote(uint32_t &avg,uint32_t start) { uint32_t d=micros()-start; avg=avg
 int owner=0, ringFrom=0;
 // Monochrome style (STYLE:1): the face is drawn in grays and the owner ring shows who chose
 // the face by its pattern instead of its color: app = solid, Claude = short dashes,
-// GPT = six long arcs, AI Illuminati = 45 dots. Kept across restarts.
+// GPT = six long arcs, other apps = 45 dots. Kept across restarts.
 bool mono=false;
 bool sweeping=false, ringDirty=true;
 uint32_t sweepStart=0;
@@ -193,7 +193,7 @@ bool ringOn(int who,float a) {
   int i=(int)(a/2);
   if(who==1) return i%8<5;     // Claude: 22 short dashes
   if(who==2) return i%30<25;   // GPT: six long arcs
-  if(who==3) return i%4<1;     // AI Illuminati: 45 dots
+  if(who==3) return i%4<1;     // other apps: 45 dots
   return true;                 // app: solid
 }
 uint16_t ringColor(float a) {

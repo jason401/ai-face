@@ -359,12 +359,12 @@ class MessagesAccessTests(unittest.TestCase):
         self.assertFalse(any('Library/Messages' in json.dumps(c) for c in self.calls()))
 
     def test_defaults(self):
-        self.assertEqual(messages.settings(), dict(on=True, apps=dict(claude=True, gpt=False, illuminati=False),
+        self.assertEqual(messages.settings(), dict(on=True, apps=dict(claude=True, gpt=False),
                                                    hidden=[], hide_codes=True, show_groups=True))
         self.assertFalse(self.settings_file.exists())          # reading the defaults writes nothing
 
     def test_one_switch_for_every_ai(self):
-        for agent in ('claude', 'gpt', 'illuminati'):
+        for agent in ('claude', 'gpt', 'other'):
             self.assertTrue(messages.allowed(agent))
         self.assertIn('#c101', messages.chats('gpt'))         # the app's own rules decide which AI reads
         messages.save({'on': False})
@@ -377,7 +377,7 @@ class MessagesAccessTests(unittest.TestCase):
     def test_one_switch_turns_off_every_ai_and_keeps_the_choices(self):
         messages.save({'apps': {'gpt': True}})
         messages.save({'on': False})
-        for agent in ('claude', 'gpt', 'illuminati'):
+        for agent in ('claude', 'gpt', 'other'):
             for call in (lambda: messages.chats(agent), lambda: messages.read(agent, 'c101'),
                          lambda: messages.search(agent, '김치')):
                 with self.assertRaises(PermissionError):
@@ -668,7 +668,7 @@ class MessagesAccessTests(unittest.TestCase):
                        {'show_groups': False}, {'hidden': [104, 7]}, {'on': True}):
             messages.save(json.loads(json.dumps(change)))
         saved = json.loads(self.settings_file.read_text())['messages']
-        self.assertEqual(saved, dict(on=True, apps=dict(claude=False, gpt=True, illuminati=False), hidden=[104, 7],
+        self.assertEqual(saved, dict(on=True, apps=dict(claude=False, gpt=True), hidden=[104, 7],
                                      hide_codes=False, show_groups=False))
         status = messages.status()
         self.assertEqual(status['hidden'], [104, 7])                # 7 is not a recent chat and is kept

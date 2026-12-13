@@ -28,7 +28,7 @@ from . import paths
 from .folder_access import ago
 from .i18n import T
 
-DEFAULTS = dict(on=False, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], shown=[],
+DEFAULTS = dict(on=False, apps=dict(claude=True, gpt=False), hidden=[], shown=[],
                 new_rooms=True, hide_codes=True, show_groups=True, open_closed=False)
 ROOM_LISTS = ('hidden', 'shown')   # room names: never in /kakao/status, which any AI with the token may ask
 LOG = paths.DATA / 'kakao-access.jsonl'
@@ -125,7 +125,7 @@ def settings():
 
 
 def save(changes):
-    """changes: any of on, apps {claude, gpt, illuminati}, hidden / shown [room names], new_rooms,
+    """changes: any of on, apps {claude, gpt}, hidden / shown [room names], new_rooms,
     hide_codes, show_groups, open_closed."""
     if not isinstance(changes, dict):
         raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))

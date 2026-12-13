@@ -8,7 +8,7 @@
 
 1. Get `AI-Face-2.2.0-source.zip` from the [latest GitHub release](https://github.com/jason401/ai-face/releases/latest).
 2. On macOS 13 or later, install Xcode Command Line Tools with `xcode-select --install` if needed. Extract the ZIP, then double-click **Install AI Face.command**. The installer downloads the tagged source, builds AI Face and signs it locally on your Mac. See the [installation guide](docs/INSTALL_RELEASE.md) for macOS prompts and upgrading from 2.1.0.
-3. Open the menu bar face and choose **Settings → AI** to connect Claude desktop, Claude Code, Codex or, if installed, AI Illuminati. Restart the relevant app or session as described in the [user guide](docs/USER_GUIDE.md#ai-connections).
+3. Open the menu bar face and choose **Settings → AI** to connect Claude desktop, Claude Code or Codex; any other local MCP app connects with **Connect another app…**. Restart the relevant app or session as described in the [user guide](docs/USER_GUIDE.md#ai-connections).
 
 The GitHub download is the starting point. Once installed, choose **Settings → General → Updates** to check for and install a newer build on the **Stable** channel. **Beta (main, for testing)** follows development. This README describes the main branch and marks features that currently require Beta.
 

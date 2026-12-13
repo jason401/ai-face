@@ -273,7 +273,7 @@ final class StatusController: NSObject, FacePanelActions {
         switch owner {
         case "claude": return L("Chosen by Claude")
         case "gpt": return L("Chosen by GPT")
-        case "illuminati": return L("Chosen by AI Illuminati")
+        case "other": return L("Chosen by another app")
         default: return L("Chosen by you")
         }
     }

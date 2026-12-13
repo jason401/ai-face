@@ -99,7 +99,7 @@ class MessagesEndToEndTests(unittest.TestCase):
         self.set_contacts('not_determined')
         self.db.chmod(0o644)
         self.post({'action': 'messages_settings', 'changes': {
-            'on': True, 'apps': {'claude': True, 'gpt': False, 'illuminati': False}, 'hidden': []}})
+            'on': True, 'apps': {'claude': True, 'gpt': False}, 'hidden': []}})
 
     def http(self, path, data=None):
         req = urllib.request.Request(self.base + path, method='GET' if data is None else 'POST',

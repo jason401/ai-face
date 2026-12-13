@@ -1,5 +1,5 @@
-"""Connect AI apps to the AI Face MCP server ("ai-face"): Claude desktop, Codex, Claude Code
-and AI Illuminati.
+"""Connect AI apps to the AI Face MCP server ("ai-face"): Claude desktop, Codex and Claude Code;
+any other MCP app through "Connect another app…" (an entry the user pastes into it).
 
 The MCP server is one small file (core/ai_face_mcp.py) that only forwards requests to the
 running app. It is copied to ~/Library/Application Support/AI Face, because macOS does not
@@ -60,18 +60,6 @@ def codex_config():
     return Path.home() / '.codex' / 'config.toml'
 
 
-def illuminati_data():
-    return Path.home() / 'Library' / 'Application Support' / 'AI Illuminati'
-
-
-def illuminati_config():
-    return illuminati_data() / 'mcp.json'
-
-
-def illuminati_available():
-    return Path('/Applications/AI Illuminati.app').is_dir() or illuminati_data().is_dir()
-
-
 def _backup(path):
     if path.exists():
         backup = path.with_name(path.name + time.strftime('.backup-%Y%m%d-%H%M%S'))
@@ -116,7 +104,7 @@ def _write(path, text, private=False):
 
 def key_files():
     """The apps' settings files AI Face writes a connection key into."""
-    return (claude_config(), codex_config(), illuminati_config())
+    return (claude_config(), codex_config())
 
 
 def protect_key_files():
@@ -250,70 +238,6 @@ def claude_remove():
         for n in names:
             del servers[n]
         _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
-
-
-# ---------------------------------------------------------------------------
-# AI Illuminati: JSON like Claude desktop, in its own data folder (docs in AI Illuminati's
-# docs/AI_FACE.md). It only reads the file (every 30 s) and treats ai-face as any MCP server: a new
-# entry, or one whose command changed, stays off until the user turns it on in its Settings → MCP.
-# ---------------------------------------------------------------------------
-def _illuminati_entry(key):
-    # Earlier AI Illuminati launchers passed args but not env, so the key is an argument too. Dropping
-    # it waits until AI Illuminati leaves secret arguments out of the command it approves (else the
-    # changed arguments turn ai-face off and forget its tool rules).
-    return {'command': PYTHON, 'args': [str(server_path()), '--key', key],
-            'env': {'AIFACE_AGENT': 'illuminati', 'AIFACE_KEY': key}}
-
-
-def _illuminati_load():
-    path = illuminati_config()
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text() or '{}')
-    except ValueError:
-        raise ValueError(T(f'AI Illuminati 설정 파일 형식이 올바르지 않아 고치지 않았습니다: {path}',
-                           f'The AI Illuminati settings file is not valid JSON, so it was left alone: {path}'))
-    if not isinstance(data, dict) or not isinstance(data.get('mcpServers', {}), dict):
-        raise ValueError(T(f'AI Illuminati 설정 파일 형식이 올바르지 않습니다: {path}',
-                           f'The AI Illuminati settings file has an unexpected format: {path}'))
-    return data
-
-
-def illuminati_status():
-    """'on', 'other' (an entry pointing somewhere else), 'off' or 'error'."""
-    try:
-        entry = (_illuminati_load().get('mcpServers') or {}).get(NAME)
-    except (OSError, ValueError, AttributeError):
-        return 'error'
-    if not isinstance(entry, dict):
-        return 'off'
-    args = entry.get('args') or []
-    env = entry.get('env') if isinstance(entry.get('env'), dict) else {}
-    # the same choice as the server file: env AIFACE_KEY (trimmed), else the --key argument
-    key = str(env.get('AIFACE_KEY') or '').strip() or (args[2] if len(args) == 3 and args[1] == '--key' else None)
-    return 'on' if args and args[0] == str(server_path()) and _key_ok('illuminati', key) else 'other'
-
-
-def illuminati_install(key):
-    data = _illuminati_load()
-    data.setdefault('mcpServers', {})[NAME] = _illuminati_entry(key)   # other entries are kept
-    _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
-    return False   # its tool rules live inside AI Illuminati
-
-
-def illuminati_remove():
-    data = _illuminati_load()
-    servers = data.get('mcpServers') or {}
-    if NAME not in servers:
-        return
-    del servers[NAME]
-    if not servers:
-        data.pop('mcpServers', None)
-    if data:
-        _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
-    else:
-        illuminati_config().unlink(missing_ok=True)   # nothing else was in it
 
 
 # ---------------------------------------------------------------------------
@@ -655,14 +579,12 @@ def hooks_remove():
 TARGETS = {'claude': (claude_status, claude_install, claude_remove),
            'codex': (codex_status, codex_install, codex_remove),
            'claude_code': (claude_code_status, claude_code_install, claude_code_remove),
-           'illuminati': (illuminati_status, illuminati_install, illuminati_remove),
            'claude_code_awake': (hooks_status, hooks_install, hooks_remove)}
 
 
 def status():
     return dict(claude=claude_status(), codex=codex_status(), codex_available=codex_available(),
                 claude_code=claude_code_status(), claude_code_available=claude_code_cli() is not None,
-                illuminati=illuminati_status(), illuminati_available=illuminati_available(),
                 claude_code_awake=hooks_status(), server=str(server_path()), helper=str(helper_path()),
                 python=PYTHON)
 
@@ -742,6 +664,7 @@ def refresh():
     were connected by an older version (other name or path) to the current registration."""
     install_helper()
     protect_key_files()
+    connections.adopt()   # connections for apps without their own button now are "other app" ones
     connected = [t for t, (st, _, _) in TARGETS.items() if st() in ('on', 'other')]
     if connected or server_path().exists():
         install_server()

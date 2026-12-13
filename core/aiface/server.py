@@ -811,11 +811,7 @@ def main():
                         device.set_light(data.get('light'))
                     elif action == 'mcp_install':
                         integrations.install(data.get('target'))
-                        if data.get('target') == 'illuminati':   # a new or changed server starts off there
-                            device.message = T('연결했습니다. AI Illuminati 설정 → MCP에서 AI Face가 꺼져 있으면 켜 주세요.',
-                                               'Connected. If AI Face is off in AI Illuminati Settings → MCP, turn it on.')
-                        else:
-                            device.message = T('연결했습니다. 그 앱을 완전히 종료(Cmd+Q)한 뒤 다시 실행하세요.', 'Connected. Quit that app completely (Cmd+Q) and open it again.')
+                        device.message = T('연결했습니다. 그 앱을 완전히 종료(Cmd+Q)한 뒤 다시 실행하세요.', 'Connected. Quit that app completely (Cmd+Q) and open it again.')
                     elif action == 'mcp_other':   # "Connect another app…": the entry is copied by the app
                         self.reply(200, integrations.connect_other(str(data.get('name') or '')[:60]))
                         return
@@ -829,10 +825,7 @@ def main():
                         integrations.remove(data.get('target'))
                         if gone:
                             awake.release('mcp:' + gone['id'])
-                        if data.get('target') == 'illuminati':
-                            device.message = T('연결을 해제했습니다. 30초 안에 AI Illuminati에 적용됩니다.', 'Disconnected. AI Illuminati picks it up within 30 seconds.')
-                        else:
-                            device.message = T('연결을 해제했습니다. 그 앱을 다시 실행하면 반영됩니다.', 'Disconnected. It takes effect when that app restarts.')
+                        device.message = T('연결을 해제했습니다. 그 앱을 다시 실행하면 반영됩니다.', 'Disconnected. It takes effect when that app restarts.')
                     elif action == 'quit':
                         device.close()
                         device.message = T('종료되었습니다.', 'Stopped.')

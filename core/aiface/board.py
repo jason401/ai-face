@@ -34,7 +34,7 @@ class Device:
         self.port = ''
         self.mode = ''
         self.emotion = ''
-        self.owner = ''  # user / claude / gpt / illuminati: who chose the current face
+        self.owner = ''  # user / claude / gpt / other: who chose the current face
         self.owner_colors = 3   # owner ring colors the board knows (OWNERS reply), set in prepare()
         self.photos = []  # photo ids stored on the board
         self.current_photo = -1
@@ -231,7 +231,7 @@ class Device:
         try:
             self.owner_colors = int(self.exchange('OWNERS', 'OK OWNERS:').split(':')[1])
         except ValueError:
-            self.owner_colors = 3   # older firmware: no AI Illuminati gold (it shows white)
+            self.owner_colors = 3   # older firmware: no 4th ring color (other apps show white)
         self.weather_supported = None
         self.set_weather(self.weather_scene)
         for mood in face_modes.idle_moods():
