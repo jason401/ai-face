@@ -188,6 +188,16 @@ import SwiftUI
                             KakaoRoom(name: "Ad channel", group: false, shown: false)]
         store.kakaoHidden = ["Ad channel"]
         store.kakaoLast = "Read by Claude · 1 min ago"
+        // Connected apps: one used a while ago, one waiting for its restart, one keeping old limits.
+        store.claude = "on"; store.codex = "on"; store.codexAvailable = true; store.claudeCodeAvailable = true
+        store.illuminati = "on"; store.illuminatiAvailable = true; store.calWrite = true
+        let wallNow = Date().timeIntervalSince1970
+        store.connections = [
+            AIConnection(id: "k1", app: "claude", name: "Claude desktop", used: wallNow - 120, limits: [], limitsKept: false),
+            AIConnection(id: "k2", app: "codex", name: "Codex", used: 0, limits: ["mail"], limitsKept: false),
+            AIConnection(id: "k3", app: "illuminati", name: "AI Illuminati", used: wallNow - 7200,
+                         limits: ["calendar", "mail", "messages"], limitsKept: true),
+            AIConnection(id: "k4", app: "other", name: "Cursor", used: wallNow - 86400, limits: [], limitsKept: false)]
         let forwardStore = SettingsStore()
         forwardStore.kakaoState = "forwarded"; forwardStore.kakaoPeer = "Mac mini"; forwardStore.kakaoPeerConnected = true
         forwardStore.kakaoPeerAIs = ["claude"]
@@ -222,6 +232,7 @@ import SwiftUI
             ("2detail-calendar", { aiDetail(.calendar) }),
             ("2detail-mail", { aiDetail(.mail) }),
             ("2detail-messages", { aiDetail(.messages) }),
+            ("2detail-whatsapp", { aiDetail(.whatsApp) }),
             ("2detail-kakao", { aiDetail(.kakaoTalk) }),
             ("2detail-kakao-forwarded", { forwardStore.activeAIDetail = .kakaoTalk; return AnyView(AIDetailWindowView(store: forwardStore)) }),
             ("2detail-kakao-missing", { offKakaoStore.activeAIDetail = .kakaoTalk; return AnyView(AIDetailWindowView(store: offKakaoStore)) }),

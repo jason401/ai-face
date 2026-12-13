@@ -29,7 +29,7 @@ def build_cli(root, *, whatsapp=False):
 
     def run(args, **kwargs):
         if args[:2] == ['xcrun', 'swiftc']:
-            args = [*args, sources / 'SQLiteCopy.swift']
+            args = list(args)   # verify.py already builds SQLiteCopy.swift with Messages.swift
             if whatsapp:
                 main = root / 'main.swift'
                 dispatch = (

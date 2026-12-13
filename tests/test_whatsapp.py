@@ -43,7 +43,8 @@ class WhatsAppTests(unittest.TestCase):
         self.snapshots.mkdir()
         self.env = dict(AIFACE_WHATSAPP_DIR=str(self.source), TMPDIR=str(self.snapshots),
                         AIFACE_WHATSAPP_RUNNING='0', AIFACE_WHATSAPP_INSTALLED='1')
-        for patcher in (patch.object(whatsapp, 'SETTINGS', self.root / 'whatsapp-settings.json'),
+        whatsapp.settings_store.save_settings(whatsapp={})   # the 'whatsapp' section of settings.json
+        for patcher in (
                         patch.object(whatsapp, 'LOG', self.root / 'access.jsonl'),
                         patch.object(whatsapp.paths, 'app_executable', return_value=self.binary),
                         patch.dict(os.environ, self.env)):

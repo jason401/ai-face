@@ -596,13 +596,15 @@ def load_settings():
     if isinstance(data.get('language'),str):
         out['language']=data['language']   # written by the app's server for the MCP server
     if isinstance(data.get('calendar'),dict):
-        out['calendar']=data['calendar']   # which AIs may read the calendar (calendar_access.py)
+        out['calendar']=data['calendar']   # calendar AI access and choices (calendar_access.py)
     if isinstance(data.get('mail'),dict):
-        out['mail']=data['mail']   # which AIs may read mail (mail_access.py)
+        out['mail']=data['mail']   # mail AI access and choices (mail_access.py)
     if isinstance(data.get('messages'),dict):
-        out['messages']=data['messages']   # which AIs may read the Messages history (messages_access.py)
+        out['messages']=data['messages']   # Messages AI access and choices (messages_access.py)
     if isinstance(data.get('kakao'),dict):
-        out['kakao']=data['kakao']   # which AIs may read KakaoTalk (kakao_access.py)
+        out['kakao']=data['kakao']   # KakaoTalk AI access and choices (kakao_access.py)
+    if isinstance(data.get('whatsapp'),dict):
+        out['whatsapp']=data['whatsapp']   # WhatsApp AI access and its choices (whatsapp_access.py)
     if isinstance(data.get('mirror'),dict):
         out['mirror']=data['mirror']   # this Mac's mirroring role, never synced (mirror_access.py)
     if isinstance(data.get('folders'),dict):

@@ -145,11 +145,10 @@ class ServerTests(unittest.TestCase):
             code, body = req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'claude'}, key=key)
             self.assertEqual(code, 403)                                         # disconnected
             self.assertEqual(req('/folders/list', key=key)[0], 403)
-            self.assertEqual(req('/whatsapp/chats', key=other_key)[0], 403)      # WhatsApp is off by default
             # Cursor has not used its key: the old path is still open, with the old per-AI limits.
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'gpt'})[0], 200)
             self.assertEqual(req('/mail/messages?agent=gpt')[0], 403)
-            req('/api', {'action': 'emotion', 'id': 'happy'}, key=other_key)
+            self.assertEqual(req('/whatsapp/chats', key=other_key)[0], 403)      # WhatsApp is off by default
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'gpt'})[0], 403)
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy'})[0], 200)   # the app's own buttons
 

@@ -68,7 +68,7 @@ def build_cli(root):
     build = subprocess.run([
         "xcrun", "swiftc", "-swift-version", "5", "-D", "AIFACE_TESTS",
         "-import-objc-header", ROOT / "app/macos/MessagesArchive.h", bridge,
-        "-o", binary, ROOT / "app/macos/Messages.swift", main,
+        "-o", binary, ROOT / "app/macos/Messages.swift", ROOT / "app/macos/SQLiteCopy.swift", main,
     ], capture_output=True, text=True, timeout=120)
     if build.returncode:
         raise RuntimeError(build.stderr)
