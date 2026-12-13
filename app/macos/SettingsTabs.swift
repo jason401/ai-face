@@ -517,7 +517,7 @@ struct AITab: View {
                 Divider()
                 SettingsRow(title: L("Other app")) {
                     SettingsAction(title: L("Connect another app…")) { store.connectOther() }.fixedSize()
-                        .help(L("Copies MCP settings with a new key for an app that is not listed. Paste them into that app's MCP settings; Disconnect here stops it."))
+                        .help(L("For an app that is not listed: makes a key just for it and shows what to paste into its MCP settings. Disconnect here stops it."))
                 }
                 SettingsNote(text: store.aiNotice.isEmpty ? L("Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request.") : store.aiNotice, lines: 3)
                     .help(L("Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, other apps sky blue, your own picks white."))

@@ -1554,21 +1554,74 @@ final class SettingsStore: NSObject, ObservableObject {
         API.shared.call("mcp_forget", ["id": c.id]) { [weak self] _, _ in self?.refreshAI() }
     }
 
-    /// "Connect another app…": a new key, and the MCP entry with it copied for that app's settings.
+    /// "Connect another app…": asks for the app's name, makes a new key and shows how to paste the
+    /// MCP entry with it into that app (the JSON is copied; the same values as separate fields too).
     func connectOther() {
-        API.shared.call("mcp_other", ["name": L("Other app")]) { [weak self] ok, reply in
+        let (ask, field) = Self.otherAppNameAlert()
+        NSApp.activate(ignoringOtherApps: true)
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        let typed = field.stringValue.trimmingCharacters(in: .whitespaces)
+        let name = typed.isEmpty ? L("Other app") : typed
+        API.shared.call("mcp_other", ["name": name]) { [weak self] ok, reply in
             guard let self = self else { return }
-            if ok, let entry = reply["entry"],
-               let data = try? JSONSerialization.data(withJSONObject: entry, options: [.prettyPrinted, .sortedKeys]),
-               let text = String(data: data, encoding: .utf8) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                self.aiNotice = L("Copied the MCP settings with a new key. Paste them into that app's MCP settings.")
-            } else {
-                self.aiNotice = (reply["message"] as? String) ?? ""
-            }
             self.refreshAI()
+            guard ok, let entry = reply["entry"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: entry, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+                  let json = String(data: data, encoding: .utf8) else {
+                self.aiNotice = (reply["message"] as? String) ?? ""
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(json, forType: .string)
+            self.aiNotice = L("Copied the MCP settings with a new key. Paste them into that app's MCP settings.")
+            NSApp.activate(ignoringOtherApps: true)
+            if Self.otherAppStepsAlert(name, entry: entry, json: json).runModal() == .alertSecondButtonReturn {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(json, forType: .string)
+            }
         }
+    }
+
+    /// First step of "Connect another app…": what it is for, and the app's name (shown in Connected apps).
+    static func otherAppNameAlert() -> (NSAlert, NSTextField) {
+        let alert = NSAlert()
+        alert.messageText = L("Connect another app")
+        alert.informativeText = L("For any app that can add a local (stdio) MCP server, like Cursor or LM Studio. AI Face makes a key just for that app and shows what to paste into its MCP settings.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = L("App name, e.g. Cursor")
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Make key"))
+        alert.addButton(withTitle: L("Cancel"))
+        alert.window.initialFirstResponder = field
+        return (alert, field)
+    }
+
+    /// Second step: the copied JSON, the same values as separate fields, and what to do next.
+    static func otherAppStepsAlert(_ name: String, entry: [String: Any], json: String) -> NSAlert {
+        let server = ((entry["mcpServers"] as? [String: Any])?.values.first as? [String: Any]) ?? [:]
+        let command = (server["command"] as? String) ?? ""
+        let args = ((server["args"] as? [String]) ?? []).joined(separator: " ")
+        let key = ((server["env"] as? [String: String]) ?? [:])["AIFACE_KEY"] ?? ""
+        let fields = [L("Name") + ":  ai-face", L("Type") + ":  stdio", L("Command") + ":  " + command,
+                      L("Arguments") + ":  " + args, L("Environment variable") + ":  AIFACE_KEY = " + key]
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 230))
+        view.string = L("Copied. If the app has an mcp.json file, add this:") + "\n\n" + json + "\n\n"
+            + L("If the app has fields instead, enter:") + "\n\n" + fields.joined(separator: "\n")
+        view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        view.isEditable = false
+        view.textContainerInset = NSSize(width: 6, height: 6)
+        let scroll = NSScrollView(frame: view.frame)
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+
+        let alert = NSAlert()
+        alert.messageText = String(format: L("Paste into %@’s MCP settings"), name)
+        alert.informativeText = L("1. Open that app's MCP settings and paste (⌘V). If it already has mcpServers, add only the \"ai-face\" part inside it.\n2. Quit the app (⌘Q) and open it again.\n3. Here the row shows when it first used the key. Keep the key private; Disconnect stops it, then connect again for a new one.")
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: L("Done"))
+        alert.addButton(withTitle: L("Copy JSON again"))
+        return alert
     }
 
     func setAI(_ target: String, on: Bool) {
