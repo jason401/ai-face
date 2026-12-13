@@ -818,7 +818,7 @@ private func perAICheckboxes(_ store: SettingsStore, _ claude: Bool, _ gpt: Bool
     }.toggleStyle(.checkbox)
 }
 
-private func accessStatusRow(_ text: String, ok: Bool, busy: Bool = false, button: String?,
+func accessStatusRow(_ text: String, ok: Bool, busy: Bool = false, button: String?,
                              title: String = L("Access"), _ action: @escaping () -> Void) -> some View {
     SettingsRow(title: title) {
         SettingsStatus(text: text, ok: ok)
