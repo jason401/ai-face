@@ -1,1 +1,8 @@
 /* AI Face: English is the language of the code, so nothing to translate here. */
+
+/* WhatsApp */
+"WhatsApp is not installed." = "WhatsApp is not installed.";
+"Open WhatsApp and link your account." = "Open WhatsApp and link your account.";
+"WhatsApp is closed. Recent messages may be missing." = "WhatsApp is closed. Recent messages may be missing.";
+"The WhatsApp history format changed. Check for an AI Face update." = "The WhatsApp history format changed. Check for an AI Face update.";
+"Could not load WhatsApp chats." = "Could not load WhatsApp chats.";

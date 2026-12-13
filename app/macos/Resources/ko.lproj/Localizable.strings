@@ -729,3 +729,10 @@
 "Turn all on" = "모두 켜기";
 "Turn all off" = "모두 끄기";
 "Group chats are off above, so they stay as they are." = "위에서 그룹 대화를 꺼 둬서 그룹방은 그대로 둬요.";
+
+/* WhatsApp */
+"WhatsApp is not installed." = "WhatsApp이 설치되어 있지 않습니다.";
+"Open WhatsApp and link your account." = "WhatsApp을 열고 계정을 연결하세요.";
+"WhatsApp is closed. Recent messages may be missing." = "WhatsApp이 닫혀 있습니다. 최근 메시지가 누락될 수 있습니다.";
+"The WhatsApp history format changed. Check for an AI Face update." = "WhatsApp 기록 형식이 바뀌었습니다. AI Face 업데이트를 확인해 주세요.";
+"Could not load WhatsApp chats." = "WhatsApp 대화 목록을 불러오지 못했습니다.";

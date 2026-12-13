@@ -205,6 +205,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--mail") {
 if let i = CommandLine.arguments.firstIndex(of: "--messages") {
     exit(MessagesCLI.run(Array(CommandLine.arguments[(i + 1)...])))
 }
+if let i = CommandLine.arguments.firstIndex(of: "--whatsapp") {
+    exit(WhatsAppCLI.run(Array(CommandLine.arguments[(i + 1)...])))
+}
 // `AIFace --kakao status|chats|read|search`: read KakaoTalk through accessibility and exit (Kakao.swift).
 if let i = CommandLine.arguments.firstIndex(of: "--kakao") {
     exit(KakaoCLI.run(Array(CommandLine.arguments[(i + 1)...])))

@@ -20,7 +20,7 @@ import isolate  # noqa: E402,F401
 sys.path.insert(0, str(ROOT))
 from tools.tests.messages_check.make_fixture import (APPLE_EPOCH, EMAIL, OTHER_PHONE, PHONE,  # noqa: E402
                                                     make_fixture)
-from tools.tests.messages_check.verify import build_cli  # noqa: E402
+from test_messages import build_cli  # noqa: E402
 
 NEW_TEXT = '방금 도착한 WAL 문자 7d3f'     # written while the server runs, kept only in the WAL
 QUERY = 'WAL 문자'

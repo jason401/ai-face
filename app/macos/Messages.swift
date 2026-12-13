@@ -4,20 +4,7 @@ import Foundation
 import SQLite3
 
 enum MessagesAccess {
-    private struct SQLiteFailure: Error {
-        let code: Int32
-
-        var primaryCode: Int32 { code & 0xff }
-    }
-
-    private enum CopyFailure: Error {
-        case changed
-        case notRegular
-    }
-
-    private enum SourceFailure: Error {
-        case missing
-    }
+    private typealias SQLiteFailure = SQLiteCopy.SQLiteFailure
 
     private static var database: URL? {
         #if AIFACE_TESTS
@@ -31,196 +18,25 @@ enum MessagesAccess {
         #endif
     }
 
-    private static func withConnection<T>(
-        to database: URL, copied: Bool, _ read: (OpaquePointer?) throws -> T
-    ) throws -> T {
-        // The private copy opens read-write: a WAL database whose -wal is gone (Messages closed it
-        // cleanly) cannot be opened read-only. query_only still refuses every write.
-        let uri = database.absoluteString + (copied ? "" : "?mode=ro&readonly_shm=1")
-        let flags = (copied ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY) | SQLITE_OPEN_URI
-        var db: OpaquePointer?
-        let opened = sqlite3_open_v2(uri, &db, flags, nil)
-        defer { sqlite3_close(db) }
-        guard opened == SQLITE_OK else { throw SQLiteFailure(code: opened) }
-
-        let timeout = sqlite3_busy_timeout(db, 2_000)
-        guard timeout == SQLITE_OK else { throw SQLiteFailure(code: timeout) }
-        let queryOnly = sqlite3_exec(db, "PRAGMA query_only=1", nil, nil, nil)
-        guard queryOnly == SQLITE_OK else { throw SQLiteFailure(code: sqlite3_extended_errcode(db)) }
-
-        return try read(db)
-    }
-
-    private static func stamp(_ url: URL) throws -> [Int64]? {
-        var info = stat()
-        if lstat(url.path, &info) != 0 {
-            let code = errno
-            if code == ENOENT || code == ENOTDIR { return nil }
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-        }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw CopyFailure.notRegular }
-        return [Int64(info.st_dev), Int64(bitPattern: info.st_ino), info.st_size,
-                Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec),
-                Int64(info.st_ctimespec.tv_sec), Int64(info.st_ctimespec.tv_nsec)]
-    }
-
-    private static func withCopy<T>(
-        of database: URL, _ read: (OpaquePointer?) throws -> T
-    ) throws -> T {
-        // SQLite rebuilds the transient -shm index from the WAL in the private directory.
-        // Discard the copy if the live DB or WAL changes during a reset or checkpoint.
-        let files = [database, URL(fileURLWithPath: database.path + "-wal")]
-        let before = try files.map(stamp)
-        guard before[0] != nil else { throw CopyFailure.changed }
-
-        let fm = FileManager.default
-        let template = temporaryFolder.appendingPathComponent("\(copyPrefix)\(getpid()).XXXXXX")
-        var path = template.path.utf8CString
-        let folder = try path.withUnsafeMutableBufferPointer { buffer -> URL in
-            guard let created = mkdtemp(buffer.baseAddress!) else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            return URL(fileURLWithPath: String(cString: created), isDirectory: true)
-        }
-        // The copy is outside the folder macOS protects, and SQLite refuses to read a file removed
-        // while open (SQLITE_IOERR_VNODE). So it goes when the read ends, also when the app server
-        // stops a read that takes too long (SIGTERM first), and a reader killed outright leaves a
-        // folder the next run removes.
-        let stop = removingOnSignal(folder)
-        defer {
-            try? fm.removeItem(at: folder)
-            stop()
-        }
-
-        // An APFS clone takes no time and no space whatever the size of the history; copyfile
-        // falls back to copying the bytes where cloning is not possible.
-        let flags = copyfile_flags_t(COPYFILE_CLONE | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
-        for (source, metadata) in zip(files, before) where metadata != nil {
-            let destination = folder.appendingPathComponent(source.lastPathComponent)
-            if copyfile(source.path, destination.path, nil, flags) != 0 {
-                let code = errno
-                if code == ENOENT || code == ENOTDIR { throw CopyFailure.changed }
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-            }
-            guard try stamp(destination) != nil, chmod(destination.path, 0o600) == 0 else {
-                throw CopyFailure.changed
-            }
-        }
-        guard try files.map(stamp) == before else { throw CopyFailure.changed }
-        #if AIFACE_TESTS
-        if ProcessInfo.processInfo.environment["AIFACE_MESSAGES_HOLD_COPY"] == "1" {
-            FileHandle.standardError.write(Data("copied\n".utf8))
-            Thread.sleep(forTimeInterval: 30)
-        }
-        #endif
-        return try withConnection(to: folder.appendingPathComponent(database.lastPathComponent),
-                                  copied: true, read)
-    }
-
-    /// Until the returned function is called, SIGTERM, SIGINT and SIGHUP remove folder and exit.
-    private static func removingOnSignal(_ folder: URL) -> () -> Void {
-        let sources = [SIGTERM, SIGINT, SIGHUP].map { number -> DispatchSourceSignal in
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler {
-                try? FileManager.default.removeItem(at: folder)
-                _exit(128 + number)
-            }
-            source.resume()
-            return source
-        }
-        return {
-            for (number, source) in zip([SIGTERM, SIGINT, SIGHUP], sources) {
-                source.cancel()
-                signal(number, SIG_DFL)
-            }
-        }
-    }
-
-    private static let copyPrefix = "aiface-messages."
-
-    private static var temporaryFolder: URL {
-        #if AIFACE_TESTS
-        // Foundation ignores TMPDIR; the tests keep their copies in a folder they watch.
-        if let path = ProcessInfo.processInfo.environment["TMPDIR"], !path.isEmpty {
-            return URL(fileURLWithPath: path, isDirectory: true)
-        }
-        #endif
-        return FileManager.default.temporaryDirectory
-    }
-
-    /// Copy folders left by a reader that was killed outright. A folder is named after the process
-    /// reading it, so the folder of a live one is kept.
-    private static func removeLeftoverCopies() {
-        let fm = FileManager.default
-        let temporary = temporaryFolder
-        guard let names = try? fm.contentsOfDirectory(atPath: temporary.path) else { return }
-        for name in names where name.hasPrefix(copyPrefix) {
-            let parts = name.dropFirst(copyPrefix.count).split(separator: ".")
-            if parts.count == 2, let pid = pid_t(parts[0]),
-               pid == getpid() || kill(pid, 0) == 0 || errno == EPERM { continue }
-            try? fm.removeItem(at: temporary.appendingPathComponent(name))
-        }
-    }
-
     private static func readDatabase<T>(_ read: (OpaquePointer?) throws -> T) throws -> (T, String) {
         guard let source = database else { throw SQLiteFailure(code: SQLITE_ERROR) }
-        removeLeftoverCopies()
-        guard try stamp(source) != nil else { throw SourceFailure.missing }
+        let prefix = "aiface-messages."
+        SQLiteCopy.removeLeftoverCopies(prefix: prefix)
+        guard try SQLiteCopy.stamp(source) != nil else { throw SQLiteCopy.SourceFailure.missing }
         do {
-            return (try withConnection(to: source, copied: false, read), "direct")
+            return (try SQLiteCopy.withConnection(to: source, mode: .direct, read), "direct")
         } catch let failure as SQLiteFailure
             where [SQLITE_READONLY, SQLITE_CANTOPEN, SQLITE_IOERR].contains(failure.primaryCode) {
-            return (try withCopy(of: source, read), "copy")
-        }
-    }
-
-    private static func withStatement<T>(
-        _ db: OpaquePointer?, _ sql: String, _ read: (OpaquePointer?) throws -> T
-    ) throws -> T {
-        var statement: OpaquePointer?
-        let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
-        defer { sqlite3_finalize(statement) }
-        try check(prepared)
-        return try read(statement)
-    }
-
-    private static func check(_ code: Int32) throws {
-        guard code == SQLITE_OK else { throw SQLiteFailure(code: code) }
-    }
-
-    private static func nextRow(_ statement: OpaquePointer?) throws -> Bool {
-        let code = sqlite3_step(statement)
-        switch code {
-        case SQLITE_ROW: return true
-        case SQLITE_DONE: return false
-        default: throw SQLiteFailure(code: code)
-        }
-    }
-
-    private static func text(_ statement: OpaquePointer?, _ column: Int32) -> String {
-        guard let bytes = sqlite3_column_text(statement, column) else { return "" }
-        let length = Int(sqlite3_column_bytes(statement, column))
-        return String(decoding: UnsafeBufferPointer(start: bytes, count: length), as: UTF8.self)
-    }
-
-    private static func errorName(_ error: Error) -> String {
-        switch error {
-        case SourceFailure.missing: return "missing"
-        case CopyFailure.changed: return "db_busy"
-        case CopyFailure.notRegular: return "no_access"
-        case let failure as SQLiteFailure:
-            switch failure.primaryCode {
-            case SQLITE_PERM, SQLITE_AUTH, SQLITE_CANTOPEN, SQLITE_READONLY: return "no_access"
-            case SQLITE_BUSY, SQLITE_LOCKED: return "db_busy"
-            default: return "db_error"
+            return try SQLiteCopy.withSnapshots([source], prefix: prefix) { copies in
+                #if AIFACE_TESTS
+                if ProcessInfo.processInfo.environment["AIFACE_MESSAGES_HOLD_COPY"] == "1" {
+                    FileHandle.standardError.write(Data("copied\n".utf8))
+                    Thread.sleep(forTimeInterval: 30)
+                }
+                #endif
+                // SQLite may need to initialize a private WAL and SHM after a clean source close.
+                return (try SQLiteCopy.withConnection(to: copies[0], mode: .writableCopy, read), "copy")
             }
-        default:
-            let failure = error as NSError
-            if failure.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(failure.code) {
-                return "no_access"
-            }
-            return "db_error"
         }
     }
 
@@ -308,13 +124,13 @@ enum MessagesAccess {
 
         do {
             let (_, opened) = try readDatabase { db in
-                try withStatement(db, "SELECT 1 FROM message LIMIT 1") { statement in
-                    _ = try nextRow(statement)
+                try SQLiteCopy.withStatement(db, "SELECT 1 FROM message LIMIT 1") { statement in
+                    _ = try SQLiteCopy.nextRow(statement)
                 }
             }
             return result("allowed", opened: opened)
         } catch {
-            switch errorName(error) {
+            switch SQLiteCopy.errorName(error) {
             case "missing": return result("missing")
             case "no_access": return result("denied")
             case let name: return ["error": name, "contacts": contacts]
@@ -422,10 +238,10 @@ enum MessagesAccess {
     }
 
     static func people(in db: OpaquePointer?) throws -> People {
-        let handles: [(Int64, String)] = try withStatement(db, "SELECT ROWID, id FROM handle ORDER BY ROWID") { statement in
+        let handles: [(Int64, String)] = try SQLiteCopy.withStatement(db, "SELECT ROWID, id FROM handle ORDER BY ROWID") { statement in
             var handles: [(Int64, String)] = []
-            while try nextRow(statement) {
-                handles.append((sqlite3_column_int64(statement, 0), text(statement, 1)))
+            while try SQLiteCopy.nextRow(statement) {
+                handles.append((sqlite3_column_int64(statement, 0), SQLiteCopy.text(statement, 1)))
             }
             return handles
         }
@@ -491,10 +307,10 @@ enum MessagesAccess {
     }
 
     private static func columns(_ db: OpaquePointer?, table: String) throws -> Set<String> {
-        try withStatement(db, "PRAGMA table_info(\(table))") { statement in
+        try SQLiteCopy.withStatement(db, "PRAGMA table_info(\(table))") { statement in
             var result = Set<String>()
-            while try nextRow(statement) {
-                result.insert(text(statement, 1).lowercased())
+            while try SQLiteCopy.nextRow(statement) {
+                result.insert(SQLiteCopy.text(statement, 1).lowercased())
             }
             return result
         }
@@ -626,12 +442,12 @@ enum MessagesAccess {
     }
 
     private static func attachments(_ db: OpaquePointer?, query: String, message: Int64) throws -> [String] {
-        try withStatement(db, query) { statement in
-            try check(sqlite3_bind_int64(statement, 1, message))
+        try SQLiteCopy.withStatement(db, query) { statement in
+            try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, message))
             var result: [String] = []
-            while try nextRow(statement) {
-                let name = text(statement, 0).split(whereSeparator: { $0 == "/" || $0 == "\\" }).last
-                let mime = text(statement, 1)
+            while try SQLiteCopy.nextRow(statement) {
+                let name = SQLiteCopy.text(statement, 0).split(whereSeparator: { $0 == "/" || $0 == "\\" }).last
+                let mime = SQLiteCopy.text(statement, 1)
                 let validMIME = mime.range(of: #"\A[\w.+-]+/[\w.+-]+\z"#, options: .regularExpression) != nil
                 result.append("[attachment: \(name.map(String.init) ?? "unknown") (\(validMIME ? mime : "unknown")), not opened]")
             }
@@ -661,13 +477,13 @@ enum MessagesAccess {
         }
         let metadata = try attachments()
         let lines = body.isEmpty ? metadata : [body] + metadata
-        let sanitized = redacted(lines.joined(separator: "\n"), guid: guid, messageGUID: text(statement, start + 6))
+        let sanitized = redacted(lines.joined(separator: "\n"), guid: guid, messageGUID: SQLiteCopy.text(statement, start + 6))
         return MessageContent(text: String(sanitized.prefix(maxLength)), undecoded: decoded.undecoded)
     }
 
     // The stored body before markers, attachment lines and redaction.
     private static func body(_ statement: OpaquePointer?, at start: Int32) -> MessageContent {
-        var body = text(statement, start)
+        var body = SQLiteCopy.text(statement, start)
         var undecoded = false
         if body.isEmpty, sqlite3_column_type(statement, start + 1) != SQLITE_NULL {
             let bytes = sqlite3_column_blob(statement, start + 1)
@@ -750,7 +566,7 @@ enum MessagesAccess {
         return "[전화번호]"
     }
 
-    private static func redacted(_ value: String, guid: String, messageGUID: String = "") -> String {
+    static func redacted(_ value: String, guid: String = "", messageGUID: String = "") -> String {
         var result = value
         if !guid.isEmpty { result = result.replacingOccurrences(of: guid, with: "[대화 ID]") }
         if !messageGUID.isEmpty { result = result.replacingOccurrences(of: messageGUID, with: "[메시지 ID]") }
@@ -847,7 +663,7 @@ enum MessagesAccess {
     ) throws -> MessagePage {
         guard options.hidden?.contains(id) != true else { throw ReadFailure.notFound }
         let (page, _) = try readDatabase { db in
-            try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
+            try SQLiteCopy.check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
             let chat = try columns(db, table: "chat")
             let message = try columns(db, table: "message")
             guard !chat.isEmpty, message.contains("date") else { throw SQLiteFailure(code: SQLITE_ERROR) }
@@ -859,24 +675,24 @@ enum MessagesAccess {
                     HAVING COUNT(*) = 1
                 ) END
                 """ : "NULL"
-            let (guid, service, directHandle) = try withStatement(db, """
+            let (guid, service, directHandle) = try SQLiteCopy.withStatement(db, """
                 SELECT \(field("guid", in: chat, alias: "c")), \(field("service_name", in: chat, alias: "c")),
                     \(directParticipant)
                 FROM chat AS c WHERE c.ROWID = ?
                 """) { statement in
-                try check(sqlite3_bind_int64(statement, 1, id))
-                guard try nextRow(statement) else { throw ReadFailure.notFound }
+                try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, id))
+                guard try SQLiteCopy.nextRow(statement) else { throw ReadFailure.notFound }
                 let handle = sqlite3_column_type(statement, 2) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 2)
-                return (text(statement, 0), text(statement, 1), handle)
+                return (SQLiteCopy.text(statement, 0), SQLiteCopy.text(statement, 1), handle)
             }
             if let before {
-                try withStatement(db, """
+                try SQLiteCopy.withStatement(db, """
                     SELECT 1 FROM chat_message_join AS j JOIN message AS m ON m.ROWID = j.message_id
                     WHERE j.chat_id = ? AND j.message_id = ?
                     """) { statement in
-                    try check(sqlite3_bind_int64(statement, 1, id))
-                    try check(sqlite3_bind_int64(statement, 2, before))
-                    guard try nextRow(statement) else { throw ReadFailure.notFound }
+                    try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, id))
+                    try SQLiteCopy.check(sqlite3_bind_int64(statement, 2, before))
+                    guard try SQLiteCopy.nextRow(statement) else { throw ReadFailure.notFound }
                 }
             }
 
@@ -910,15 +726,15 @@ enum MessagesAccess {
                 FROM page AS p JOIN message AS m ON m.ROWID = p.id
                 ORDER BY p.seconds DESC, p.nanos DESC, p.id DESC
                 """
-            return try withStatement(db, sql) { statement in
-                try check(sqlite3_bind_int64(statement, 1, id))
-                if let before { try check(sqlite3_bind_int64(statement, 2, before)) }
-                try check(sqlite3_bind_int(statement, 3, includeTapbacks ? 1 : 0))
-                try check(sqlite3_bind_int(statement, 4, Int32(limit + 1)))
+            return try SQLiteCopy.withStatement(db, sql) { statement in
+                try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, id))
+                if let before { try SQLiteCopy.check(sqlite3_bind_int64(statement, 2, before)) }
+                try SQLiteCopy.check(sqlite3_bind_int(statement, 3, includeTapbacks ? 1 : 0))
+                try SQLiteCopy.check(sqlite3_bind_int(statement, 4, Int32(limit + 1)))
                 var rows: [Message] = []
                 var older: Int64?
                 var undecoded = 0
-                while try nextRow(statement) {
+                while try SQLiteCopy.nextRow(statement) {
                     if rows.count == limit {
                         older = rows.last?.id
                         break
@@ -936,7 +752,7 @@ enum MessagesAccess {
                     rows.append(Message(id: row, time: unixTime(statement, seconds: 1, nanos: 2),
                                         from: sender?.name ?? "알 수 없는 발신자",
                                         person: fromMe ? nil : sender?.id, text: body.text,
-                                        service: serviceName(text(statement, 3), service)))
+                                        service: serviceName(SQLiteCopy.text(statement, 3), service)))
                 }
                 return MessagePage(messages: rows.reversed(), older: older, undecoded: undecoded)
             }
@@ -949,7 +765,7 @@ enum MessagesAccess {
         let limit = max(0, min(options.limit ?? 300, 300))
         let (chats, _) = try readDatabase { db in
             // Keep both the handle index and the chat roster in the same read snapshot.
-            try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
+            try SQLiteCopy.check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
             let message = try columns(db, table: "message")
             let chat = try columns(db, table: "chat")
             guard message.contains("date"), !chat.isEmpty else {
@@ -1032,21 +848,21 @@ enum MessagesAccess {
             let now = Date().timeIntervalSinceReferenceDate
             let start = now - Double(days) * 86_400
             let hidden = String(decoding: try JSONEncoder().encode(options.hidden ?? []), as: UTF8.self)
-            return try withStatement(db, sql) { statement in
-                try check(sqlite3_bind_double(statement, 1, start))
-                try check(sqlite3_bind_double(statement, 2, now))
-                try check(sqlite3_bind_double(statement, 3, start * 1_000_000_000))
-                try check(sqlite3_bind_double(statement, 4, now * 1_000_000_000))
-                try check(sqlite3_bind_text(statement, 5, hidden, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)))
-                try check(sqlite3_bind_int(statement, 6, (options.groups ?? true) ? 1 : 0))
-                try check(sqlite3_bind_int(statement, 7, (options.hideShort ?? true) ? 1 : 0))
+            return try SQLiteCopy.withStatement(db, sql) { statement in
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 1, start))
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 2, now))
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 3, start * 1_000_000_000))
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 4, now * 1_000_000_000))
+                try SQLiteCopy.check(sqlite3_bind_text(statement, 5, hidden, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)))
+                try SQLiteCopy.check(sqlite3_bind_int(statement, 6, (options.groups ?? true) ? 1 : 0))
+                try SQLiteCopy.check(sqlite3_bind_int(statement, 7, (options.hideShort ?? true) ? 1 : 0))
                 // A name can only be matched after resolving the roster in Swift.
-                try check(sqlite3_bind_int(statement, 8, query.isEmpty ? Int32(limit) : -1))
+                try SQLiteCopy.check(sqlite3_bind_int(statement, 8, query.isEmpty ? Int32(limit) : -1))
 
                 var chats: [Chat] = []
                 var current: Chat?
                 var seenPeople = Set<String>()
-                while try nextRow(statement) {
+                while try SQLiteCopy.nextRow(statement) {
                     let id = sqlite3_column_int64(statement, 0)
                     let short = sqlite3_column_int(statement, 8) != 0
                     if current?.chat != id {
@@ -1054,17 +870,17 @@ enum MessagesAccess {
                             chats.append(match)
                             if chats.count == limit { return chats }
                         }
-                        let guid = text(statement, 9)
+                        let guid = SQLiteCopy.text(statement, 9)
                         let last = unixTime(statement, seconds: 5, nanos: 6)
                         let preview = try content(statement, at: 12, guid: guid) {
                             guard let attachmentSQL, sqlite3_column_type(statement, 11) != SQLITE_NULL else { return [] }
                             return try attachments(db, query: attachmentSQL, message: sqlite3_column_int64(statement, 11))
                         }
                         current = Chat(
-                            chat: id, name: redacted(text(statement, 1), guid: guid)
+                            chat: id, name: redacted(SQLiteCopy.text(statement, 1), guid: guid)
                                 .trimmingCharacters(in: .whitespacesAndNewlines),
                             group: sqlite3_column_int(statement, 2) != 0,
-                            service: serviceName(text(statement, 4), text(statement, 3)), last: last,
+                            service: serviceName(SQLiteCopy.text(statement, 4), SQLiteCopy.text(statement, 3)), last: last,
                             unread: sqlite3_column_int64(statement, 7), people: [], short: short,
                             preview: preview.text
                         )
@@ -1144,24 +960,24 @@ enum MessagesAccess {
     private static func searchChat(
         _ db: OpaquePointer?, id: Int64, columns chat: Set<String>, people: People, options: SearchOptions
     ) throws -> SearchChat {
-        let (guid, name, style) = try withStatement(db, """
+        let (guid, name, style) = try SQLiteCopy.withStatement(db, """
             SELECT \(field("guid", in: chat, alias: "c")), \(field("display_name", in: chat, alias: "c")),
                 \(field("style", in: chat, alias: "c"))
             FROM chat AS c WHERE c.ROWID = ?
             """) { statement -> (String, String, Int64?) in
-            try check(sqlite3_bind_int64(statement, 1, id))
-            guard try nextRow(statement) else { return ("", "", nil) }
+            try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, id))
+            guard try SQLiteCopy.nextRow(statement) else { return ("", "", nil) }
             let style = sqlite3_column_type(statement, 2) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 2)
-            return (text(statement, 0), text(statement, 1), style)
+            return (SQLiteCopy.text(statement, 0), SQLiteCopy.text(statement, 1), style)
         }
-        let roster = try withStatement(db, """
+        let roster = try SQLiteCopy.withStatement(db, """
             SELECT h.ROWID, h.id FROM chat_handle_join AS j JOIN handle AS h ON h.ROWID = j.handle_id
             WHERE j.chat_id = ? ORDER BY h.ROWID
             """) { statement -> [(Int64, String)] in
-            try check(sqlite3_bind_int64(statement, 1, id))
+            try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, id))
             var roster: [(Int64, String)] = []
-            while try nextRow(statement) {
-                roster.append((sqlite3_column_int64(statement, 0), text(statement, 1)))
+            while try SQLiteCopy.nextRow(statement) {
+                roster.append((sqlite3_column_int64(statement, 0), SQLiteCopy.text(statement, 1)))
             }
             return roster
         }
@@ -1191,7 +1007,7 @@ enum MessagesAccess {
 
     // The first match in shown text that touches no placeholder, so "이메일" cannot test
     // whether a hidden address contained it.
-    private static func visibleMatch(_ value: String, _ query: String) -> Range<String.Index>? {
+    static func visibleMatch(_ value: String, _ query: String) -> Range<String.Index>? {
         var masked: [Range<String.Index>] = []
         for placeholder in placeholders {
             var from = value.startIndex
@@ -1209,7 +1025,7 @@ enum MessagesAccess {
         return nil
     }
 
-    private static func snippet(_ value: String, around match: Range<String.Index>, width: Int = 160) -> String {
+    static func snippet(_ value: String, around match: Range<String.Index>, width: Int = 160) -> String {
         let matched = value.distance(from: match.lowerBound, to: match.upperBound)
         var start = match.lowerBound
         var end = match.upperBound
@@ -1233,14 +1049,14 @@ enum MessagesAccess {
         let width = max(160, min(options.width ?? 160, 2_000))
         if let chat = options.chat, options.hidden?.contains(chat) == true { throw ReadFailure.notFound }
         let (page, _) = try readDatabase { db -> SearchPage in
-            try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
+            try SQLiteCopy.check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
             let message = try columns(db, table: "message")
             let chat = try columns(db, table: "chat")
             guard message.contains("date"), !chat.isEmpty else { throw SQLiteFailure(code: SQLITE_ERROR) }
             if let id = options.chat {
-                try withStatement(db, "SELECT 1 FROM chat WHERE ROWID = ?") { statement in
-                    try check(sqlite3_bind_int64(statement, 1, id))
-                    guard try nextRow(statement) else { throw ReadFailure.notFound }
+                try SQLiteCopy.withStatement(db, "SELECT 1 FROM chat WHERE ROWID = ?") { statement in
+                    try SQLiteCopy.check(sqlite3_bind_int64(statement, 1, id))
+                    guard try SQLiteCopy.nextRow(statement) else { throw ReadFailure.notFound }
                 }
             }
             let people = try self.people(in: db)
@@ -1298,21 +1114,21 @@ enum MessagesAccess {
             let hidden = String(decoding: try encoder.encode(options.hidden ?? []), as: UTF8.self)
             let personHandles = try handles.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            return try withStatement(db, sql) { statement in
-                try check(sqlite3_bind_double(statement, 1, start))
-                try check(sqlite3_bind_double(statement, 2, now))
-                try check(sqlite3_bind_double(statement, 3, start * 1_000_000_000))
-                try check(sqlite3_bind_double(statement, 4, now * 1_000_000_000))
-                try check(sqlite3_bind_text(statement, 5, hidden, -1, transient))
-                if let chat = options.chat { try check(sqlite3_bind_int64(statement, 6, chat)) }
-                try check(sqlite3_bind_int(statement, 7, fromMe ? 1 : 0))
-                if let personHandles { try check(sqlite3_bind_text(statement, 8, personHandles, -1, transient)) }
-                if let like { try check(sqlite3_bind_text(statement, 9, like, -1, transient)) }
+            return try SQLiteCopy.withStatement(db, sql) { statement in
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 1, start))
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 2, now))
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 3, start * 1_000_000_000))
+                try SQLiteCopy.check(sqlite3_bind_double(statement, 4, now * 1_000_000_000))
+                try SQLiteCopy.check(sqlite3_bind_text(statement, 5, hidden, -1, transient))
+                if let chat = options.chat { try SQLiteCopy.check(sqlite3_bind_int64(statement, 6, chat)) }
+                try SQLiteCopy.check(sqlite3_bind_int(statement, 7, fromMe ? 1 : 0))
+                if let personHandles { try SQLiteCopy.check(sqlite3_bind_text(statement, 8, personHandles, -1, transient)) }
+                if let like { try SQLiteCopy.check(sqlite3_bind_text(statement, 9, like, -1, transient)) }
 
                 var results: [SearchHit] = []
                 var chats: [Int64: SearchChat] = [:]
                 var undecoded = 0
-                while try nextRow(statement) {
+                while try SQLiteCopy.nextRow(statement) {
                     let chatID = sqlite3_column_int64(statement, 1)
                     let info = try chats[chatID] ?? searchChat(db, id: chatID, columns: chat, people: people,
                                                                options: options)
@@ -1349,7 +1165,7 @@ enum MessagesAccess {
 
     static func chatError(_ error: Error) -> [String: String] {
         if case ReadFailure.notFound = error { return ["error": "not_found"] }
-        return ["error": errorName(error)]
+        return ["error": SQLiteCopy.errorName(error)]
     }
 }
 
