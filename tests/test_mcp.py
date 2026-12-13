@@ -70,10 +70,14 @@ class Base(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        for name in ('DISCOVERY', 'CATALOG', 'SETTINGS'):
+        for name in ('DISCOVERY', 'CATALOG', 'SETTINGS', 'CONNECTIONS'):
             p = patch.object(mcp, name, self.dir / (name.lower() + '.json')); p.start(); self.addCleanup(p.stop)
         mcp.CATALOG.write_text(json.dumps(CATALOG))
         p = patch.object(mcp, 'CLIENT_NAME', ''); p.start(); self.addCleanup(p.stop)
+        p = patch.object(mcp, 'KEY', ''); p.start(); self.addCleanup(p.stop)
+        # Most tests here are a server without a key while an app has not used its new key yet: the
+        # old per-AI limits apply (KeyTests below cover connections with a key).
+        mcp.CONNECTIONS.write_text(json.dumps({'connections': [{'id': 'k0', 'hash': 'x' * 64, 'used': 0}]}))
 
     def run_app(self):
         app = FakeApp()
@@ -277,6 +281,132 @@ class ForwardingTests(Base):
         self.assertEqual((r['isError'], r['content'][0]['text']), (True, 'error: unknown mood not-a-mood'))
 
 
+class KeyTests(Base):
+    """Connections with a key: the same tools for every app, switches in AI Face, old limits kept."""
+    def connect(self, agent='gpt', key='key-a', **fields):
+        import hashlib
+        record = dict({'id': 'k' + key[-1], 'app': 'codex', 'name': 'Codex', 'agent': agent, 'used': 1,
+                       'hash': hashlib.sha256(key.encode()).hexdigest(), 'limits': [], 'limits_kept': False}, **fields)
+        items = json.loads(mcp.CONNECTIONS.read_text())['connections'] + [record]
+        mcp.CONNECTIONS.write_text(json.dumps({'connections': items}))
+        p = patch.object(mcp, 'KEY', key); p.start(); self.addCleanup(p.stop)
+        return record
+
+    def names(self):
+        return [t['name'] for t in call('tools/list')['result']['tools']]
+
+    def test_every_app_gets_the_same_tools(self):
+        lists = []
+        for agent, client in (('gpt', 'codex-mcp-client'), ('illuminati', 'AI Illuminati'), ('claude', 'claude-ai')):
+            self.connect(agent, key='key-' + agent)
+            with patch.object(mcp, 'CLIENT_NAME', client):
+                lists.append(self.names())
+        self.assertEqual(lists[0], lists[1])
+        self.assertEqual(lists[0], lists[2])
+        self.assertTrue({'calendar_events', 'mail_read', 'messages_read', 'folder_read', 'transcript_read'}
+                        <= set(lists[0]))                       # GPT reads too: the app's own rules decide
+        self.assertFalse({'calendar_add_event', 'kakao_chats', 'whatsapp_chats'} & set(lists[0]))   # off by default
+
+    def test_switches_decide_and_calendar_writing_is_one_switch(self):
+        self.connect()
+        mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': True}, 'kakao': {'on': True},
+                                            'whatsapp': {'on': True}, 'mail': {'on': False},
+                                            'awake': {'on': False}}))
+        names = set(self.names())
+        self.assertTrue({'calendar_add_event', 'kakao_chats', 'whatsapp_chats', 'whatsapp_read',
+                         'whatsapp_search'} <= names)
+        self.assertFalse({'mail_read', 'keep_awake', 'awake_status'} & names)
+        self.assertEqual(call('tools/call', {'name': 'keep_awake', 'arguments': {'minutes': 5}})['error']['code'], -32602)
+        mcp.SETTINGS.write_text(json.dumps({'calendar': {'write_apps': {'gpt': True}}}))
+        self.assertIn('calendar_add_event', self.names())        # before the switch: any AI allowed -> on
+        mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': False, 'write_apps': {'gpt': True}}}))
+        self.assertNotIn('calendar_add_event', self.names())
+
+    def test_old_limits_kept_for_a_connection(self):
+        self.connect(limits=['mail', 'calendar_write'], limits_kept=True)
+        mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': True}}))
+        names = set(self.names())
+        self.assertNotIn('mail_read', names)
+        self.assertNotIn('calendar_add_event', names)
+        self.assertIn('calendar_events', names)
+        self.connect(key='key-b', limits=['mail'], limits_kept=False)   # moved to the app's own rules
+        self.assertIn('mail_read', self.names())
+
+    def test_removed_key_gets_nothing(self):
+        self.connect()
+        app = self.run_app()
+        p = patch.object(mcp, 'KEY', 'some-removed-key'); p.start(); self.addCleanup(p.stop)
+        self.assertEqual(self.names(), [])
+        r = tool('set_expression', emotion='happy')
+        self.assertTrue(r['isError'])
+        self.assertIn('disconnected from AI Face', r['content'][0]['text'])
+        self.assertEqual(app.calls, [])
+
+    def test_key_goes_with_every_request_and_agent_from_connection(self):
+        self.connect(agent='illuminati', key='key-z')
+        seen = []
+        original = mcp.urllib.request.urlopen
+
+        def spy(req, timeout=None):
+            seen.append(req.get_header('X-aiface-key'))
+            return original(req, timeout=timeout)
+        app = self.run_app()
+        with patch.object(mcp.urllib.request, 'urlopen', spy), patch.object(mcp, 'CLIENT_NAME', 'codex'):
+            tool('set_expression', emotion='happy')
+            tool('get_expression')
+        self.assertEqual(seen, ['key-z', 'key-z'])
+        self.assertEqual(app.calls[0]['agent'], 'illuminati')
+
+    def test_key_from_argument_for_ai_illuminati(self):
+        with patch.dict(os.environ, {'AIFACE_KEY': ''}), patch.object(sys, 'argv', ['x.py', '--key', 'abc']):
+            self.assertEqual(mcp._key(), 'abc')
+        with patch.dict(os.environ, {'AIFACE_KEY': 'env'}), patch.object(sys, 'argv', ['x.py', '--key', 'abc']):
+            self.assertEqual(mcp._key(), 'env')
+
+    def test_list_changed_is_announced(self):
+        self.connect()
+        r = call('initialize', {'protocolVersion': '2025-06-18'})['result']
+        self.assertTrue(r['capabilities']['tools']['listChanged'])
+        sent = []
+        stop = threading.Event()
+        call('tools/list')
+        with patch.object(mcp, 'WATCH_SECONDS', 0.05), patch.object(mcp, '_send', sent.append):
+            t = threading.Thread(target=mcp.watch, args=(stop,), daemon=True)
+            t.start()
+            mcp.SETTINGS.write_text(json.dumps({'mail': {'on': False}}))
+            deadline = time.time() + 3
+            while not sent and time.time() < deadline:
+                time.sleep(0.05)
+            stop.set()
+            t.join(2)
+        self.assertEqual(sent[:1], [{'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}])
+
+    def test_hints(self):
+        self.connect()
+        mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': True}, 'whatsapp': {'on': True}}))
+        tools = {t['name']: t['annotations'] for t in call('tools/list')['result']['tools']}
+        for name, hints in tools.items():
+            if name.startswith(('calendar_events', 'calendar_list', 'mail_', 'messages_', 'whatsapp_', 'folder',
+                                'transcript', 'awake_status', 'get_expression')):
+                self.assertTrue(hints['readOnlyHint'], name)
+        for name in ('set_expression', 'start_timer', 'keep_awake', 'update_firmware', 'calendar_add_event'):
+            self.assertFalse(tools[name]['readOnlyHint'], name)
+        self.assertTrue(tools['calendar_delete_event']['destructiveHint'])
+        self.assertTrue(tools['update_firmware']['destructiveHint'])
+        self.assertFalse(tools['start_timer']['idempotentHint'])
+
+    def test_feature_tools_match_connections_table(self):
+        from aiface import connections
+        mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': True}, 'kakao': {'on': True},
+                                            'whatsapp': {'on': True}}))
+        self.connect()
+        listed = set(self.names())
+        for feature, names in connections.TOOLS.items():
+            self.assertTrue(set(names) <= listed, feature)
+        self.assertTrue(set(connections.FACE_TOOLS) <= listed)
+        self.assertTrue(set(connections.ASK_TOOLS) <= listed)
+
+
 class AgentTests(unittest.TestCase):
     def agent(self, env, client=''):
         with patch.dict(os.environ, env, clear=False), patch.object(mcp, 'CLIENT_NAME', client):
@@ -318,38 +448,48 @@ class ExpressionTextTests(unittest.TestCase):
 
 class EndToEndTests(unittest.TestCase):
     def test_real_app_and_server_file(self):
-        """The app server and the MCP server file as separate processes, in a throwaway home."""
+        """The app server and the MCP server file as separate processes, in a throwaway home: a connection
+        with its key works, a server without a key is refused once every connection used its key, and a
+        removed key is refused even by a server that keeps running."""
+        import hashlib
         with tempfile.TemporaryDirectory() as home:
-            env = dict(os.environ, HOME=home, AIFACE_LANG='en', AIFACE_TEST_HOME=home)
+            key = 'test-key-1234567890'
+            env = dict(os.environ, HOME=home, AIFACE_LANG='en', AIFACE_TEST_HOME=home, AIFACE_KEY=key)
+            env.pop('AIFACE_AGENT', None)
+            data = Path(home) / 'Library' / 'Application Support' / 'AI Face'
+            data.mkdir(parents=True)
+            record = {'id': 'k1', 'app': 'other', 'name': 'Claude desktop', 'agent': 'claude', 'used': 0,
+                      'hash': hashlib.sha256(key.encode()).hexdigest(), 'limits': [], 'limits_kept': False}
+            (data / 'connections.json').write_text(json.dumps({'connections': [record]}))
             shim = [sys.executable, str(ROOT / 'core' / 'ai_face_mcp.py')]
-            hello = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'claude-ai'}}},
+            hello = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'codex'}}},
                      {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
                       'params': {'name': 'set_expression', 'arguments': {'emotion': 'happy'}}}]
             stdin = ''.join(json.dumps(m) + '\n' for m in hello)
 
-            off = subprocess.run(shim, input=stdin, env=env, capture_output=True, text=True, timeout=20)
-            replies = [json.loads(line) for line in off.stdout.splitlines()]
-            self.assertEqual(replies[1]['result']['content'][0]['text'], 'app_not_running')
+            def run(**extra):
+                p = subprocess.run(shim, input=stdin, env=dict(env, **extra), capture_output=True, text=True, timeout=20)
+                return [json.loads(line) for line in p.stdout.splitlines()][1]['result']['content'][0]['text']
 
-            weather_settings = Path(home) / 'Library/Application Support/AI Face/settings.json'
-            weather_settings.parent.mkdir(parents=True, exist_ok=True)
-            weather_settings.write_text(json.dumps({'weather': {'enabled': False}}))
+            self.assertEqual(run(), 'app_not_running')
+            (data / 'settings.json').write_text(json.dumps({'weather': {'enabled': False}}))
             app = subprocess.Popen([sys.executable, str(ROOT / 'core' / 'run_server.py')], env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 base = app.stdout.readline().strip()
                 app.stdout.readline()
                 self.assertTrue(base.startswith('http://127.0.0.1:'))
-                data = Path(home) / 'Library' / 'Application Support' / 'AI Face'
                 self.assertTrue((data / 'moods.json').is_file())
-                on = subprocess.run(shim, input=stdin, env=env, capture_output=True, text=True, timeout=20)
-                replies = [json.loads(line) for line in on.stdout.splitlines()]
-                self.assertEqual(replies[1]['result']['content'][0]['text'], 'ok')
+                self.assertEqual(run(), 'ok')
                 import urllib.request
                 view = json.loads(urllib.request.urlopen(base + '/view', timeout=5).read())
+                # the ring comes from the connection (Claude), not from the client name (codex -> GPT)
                 self.assertEqual((view['emotion'], view['owner']), ('happy', 'claude'))
                 text = json.loads(urllib.request.urlopen(base + '/expression?limit=2', timeout=5).read())['text']
                 self.assertIn('Now showing: Happy (chosen by Claude', text)
+                self.assertIn('without its key', run(AIFACE_KEY=''))   # every connection used its key
+                (data / 'connections.json').write_text(json.dumps({'connections': []}))
+                self.assertIn('disconnected from AI Face', run())
             finally:
                 app.terminate()
                 app.wait(10)

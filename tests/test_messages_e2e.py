@@ -48,6 +48,14 @@ class MessagesEndToEndTests(unittest.TestCase):
         cls.data = cls.home / 'Library/Application Support/AI Face'
         cls.data.mkdir(parents=True)
         (cls.data / 'settings.json').write_text(json.dumps({'weather': {'enabled': False}}))
+        # Two connected apps with their keys: Claude, and GPT that still carries its old limit on messages.
+        import hashlib
+        cls.keys = {'claude': 'key-claude-123', 'gpt': 'key-gpt-456'}
+        records = [{'id': 'k' + agent, 'app': 'other', 'name': agent, 'agent': agent, 'used': 1,
+                    'hash': hashlib.sha256(key.encode()).hexdigest(),
+                    'limits': ['messages'] if agent == 'gpt' else [], 'limits_kept': agent == 'gpt'}
+                   for agent, key in cls.keys.items()]
+        (cls.data / 'connections.json').write_text(json.dumps({'connections': records}))
         cls.db = root / 'db' / 'chat.db'
         cls.db.parent.mkdir()
         cls.now = make_fixture(cls.db)
@@ -112,7 +120,7 @@ class MessagesEndToEndTests(unittest.TestCase):
                       'params': {'name': name, 'arguments': args}} for i, (name, args) in enumerate(calls)]
         run = subprocess.run([sys.executable, str(ROOT / 'core' / 'ai_face_mcp.py')],
                              input=''.join(json.dumps(m) + '\n' for m in messages),
-                             env=dict(self.env, AIFACE_AGENT=agent), capture_output=True, text=True, timeout=60)
+                             env=dict(self.env, AIFACE_KEY=self.keys[agent]), capture_output=True, text=True, timeout=60)
         replies = {r['id']: r for r in map(json.loads, run.stdout.splitlines())}
         names = [t['name'] for t in replies[2]['result']['tools']]
         texts = [r['result']['content'][0]['text'] if 'result' in r else 'error: ' + r['error']['message']

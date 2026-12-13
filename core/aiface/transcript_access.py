@@ -82,15 +82,16 @@ def save(changes):
     return status()
 
 
-def allowed(agent):
-    conf = settings()
-    return conf['on'] and conf['apps'].get(agent, False) is True
+def allowed(agent=None):
+    """The one switch (the same for every app; which app may use the tools is that app's rule, and
+    'apps' is only kept for the old limits in connections.py). agent is only logged."""
+    return settings()['on']
 
 
 def _require(agent):
     if not allowed(agent):
-        raise PermissionError(T('이 AI는 받아쓰기 기록을 읽도록 허용되지 않았습니다 (AI Face 설정 → AI → 받아쓰기).',
-                                'This AI is not allowed to read transcripts (AI Face settings → AI → Transcribe).'))
+        raise PermissionError(T('사용자가 AI의 받아쓰기 기록 사용을 꺼 두었습니다 (AI Face 설정 → AI → 받아쓰기).',
+                                'The user turned AI access to transcripts off (AI Face settings → AI → Transcribe).'))
 
 
 def _root_info(conf=None):

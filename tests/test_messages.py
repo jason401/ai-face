@@ -338,18 +338,16 @@ class MessagesAccessTests(unittest.TestCase):
                                                    hidden=[], hide_codes=True, show_groups=True))
         self.assertFalse(self.settings_file.exists())          # reading the defaults writes nothing
 
-    def test_claude_reads_by_default_others_do_not(self):
-        self.assertTrue(messages.allowed('claude'))
-        for agent in ('gpt', 'illuminati', None, 'someone'):
-            self.assertFalse(messages.allowed(agent))
-            for call in (lambda: messages.chats(agent), lambda: messages.read(agent, 'c101'),
-                         lambda: messages.search(agent, '김치')):
-                with self.assertRaises(PermissionError):
-                    call()
-        self.assertEqual(self.calls(), [])                     # refused before the binary ran
-        messages.save({'apps': {'gpt': True, 'unknown': True}})
-        self.assertIn('#c101', messages.chats('gpt'))
-        self.assertNotIn('unknown', messages.settings()['apps'])
+    def test_one_switch_for_every_ai(self):
+        for agent in ('claude', 'gpt', 'illuminati'):
+            self.assertTrue(messages.allowed(agent))
+        self.assertIn('#c101', messages.chats('gpt'))         # the app's own rules decide which AI reads
+        messages.save({'on': False})
+        with self.assertRaises(PermissionError):
+            messages.chats('claude')
+        messages.save({'on': True, 'apps': {'gpt': False, 'unknown': True}})
+        self.assertNotIn('unknown', messages.settings()['apps'])   # kept only for the old limits
+        self.assertFalse(messages.settings()['apps']['gpt'])
 
     def test_one_switch_turns_off_every_ai_and_keeps_the_choices(self):
         messages.save({'apps': {'gpt': True}})

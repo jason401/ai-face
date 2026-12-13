@@ -19,6 +19,7 @@ import ai_face_mcp as mcp  # noqa: E402
 
 class Base(unittest.TestCase):
     def setUp(self):
+        isolate.old_path(self, mcp)
         moods.save_settings(folders={})
         folders.LOG.unlink(missing_ok=True)
         self.home = Path.home().resolve()
@@ -120,10 +121,9 @@ class Reading(Base):
         super().setUp()
         self.share()
 
-    def test_gpt_is_off_by_default(self):
+    def test_one_switch_for_every_ai(self):
         self.assertTrue(folders.allowed('claude'))
-        with self.assertRaises(PermissionError):
-            folders.files('gpt', 'papers')
+        self.assertIn('notes.md', folders.files('gpt', 'papers'))   # the app's own rules pick the AI
 
     def test_one_switch_turns_off_every_ai_and_keeps_the_choices(self):
         folders.save_apps({'gpt': True})

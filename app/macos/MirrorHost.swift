@@ -300,13 +300,13 @@ final class MirrorHost {
 
     // MARK: AI calls
 
-    /// The AIs this Mac lets read KakaoTalk (settings.json kakao.on and kakao.apps).
+    /// The AIs this Mac lets read KakaoTalk: all of them while kakao.on (which app may use which tool is
+    /// that app's own rule; settings.json kakao.apps only feeds the old limits of connections.py).
     static func allowedAIs() -> [String] {
         guard let data = try? Data(contentsOf: MirrorConfig.settingsURL),
               let all = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let kakao = all["kakao"] as? [String: Any], kakao["on"] as? Bool == true,
-              let apps = kakao["apps"] as? [String: Any] else { return [] }
-        return apps.filter { $0.value as? Bool == true }.map(\.key).sorted()
+              let kakao = all["kakao"] as? [String: Any], kakao["on"] as? Bool == true else { return [] }
+        return ["claude", "gpt", "illuminati"]
     }
 
     /// The server route of an AI's KakaoTalk tool (docs/MIRRORING.md), nil for an unknown tool.
@@ -359,6 +359,7 @@ final class MirrorHost {
             guard let url = API.shared.url(path) else { reply(400, L("AI Face is still starting. Try again in a moment.")); return }
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 75)
             request.setValue(API.shared.token, forHTTPHeaderField: "X-ESP-Token")
+            request.setValue("1", forHTTPHeaderField: "X-AIFace-Mirror")   // the viewing Mac checked its caller
             URLSession.shared.dataTask(with: request) { data, response, _ in
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let body = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]

@@ -83,14 +83,12 @@ class MailTests(unittest.TestCase):
     def calls(self):
         return [json.loads(x) for x in Path(str(self.exe) + '.log').read_text().splitlines()]
 
-    def test_claude_reads_by_default_gpt_does_not(self):
+    def test_every_ai_reads_while_on(self):
         text = mail.messages('claude')
         self.assertIn('Inbox, last 7 days: 2 message(s)', text)
         self.assertRegex(text, r'- #m\d+ .* \[unread\] \[flagged\] Prof <p@example.org>: Lab meeting moved \[Example\]')
         self.assertIn('Your [code hidden] [Gmail]', text)          # sign-in codes hidden by default
-        with self.assertRaises(PermissionError):
-            mail.messages('gpt')
-        mail.save({'apps': {'gpt': True}})
+        # which app may read is that app's own rule now (old per-AI choices: connections.py)
         self.assertIn('Lab meeting', mail.messages('gpt'))
 
     def test_one_switch_turns_off_every_ai_and_keeps_the_choices(self):

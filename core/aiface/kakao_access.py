@@ -152,16 +152,13 @@ def save(changes):
 def allowed(agent):
     if mirror_access.viewing():
         return agent in mirror_access.allowed_ais()
-    conf = settings()
-    return conf['on'] and conf['apps'].get(agent, False) is True
+    return settings()['on']   # the same for every app ('apps' only feeds the old limits, connections.py)
 
 
 def _require(agent):
     conf = settings()
     if not conf['on']:
         raise error('kakao_off')
-    if conf['apps'].get(agent) is not True:
-        raise error('not_allowed')
     return conf
 
 

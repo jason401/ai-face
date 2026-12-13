@@ -28,7 +28,10 @@ from . import paths
 from .i18n import T
 
 DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False, illuminati=False), hidden=[], details=False,
-                write_apps=dict(claude=False, gpt=False, illuminati=False), writable=None, confirm=True)
+                write_apps=dict(claude=False, gpt=False, illuminati=False), write=False, writable=None, confirm=True)
+# apps / write_apps: the per-AI switches of earlier versions. They are kept as they were (the old limits of
+# connections made before keys come from them, connections.py) but no longer decide anything here: which
+# app may use which tool is that app's rule. 'write' is the one switch "AI may change events".
 LOG = paths.DATA / 'calendar_changes.json'   # recent changes, for undo
 CONFIRM_SECONDS = 45   # under the chat apps' tool time limit; a late answer changes nothing
 MAX_DAYS = 62
@@ -77,6 +80,8 @@ def settings():
         if isinstance(data.get('writable'), list):
             out['writable'] = [x for x in data['writable'] if isinstance(x, str)]
         out['confirm'] = data.get('confirm') is not False
+        # Before the switch existed: on when the user had let any AI change events.
+        out['write'] = data['write'] is True if 'write' in data else any(out['write_apps'].values())
     return out
 
 
@@ -101,6 +106,8 @@ def save(changes):
         current['writable'] = [x for x in changes['writable'] if isinstance(x, str)][:200]
     if 'confirm' in changes:
         current['confirm'] = changes['confirm'] is not False
+    if 'write' in changes:
+        current['write'] = changes['write'] is True
     settings_store.save_settings(calendar=current)
     return current
 
@@ -130,14 +137,14 @@ def _targets(cals, conf):
     return [c for c in cals if c['id'] in conf['writable'] and c.get('writable')]
 
 
-def can_write(agent):
+def can_write(agent=None):
+    """"AI may change events" (the same for every app; agent is only for the log)."""
     conf = settings()
-    return conf['on'] and conf['write_apps'].get(agent, False) is True
+    return conf['on'] and conf['write']
 
 
-def allowed(agent):
-    conf = settings()
-    return conf['on'] and conf['apps'].get(agent, False) is True
+def allowed(agent=None):
+    return settings()['on']
 
 
 SECRET = re.compile(r'(password|passcode|passwd|pwd|pin|암호|비밀번호)\s*[:=]?\s*\S+', re.I)
@@ -168,8 +175,8 @@ def events(agent, start=None, end=None, query=None, now=None):
     """Events as text lines for an AI. start/end: 'YYYY-MM-DD' or ISO date-time (local time);
     default today; an end date alone is inclusive."""
     if not allowed(agent):
-        raise PermissionError(T('이 AI는 캘린더를 읽도록 허용되지 않았습니다 (AI Face 설정 → 캘린더).',
-                                'This AI is not allowed to read the calendar (AI Face settings → Calendar).'))
+        raise PermissionError(T('사용자가 AI의 캘린더 사용을 꺼 두었습니다 (AI Face 설정 → AI → 캘린더).',
+                                'The user turned AI access to the calendar off (AI Face settings → AI → Calendar).'))
     now = now or datetime.datetime.now()
     today = datetime.datetime(now.year, now.month, now.day)
     begin = _day(start, today)
@@ -228,7 +235,7 @@ def events(agent, start=None, end=None, query=None, now=None):
 
 def calendar_names(agent):
     if not allowed(agent):
-        raise PermissionError(T('이 AI는 캘린더를 읽도록 허용되지 않았습니다.', 'This AI is not allowed to read the calendar.'))
+        raise PermissionError(T('사용자가 AI의 캘린더 사용을 꺼 두었습니다.', 'The user turned AI access to the calendar off.'))
     conf = settings()
     cals = [c for c in _calendars() if c['id'] not in conf['hidden']]
     return '\n'.join(f"- {c['title']} ({c.get('account', '')}, {c.get('kind', '')})" for c in cals) or 'No calendars.'
@@ -313,10 +320,19 @@ def _fields(args, current=None):
     return out
 
 
-def _confirm(agent, text):
-    """Show the change in AI Face and wait for the user's answer (when confirmation is on)."""
+def _confirm(agent, text, still=None):
+    """Show the change in AI Face and wait for the user's answer (when confirmation is on). Then check
+    again that writing is still on and (still) that the app is still connected: either may have changed
+    while the window waited."""
     if not settings()['confirm']:
         return
+    _ask(agent, text)
+    _require_writer(agent)
+    if still:
+        still()
+
+
+def _ask(agent, text):
     rid = uuid.uuid4().hex[:8]
     item = dict(id=rid, agent=agent, text=text, done=threading.Event(), allow=None, t=time.time())
     with _lock:
@@ -401,8 +417,8 @@ def recent_changes(limit=10):
 
 def _require_writer(agent):
     if not can_write(agent):
-        raise PermissionError(T('이 AI는 캘린더를 바꾸도록 허용되지 않았습니다 (AI Face 설정 → 캘린더 → 쓰기).',
-                                'This AI is not allowed to change the calendar (AI Face settings → Calendar → Writing).'))
+        raise PermissionError(T('사용자가 AI의 일정 변경을 꺼 두었습니다 (AI Face 설정 → AI → 캘린더 → AI가 일정을 바꿀 수 있음).',
+                                'The user turned off event changes by AIs (AI Face settings → AI → Calendar → AI may change events).'))
 
 
 def _target(conf, name):
@@ -425,7 +441,7 @@ def _target(conf, name):
                             f'Cannot write to "{name}". Allowed: ') + ', '.join(label(c) for c in targets))
 
 
-def add(agent, args):
+def add(agent, args, still=None):
     _require_writer(agent)
     conf = settings()
     fields = _fields(args)
@@ -437,7 +453,7 @@ def add(agent, args):
     if same:   # a retry or a repeated request: do not add it twice
         return 'Already there (not added again): ' + _summary(same[0]) + f" #{_short(same[0]['id'], same[0]['start'])}"
     preview = dict(fields, calendar=cal['title'])
-    _confirm(agent, T(f"{_who(agent)}가 일정을 추가하려고 해요:\n", f"{_who(agent)} wants to add an event:\n") + _summary(preview))
+    _confirm(agent, T(f"{_who(agent)}가 일정을 추가하려고 해요:\n", f"{_who(agent)} wants to add an event:\n") + _summary(preview), still)
     result = _write('add', dict(fields, calendar_id=cal['id']))
     _log(agent, 'add', after=result['event'])
     e = result['event']
@@ -460,7 +476,7 @@ def _around(occurrence):
     return _run('events', str(day), str(day + 2 * 86400), '-', 'details')
 
 
-def update(agent, short, args):
+def update(agent, short, args, still=None):
     _require_writer(agent)
     conf = settings()
     event_id, occurrence = _event(short)
@@ -481,14 +497,14 @@ def update(agent, short, args):
         raise ValueError(T('바꿀 내용이 없습니다.', 'Nothing to change.'))
     preview = dict(current, **fields)
     _confirm(agent, T(f"{_who(agent)}가 일정을 바꾸려고 해요:\n", f"{_who(agent)} wants to change an event:\n")
-             + _summary(current) + '\n→ ' + _summary(preview))
+             + _summary(current) + '\n→ ' + _summary(preview), still)
     result = _write('update', dict(fields, id=event_id, occurrence=occurrence))
     _log(agent, 'update', before=result.get('before'), after=result.get('event'))
     e = result['event']
     return 'Changed: ' + _summary(e) + f" #{_short(e['id'], e['start'])}"
 
 
-def delete(agent, short):
+def delete(agent, short, still=None):
     _require_writer(agent)
     event_id, occurrence = _event(short)
     found = _around(occurrence)
@@ -501,7 +517,7 @@ def delete(agent, short):
     if current.get('recurring'):
         raise PermissionError(T('반복 일정은 AI가 지울 수 없습니다. 캘린더 앱에서 직접 지워 주세요.',
                                 'Repeating events cannot be deleted by an AI; delete it in the Calendar app.'))
-    _confirm(agent, T(f"{_who(agent)}가 일정을 지우려고 해요:\n", f"{_who(agent)} wants to delete an event:\n") + _summary(current))
+    _confirm(agent, T(f"{_who(agent)}가 일정을 지우려고 해요:\n", f"{_who(agent)} wants to delete an event:\n") + _summary(current), still)
     result = _write('delete', dict(id=event_id, occurrence=occurrence))
     _log(agent, 'delete', before=result.get('before'))
     return 'Deleted: ' + _summary(current)

@@ -153,8 +153,9 @@ class AwakeTests(unittest.TestCase):
         awake.save_agents({'gpt': False}, now)
         self.assertEqual(self.value(), '0')                     # its lease ended right away
         self.assertEqual(awake.agents(), dict(claude=True, gpt=False, illuminati=True))
-        with self.assertRaises(ValueError):
-            awake.acquire('mcp:gpt', 20, 'GPT', auto=True, now=now)
+        # The per-AI choice is only an old limit now (the server applies it to keyless requests,
+        # connections.py); a lease of a connection ('mcp:<id>') needs only the AI switch.
+        self.assertTrue(awake.acquire('mcp:k1234', 20, 'Codex', auto=True, now=now))
         self.assertTrue(awake.acquire('mcp:claude', 20, 'Claude', auto=True, now=now))
         self.assertTrue(awake.acquire('claude-code:s1', 20, 'Claude Code', auto=True, now=now))  # hooks: own switch
         self.assertFalse(awake.status(now)['apps']['gpt'])
@@ -190,8 +191,6 @@ class AwakeTests(unittest.TestCase):
         self.assertTrue(awake.ai_on())
         self.assertTrue(awake.acquire('mcp:claude', 20, 'Claude', auto=True, now=now))
         self.assertTrue(awake.acquire('claude-code:s2', 20, 'Claude Code', auto=True, now=now))
-        with self.assertRaises(ValueError):
-            awake.acquire('mcp:gpt', 20, 'GPT', auto=True, now=now)
         for bad in (None, 1, 'yes'):
             with self.assertRaises(ValueError):
                 awake.save_ai_on(bad, now)

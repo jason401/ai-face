@@ -5,7 +5,13 @@ The MCP server is one small file (core/ai_face_mcp.py) that only forwards reques
 running app. It is copied to ~/Library/Application Support/AI Face, because macOS does not
 let the chat apps start a program stored in ~/Documents. Only AI Face's own entry in each
 app's settings is touched (plus the "esp32-face" entry of older versions, which is
-replaced), and the settings file is backed up first. Python standard library only.
+replaced), and the settings file is backed up first.
+
+Every Connect makes a new connection key (connections.py) and writes it into the app's entry;
+Disconnect removes the key, so the app is refused from its next request on. Where AI Face can write
+and read back the app's own tool rules (Codex, Claude Code), it also writes them: face tools always
+allowed, firmware update and keep awake asked, calendar changes allowed (AI Face asks itself), and
+the connection's old per-AI limits blocked. Python standard library only.
 """
 import json
 import os
@@ -15,6 +21,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import connections
 from . import paths
 from .i18n import T
 
@@ -79,6 +86,19 @@ def _write(path, text):
     temp.replace(path)
 
 
+def _key_ok(app, key):
+    record = connections.find(key)
+    return record is not None and record.get('app') == app
+
+
+def _tool_rules(limits):
+    """(always allowed, asked, blocked) tool names for a connection with these old limits."""
+    blocked = sorted(t for f in limits for t in connections.TOOLS.get(f, ()))
+    allow = [t for t in connections.FACE_TOOLS + connections.TOOLS['calendar_write'] if t not in blocked]
+    ask = [t for t in connections.ASK_TOOLS if t not in blocked]
+    return allow, ask, blocked
+
+
 # ---------------------------------------------------------------------------
 # The server file
 # ---------------------------------------------------------------------------
@@ -122,9 +142,14 @@ def remove_server():
 # ---------------------------------------------------------------------------
 # Claude desktop: JSON, mcpServers.<name>
 # ---------------------------------------------------------------------------
-def _claude_entry():
-    # AIFACE_AGENT tells the server which AI it serves (Claude: orange ring).
-    return {'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_AGENT': 'claude'}}
+def _claude_entry(key):
+    # AIFACE_AGENT: the AI it serves (Claude: orange ring); AIFACE_KEY: this connection's key.
+    return {'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_AGENT': 'claude', 'AIFACE_KEY': key}}
+
+
+def _entry_key(entry):
+    env = entry.get('env') if isinstance(entry, dict) else None
+    return env.get('AIFACE_KEY') if isinstance(env, dict) else None
 
 
 def _claude_load():
@@ -153,11 +178,12 @@ def claude_status():
     entry = servers.get(NAME)
     if isinstance(entry, dict):
         args = entry.get('args') or []
-        return 'on' if args and args[0] == str(server_path()) else 'other'
+        current = args and args[0] == str(server_path()) and _key_ok('claude', _entry_key(entry))
+        return 'on' if current else 'other'
     return 'other' if any(isinstance(servers.get(n), dict) for n in OLD_NAMES) else 'off'
 
 
-def claude_install():
+def claude_install(key):
     data = _claude_load()
     _backup(claude_config())
     servers = data.setdefault('mcpServers', {})
@@ -166,8 +192,9 @@ def claude_install():
                            'mcpServers in the Claude settings has an unexpected format.'))
     for old in OLD_NAMES:
         servers.pop(old, None)
-    servers[NAME] = _claude_entry()
+    servers[NAME] = _claude_entry(key)
     _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False))
+    return False   # Claude desktop's tool rules are not in a file AI Face can write
 
 
 def claude_remove():
@@ -185,8 +212,10 @@ def claude_remove():
 # AI Illuminati: JSON like Claude desktop, in its own data folder (docs in AI Illuminati's
 # docs/AI_FACE.md). It reads the file before every plain-chat answer: no restart needed.
 # ---------------------------------------------------------------------------
-def _illuminati_entry():
-    return {'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_AGENT': 'illuminati'}}
+def _illuminati_entry(key):
+    # Its launcher passes args but not env (docs/AI_FACE.md), so the key is an argument too.
+    return {'command': PYTHON, 'args': [str(server_path()), '--key', key],
+            'env': {'AIFACE_AGENT': 'illuminati', 'AIFACE_KEY': key}}
 
 
 def _illuminati_load():
@@ -213,13 +242,15 @@ def illuminati_status():
     if not isinstance(entry, dict):
         return 'off'
     args = entry.get('args') or []
-    return 'on' if args and args[0] == str(server_path()) else 'other'
+    key = args[2] if len(args) == 3 and args[1] == '--key' else None
+    return 'on' if args and args[0] == str(server_path()) and _key_ok('illuminati', key) else 'other'
 
 
-def illuminati_install():
+def illuminati_install(key):
     data = _illuminati_load()
-    data.setdefault('mcpServers', {})[NAME] = _illuminati_entry()   # other entries are kept
+    data.setdefault('mcpServers', {})[NAME] = _illuminati_entry(key)   # other entries are kept
     _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False))
+    return False   # its tool rules live inside AI Illuminati
 
 
 def illuminati_remove():
@@ -275,24 +306,56 @@ def codex_status():
         return 'error'
     _, ours = _codex_split(text, (NAME,))
     if ours:
-        return 'on' if any(str(server_path()) in line for line in ours) else 'other'
+        current = any(str(server_path()) in line for line in ours) and _key_ok('codex', _codex_key(ours))
+        return 'on' if current else 'other'
     _, old = _codex_split(text, OLD_NAMES)
     return 'other' if old else 'off'
 
 
-def codex_install():
+_CODEX_KEY = re.compile(r'^\s*AIFACE_KEY\s*=\s*"([A-Za-z0-9_-]+)"\s*$')
+_CODEX_LIST = re.compile(r'^\s*disabled_tools\s*=\s*\[(.*)\]\s*$')
+
+
+def _codex_key(lines):
+    return next((m.group(1) for m in map(_CODEX_KEY.match, lines) if m), None)
+
+
+def _codex_block(key, limits):
+    """Our table. Approval modes (Codex: auto | prompt | writes | approve): "writes" asks before any tool
+    not marked read-only; per tool, face tools and calendar changes run without asking ("approve": AI Face
+    asks before calendar changes itself), firmware and keep awake always ask ("prompt"). Blocked tools
+    are left out of Codex's list (disabled_tools). Only these fixed values: an unknown one stops Codex."""
+    allow, ask, blocked = _tool_rules(limits)
+    block = [f'[mcp_servers.{NAME}]',
+             f'command = {json.dumps(PYTHON)}',
+             f'args = [{json.dumps(str(server_path()), ensure_ascii=False)}]',
+             'default_tools_approval_mode = "writes"']
+    if blocked:
+        block.append('disabled_tools = [' + ', '.join(json.dumps(t) for t in blocked) + ']')
+    block += ['', f'[mcp_servers.{NAME}.env]', 'AIFACE_AGENT = "gpt"', f'AIFACE_KEY = {json.dumps(key)}']
+    for names, mode in ((allow, 'approve'), (ask, 'prompt')):
+        for tool in names:
+            block += ['', f'[mcp_servers.{NAME}.tools.{tool}]', f'approval_mode = "{mode}"']
+    return block
+
+
+def _codex_blocked(lines):
+    for m in map(_CODEX_LIST.match, lines):
+        if m:
+            return {t.strip().strip('"') for t in m.group(1).split(',') if t.strip()}
+    return set()
+
+
+def codex_install(key, limits=()):
+    """-> True when Codex's file now blocks every tool of the old limits (read back)."""
     path = codex_config()
     keep, _ = _codex_split(_codex_text(), (NAME,) + OLD_NAMES)
     while keep and not keep[-1].strip():
         keep.pop()
-    block = [f'[mcp_servers.{NAME}]',
-             f'command = {json.dumps(PYTHON)}',
-             f'args = [{json.dumps(str(server_path()), ensure_ascii=False)}]',
-             '',
-             f'[mcp_servers.{NAME}.env]',
-             'AIFACE_AGENT = "gpt"']
     _backup(path)
-    _write(path, '\n'.join(keep + ([''] if keep else []) + block) + '\n')
+    _write(path, '\n'.join(keep + ([''] if keep else []) + _codex_block(key, limits)) + '\n')
+    _, ours = _codex_split(_codex_text(), (NAME,))
+    return _codex_key(ours) == key and set(_tool_rules(limits)[2]) <= _codex_blocked(ours)
 
 
 def codex_remove():
@@ -350,7 +413,8 @@ def claude_code_status():
     entry = servers.get(NAME)
     if isinstance(entry, dict):
         args = entry.get('args') or []
-        return 'on' if args and args[0] == str(server_path()) else 'other'
+        current = args and args[0] == str(server_path()) and _key_ok('claude_code', _entry_key(entry))
+        return 'on' if current else 'other'
     return 'other' if any(isinstance(servers.get(n), dict) for n in OLD_NAMES) else 'off'
 
 
@@ -367,20 +431,98 @@ def _claude_code(*args):
         raise ValueError(T(f'Claude Code 명령을 실행하지 못했습니다: {exc}', f'Could not run Claude Code: {exc}'))
 
 
-def claude_code_install():
+def claude_code_install(key, limits=()):
+    """-> True when Claude Code's settings now deny every tool of the old limits (read back)."""
     for name in (NAME,) + OLD_NAMES:   # replace an older registration (fine if there is none)
         _claude_code('remove', '-s', 'user', name)
     # add-json, not `add -e KEY=value`: newer versions let -e take every word after it, name included
-    entry = {'type': 'stdio', 'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_AGENT': 'claude'}}
+    entry = {'type': 'stdio', 'command': PYTHON, 'args': [str(server_path())],
+             'env': {'AIFACE_AGENT': 'claude', 'AIFACE_KEY': key}}
     p = _claude_code('add-json', '-s', 'user', NAME, json.dumps(entry))
     if p.returncode != 0 or claude_code_status() != 'on':
         raise ValueError(T('Claude Code에 등록하지 못했습니다: ', 'Could not register with Claude Code: ')
                          + (p.stderr or p.stdout).strip()[:300])
+    return permissions_install(limits)
 
 
 def claude_code_remove():
     for name in (NAME,) + OLD_NAMES:
         _claude_code('remove', '-s', 'user', name)
+    permissions_remove()
+
+
+# ---------------------------------------------------------------------------
+# Claude Code tool rules (~/.claude/settings.json permissions, rules like mcp__ai-face__mail_read).
+# Claude Code checks deny, then ask, then allow. Only rules AI Face added are ever removed: they are
+# listed in ~/Library/Application Support/AI Face/claude-code-rules.json.
+# ---------------------------------------------------------------------------
+def _rules_file():
+    return runtime() / 'claude-code-rules.json'
+
+
+def _rule(tool):
+    return f'mcp__{NAME}__{tool}'
+
+
+def _added_rules():
+    try:
+        data = json.loads(_rules_file().read_text())
+        return {k: [r for r in data.get(k, []) if isinstance(r, str)] for k in ('allow', 'ask', 'deny')}
+    except (OSError, ValueError, AttributeError):
+        return {'allow': [], 'ask': [], 'deny': []}
+
+
+def _without_added(data):
+    perms = data.get('permissions')
+    if not isinstance(perms, dict):
+        return
+    for kind, rules in _added_rules().items():
+        if isinstance(perms.get(kind), list):
+            perms[kind] = [r for r in perms[kind] if r not in rules]
+            if not perms[kind]:
+                del perms[kind]
+    if not perms:
+        del data['permissions']
+
+
+def permissions_install(limits=()):
+    data = _code_load()
+    if not isinstance(data.get('permissions', {}), dict):
+        return False   # an unexpected format: left alone, AI Face keeps the old limits itself
+    _backup(claude_code_settings())
+    _without_added(data)
+    allow, ask, blocked = _tool_rules(limits)
+    perms = data.setdefault('permissions', {})
+    added = {}
+    for kind, tools in (('allow', allow), ('ask', ask), ('deny', blocked)):
+        current = perms.get(kind) if isinstance(perms.get(kind), list) else []
+        new = [_rule(t) for t in tools if _rule(t) not in current]   # the user's own rules stay theirs
+        if new or current:
+            perms[kind] = current + new
+        added[kind] = new
+    if not perms:
+        del data['permissions']
+    _write(claude_code_settings(), json.dumps(data, indent=2, ensure_ascii=False))
+    _write(_rules_file(), json.dumps(added, indent=1))
+    try:
+        denied = set((_code_load().get('permissions') or {}).get('deny') or [])
+    except (OSError, ValueError, AttributeError):
+        return False
+    return all(_rule(t) in denied for t in blocked)
+
+
+def permissions_remove():
+    if not claude_code_settings().exists() or not any(_added_rules().values()):
+        _rules_file().unlink(missing_ok=True)
+        return
+    try:
+        data = _code_load()
+    except ValueError:
+        return
+    _backup(claude_code_settings())
+    _without_added(data)
+    _write(claude_code_settings(), json.dumps(data, indent=2, ensure_ascii=False))
+    _rules_file().unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -476,11 +618,40 @@ def status():
                 python=PYTHON)
 
 
+def _connect(target, migrate=False):
+    """A new key for this app and its entry rewritten. The old limits move along: the previous
+    connection's, or (migrate: an app connected before keys) what the per-AI switches allowed."""
+    previous = connections.by_app(target)
+    agent = connections.APPS[target][1]
+    if previous is not None:
+        limits, lifted = previous.get('limits') or [], not previous.get('limits_kept')
+    else:
+        limits, lifted = (sorted(connections.old_limits(agent)) if migrate else []), False
+    record, key = connections.create(target, limits)
+    try:
+        if target in ('codex', 'claude_code'):
+            moved = TARGETS[target][1](key, limits)
+        else:
+            moved = TARGETS[target][1](key)
+    except Exception:
+        connections.remove(cid=record['id'])
+        if previous is not None:   # the old entry and its key stay as they were
+            connections.restore(previous)
+        raise
+    # Old limits the app now enforces itself (read back) are lifted here; else AI Face keeps them.
+    connections.update(record['id'], limits_kept=bool(limits) and not moved and not (lifted and previous))
+    return record
+
+
 def install(target):
-    if target not in TARGETS:
+    if target == 'claude_code_awake':
+        install_server()   # the hooks run the helper copied next to the server
+        hooks_install()
+        return status()
+    if target not in connections.APPS:
         raise ValueError(T('알 수 없는 앱입니다.', 'Unknown app.'))
     install_server()
-    TARGETS[target][1]()
+    _connect(target)
     return status()
 
 
@@ -488,7 +659,33 @@ def remove(target):
     if target not in TARGETS:
         raise ValueError(T('알 수 없는 앱입니다.', 'Unknown app.'))
     TARGETS[target][2]()   # the server file stays: Claude Code or other apps may still use it
+    if target in connections.APPS:
+        connections.remove(app=target)   # its key stops working now, even if its server still runs
     return status()
+
+
+def connect_other(name=''):
+    """"Connect another app…": a key and the entry to paste into that app's MCP settings."""
+    install_server()
+    record, key = connections.create('other', name=name.strip() or T('다른 앱', 'Other app'))
+    entry = {'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_KEY': key}}
+    return dict(connection=connections.public(record), entry={'mcpServers': {NAME: entry}})
+
+
+def lift_limits(cid):
+    """The user lifts a connection's old limits: from now on only that app's own tool rules apply."""
+    connections.update(cid, limits_kept=False)
+
+
+def connected_apps():
+    """For the settings window: every connection, with its app's registration status."""
+    states = status()
+    out = []
+    for c in connections.load():
+        item = connections.public(c)
+        item['status'] = states.get(c['app'], 'on') if c['app'] in connections.APPS else 'on'
+        out.append(item)
+    return out
 
 
 def refresh():
@@ -503,6 +700,13 @@ def refresh():
     for target in connected:
         try:   # one app failing (e.g. Claude Code's command missing) must not stop the others
             if TARGETS[target][0]() == 'other':
-                TARGETS[target][1]()
+                if target in connections.APPS:
+                    _connect(target, migrate=True)   # also moves apps connected before keys
+                else:
+                    TARGETS[target][1]()
         except Exception:
             pass
+    # A connection whose app was removed from it by hand (not through AI Face) is forgotten.
+    for c in connections.load():
+        if c['app'] in connections.APPS and TARGETS[c['app']][0]() == 'off':
+            connections.remove(cid=c['id'])

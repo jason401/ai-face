@@ -54,6 +54,7 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(i18n.lang(), 'en')
 
     def test_tool_catalog_is_compact_english(self):
+        isolate.old_path(self, ai_face_mcp)
         # The app writes the moods for the MCP server, whatever language the app speaks.
         with tempfile.TemporaryDirectory() as tmp, patch.object(paths, 'CATALOG', Path(tmp) / 'moods.json'), \
                 patch.object(ai_face_mcp, 'CATALOG', Path(tmp) / 'moods.json'):

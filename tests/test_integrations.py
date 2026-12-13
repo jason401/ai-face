@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 import isolate  # noqa: E402,F401  (temporary HOME for the whole test run)
 sys.path.insert(0, str(ROOT / 'core'))
-from aiface import integrations, paths, server  # noqa: E402
+from aiface import connections, integrations, paths, server  # noqa: E402
 
 
 class IntegrationTests(unittest.TestCase):
@@ -38,7 +38,10 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(data['theme'], 'dark')
         self.assertIn('other', data['mcpServers'])
         entry = data['mcpServers']['ai-face']
-        self.assertEqual(entry['env'], {'AIFACE_AGENT': 'claude'})
+        self.assertEqual(entry['env']['AIFACE_AGENT'], 'claude')
+        record = connections.find(entry['env']['AIFACE_KEY'])          # its own key, only a hash kept
+        self.assertEqual((record['app'], record['agent'], record['limits']), ('claude', 'claude', []))
+        self.assertNotIn(entry['env']['AIFACE_KEY'], connections.path().read_text())
         self.assertEqual(entry['args'], [str(paths.DATA / 'ai_face_mcp.py')])
         self.assertEqual(integrations.claude_status(), 'on')
         # One standalone file: the same as core/ai_face_mcp.py, no copy of the package.
@@ -48,6 +51,92 @@ class IntegrationTests(unittest.TestCase):
         integrations.remove('claude')
         self.assertEqual(json.loads(cfg.read_text())['mcpServers'], {'other': {'command': 'x'}})
         self.assertEqual(integrations.claude_status(), 'off')
+        self.assertIsNone(connections.find(entry['env']['AIFACE_KEY']))  # refused from the next request on
+
+    def old_settings(self, data):
+        p = patch.object(connections.settings_store, 'load_settings', return_value=data)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_update_moves_codex_with_its_old_limits(self):
+        """Connected before keys, GPT could not read mail etc.: after the update Codex's own file blocks
+        those tools (read back), so AI Face lifts the limit there; other tools stay as they were."""
+        integrations.install_server()
+        cfg = integrations.codex_config()
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text('[mcp_servers.ai-face]\ncommand = "/usr/bin/python3"\nargs = ["%s"]\n\n'
+                       '[mcp_servers.ai-face.env]\nAIFACE_AGENT = "gpt"\n' % integrations.server_path())
+        self.old_settings({'mail': {'apps': {'gpt': False}}, 'messages': {'apps': {'gpt': True}},
+                           'awake': {'apps': {'gpt': False}}})
+        self.assertEqual(integrations.codex_status(), 'other')               # no key yet
+        integrations.refresh()
+        self.assertEqual(integrations.codex_status(), 'on')
+        text = cfg.read_text()
+        record = connections.by_app('codex')
+        self.assertEqual(set(record['limits']), {'calendar', 'calendar_write', 'mail', 'kakao', 'folders',
+                                                 'transcripts', 'awake'})
+        self.assertFalse(record['limits_kept'])                               # Codex enforces them now
+        self.assertIn('"mail_read"', text)
+        self.assertIn('"keep_awake"', text)
+        self.assertNotIn('"messages_read"', text)                             # it was allowed
+        self.assertNotIn('tools.calendar_add_event]', text)                   # blocked, not "approve"
+        self.assertNotIn('tools.keep_awake]', text)
+        self.assertTrue(connections.old_path_open())                          # until Codex restarts
+        integrations.install('codex')                                         # Connect again: limits move along
+        self.assertIn('"mail_read"', cfg.read_text())
+
+    def test_update_keeps_old_limits_for_claude_desktop(self):
+        integrations.install_server()
+        cfg = integrations.claude_config()
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({'mcpServers': {'ai-face': {'command': '/usr/bin/python3',
+                                   'args': [str(integrations.server_path())], 'env': {'AIFACE_AGENT': 'claude'}}}}))
+        self.old_settings({'mail': {'apps': {'claude': False}}})
+        integrations.refresh()
+        record = connections.by_app('claude')
+        self.assertEqual(set(record['limits']), {'mail', 'calendar_write'})   # writing was no AI by default
+        self.assertTrue(record['limits_kept'])                                # Claude's rules: not in a file
+        caller = connections.caller(json.loads(cfg.read_text())['mcpServers']['ai-face']['env']['AIFACE_KEY'])
+        with self.assertRaises(PermissionError):
+            caller.require('mail')
+        caller.require('messages')
+        integrations.lift_limits(record['id'])                                # the user lifts them
+        self.assertFalse(connections.by_app('claude')['limits_kept'])
+        integrations.install('claude')                                        # stays lifted on reconnect
+        self.assertFalse(connections.by_app('claude')['limits_kept'])
+
+    def test_connect_other_and_failed_connect_keeps_the_old_key(self):
+        out = integrations.connect_other('Cursor')
+        key = out['entry']['mcpServers']['ai-face']['env']['AIFACE_KEY']
+        self.assertEqual(connections.find(key)['name'], 'Cursor')
+        self.assertNotIn('hash', out['connection'])
+        cfg = integrations.claude_config()
+        cfg.parent.mkdir(parents=True)
+        integrations.install('claude')
+        first = json.loads(cfg.read_text())['mcpServers']['ai-face']['env']['AIFACE_KEY']
+        with patch.object(integrations, 'claude_install', side_effect=ValueError('disk full')), \
+                patch.dict(integrations.TARGETS, {'claude': (integrations.claude_status,
+                                                             integrations.claude_install, integrations.claude_remove)}):
+            integrations.TARGETS['claude'] = (integrations.claude_status, integrations.claude_install,
+                                              integrations.claude_remove)
+            with self.assertRaises(ValueError):
+                integrations.install('claude')
+        self.assertIsNotNone(connections.find(first))                         # the working key stays
+        self.assertIsNotNone(connections.find(key))                           # other apps untouched
+
+    def test_claude_code_rules_keep_the_users_own(self):
+        cfg = integrations.claude_code_settings()
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({'permissions': {'allow': ['Bash(ls)', 'mcp__ai-face__set_expression'],
+                                                   'deny': ['Read(.env)']}}))
+        self.assertTrue(integrations.permissions_install(['mail']))
+        perms = json.loads(cfg.read_text())['permissions']
+        self.assertEqual(perms['allow'].count('mcp__ai-face__set_expression'), 1)
+        self.assertIn('mcp__ai-face__mail_read', perms['deny'])
+        self.assertIn('Read(.env)', perms['deny'])
+        integrations.permissions_remove()
+        self.assertEqual(json.loads(cfg.read_text())['permissions'],
+                         {'allow': ['Bash(ls)', 'mcp__ai-face__set_expression'], 'deny': ['Read(.env)']})
 
     def test_claude_old_name_is_replaced(self):
         cfg = integrations.claude_config()
@@ -74,8 +163,11 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(integrations.illuminati_status(), 'off')
         integrations.install('illuminati')             # creates the file (and its folder)
         entry = json.loads(cfg.read_text())['mcpServers']['ai-face']
-        self.assertEqual(entry, {'command': '/usr/bin/python3', 'args': [str(integrations.server_path())],
-                                 'env': {'AIFACE_AGENT': 'illuminati'}})
+        key = entry['env']['AIFACE_KEY']
+        # AI Illuminati's launcher passes args, not env: the key is an argument too
+        self.assertEqual(entry, {'command': '/usr/bin/python3', 'args': [str(integrations.server_path()), '--key', key],
+                                 'env': {'AIFACE_AGENT': 'illuminati', 'AIFACE_KEY': key}})
+        self.assertEqual(connections.find(key)['agent'], 'illuminati')
         self.assertTrue(integrations.server_path().is_file())
         self.assertEqual(integrations.illuminati_status(), 'on')
         self.assertTrue(integrations.illuminati_available())
@@ -107,7 +199,12 @@ class IntegrationTests(unittest.TestCase):
         text = cfg.read_text()
         self.assertEqual(integrations.codex_status(), 'on')
         self.assertEqual(text.count('[mcp_servers.ai-face]'), 1)
-        self.assertIn('[mcp_servers.ai-face.env]\nAIFACE_AGENT = "gpt"', text)
+        self.assertIn('[mcp_servers.ai-face.env]\nAIFACE_AGENT = "gpt"\nAIFACE_KEY = "', text)
+        self.assertIn('default_tools_approval_mode = "writes"', text)
+        self.assertIn('[mcp_servers.ai-face.tools.set_expression]\napproval_mode = "approve"', text)
+        self.assertIn('[mcp_servers.ai-face.tools.calendar_add_event]\napproval_mode = "approve"', text)
+        self.assertIn('[mcp_servers.ai-face.tools.update_firmware]\napproval_mode = "prompt"', text)
+        self.assertNotIn('disabled_tools', text)                     # a new connection: nothing blocked
         self.assertNotIn('esp32-face', text)
         self.assertNotIn('/old', text)
         self.assertIn('model = "gpt-5"', text)
@@ -235,11 +332,16 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertEqual(data['theme'], 'dark')
         entry = data['mcpServers']['ai-face']
         self.assertEqual(entry['args'], [str(integrations.server_path())])
-        self.assertEqual(entry['env'], {'AIFACE_AGENT': 'claude'})
+        self.assertEqual(entry['env']['AIFACE_AGENT'], 'claude')
+        self.assertEqual(connections.find(entry['env']['AIFACE_KEY'])['app'], 'claude_code')
+        perms = json.loads(integrations.claude_code_settings().read_text())['permissions']
+        self.assertIn('mcp__ai-face__set_expression', perms['allow'])
+        self.assertIn('mcp__ai-face__update_firmware', perms['ask'])
         self.assertIn('-s user', (self.home / 'calls.log').read_text())
         integrations.remove('claude_code')
         self.assertEqual(integrations.claude_code_status(), 'off')
         self.assertIn('keep', json.loads(cfg.read_text())['mcpServers'])
+        self.assertNotIn('permissions', json.loads(integrations.claude_code_settings().read_text()))
 
     def test_uses_copy_inside_claude_app(self):
         # only the Claude app's Code tab: its own copy of `claude` is used, newest version

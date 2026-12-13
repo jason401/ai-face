@@ -22,6 +22,7 @@ import ai_face_mcp as mcp  # noqa: E402
 
 class Base(unittest.TestCase):
     def setUp(self):
+        isolate.old_path(self, mcp)
         moods.save_settings(transcripts={})
         transcripts.LOG.unlink(missing_ok=True)
         self.home = Path.home().resolve()
@@ -64,11 +65,8 @@ class Base(unittest.TestCase):
 
 class AccessAndSettings(Base):
     def test_defaults_and_master_switch(self):
-        self.assertTrue(transcripts.allowed('claude'))
-        self.assertFalse(transcripts.allowed('gpt'))
-        self.assertFalse(transcripts.allowed('illuminati'))
-        with self.assertRaises(PermissionError):
-            transcripts.listing('gpt')
+        for agent in ('claude', 'gpt', 'illuminati'):   # one switch; the app's own rules pick the AI
+            self.assertTrue(transcripts.allowed(agent))
 
         transcripts.save({'apps': {'gpt': True}})
         self.assertTrue(transcripts.allowed('gpt'))
@@ -78,12 +76,11 @@ class AccessAndSettings(Base):
             with self.assertRaises(PermissionError):
                 transcripts.listing(agent)
 
-        # Turning back on restores per-AI choices.
+        # Turning back on keeps the old per-AI choices (only the old limits read them now).
         s = transcripts.save({'on': True})
         self.assertTrue(s['on'])
-        self.assertTrue(transcripts.allowed('claude'))
-        self.assertTrue(transcripts.allowed('gpt'))
-        self.assertFalse(transcripts.allowed('illuminati'))
+        self.assertTrue(transcripts.allowed('illuminati'))
+        self.assertEqual(transcripts.settings()['apps'], dict(claude=True, gpt=True, illuminati=False))
 
     def test_custom_folder_and_blocked_folders(self):
         custom = Path(tempfile.mkdtemp(dir=self.home, prefix='custom-meetings-'))
@@ -206,6 +203,7 @@ class MCPTools(Base):
             data = Path(home) / 'Library/Application Support/AI Face'
             data.mkdir(parents=True, exist_ok=True)
             (data / 'settings.json').write_text(json.dumps({'weather': {'enabled': False}}))
+            isolate.old_path(self, data=data)   # requests without a key: the old per-AI limits
             m = Path(home) / 'Meetings/2026-11-26_1500_Test'
             m.mkdir(parents=True)
             (m / 'transcript.md').write_text('# Test\n[00:00:05] **Me:** Hello world.\n')

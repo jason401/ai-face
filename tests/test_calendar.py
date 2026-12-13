@@ -89,16 +89,17 @@ class CalendarTests(unittest.TestCase):
     def calls(self):
         return [json.loads(x) for x in Path(str(self.exe) + '.log').read_text().splitlines()]
 
-    def test_claude_reads_today_by_default_gpt_does_not(self):
+    def test_every_ai_reads_today_while_on(self):
         text = cal.events('claude', now=self.now)
         self.assertIn('2026-10-15 Thu', text)
         self.assertIn('- 10-15 Thu 14:00–15:00 Meeting with Prof @ Room 101 [Calendar]', text)
         self.assertIn('10-15 Thu all day Holiday [US Holidays]', text)
         self.assertNotIn('passcode', text)                     # details are off by default
-        with self.assertRaises(PermissionError):
-            cal.events('gpt', now=self.now)
-        cal.save({'apps': {'gpt': True}})
+        # which app may read is that app's own rule now; the old per-AI choice no longer decides here
         self.assertIn('Meeting', cal.events('gpt', now=self.now))
+        cal.save({'apps': {'gpt': False}})
+        self.assertIn('Meeting', cal.events('gpt', now=self.now))
+        self.assertFalse(cal.settings()['apps']['gpt'])       # kept for the old limits (connections.py)
 
     def test_hidden_calendars_details_and_query(self):
         cal.save({'hidden': ['h'], 'details': True})
@@ -124,7 +125,7 @@ class CalendarTests(unittest.TestCase):
         self.assertIn('pwd=abc.1 Password: 42571540', cal.place(loc, True))
 
     def test_one_switch_turns_off_every_ai_and_keeps_the_choices(self):
-        cal.save({'apps': {'gpt': True}, 'write_apps': {'claude': True}, 'confirm': False})
+        cal.save({'apps': {'gpt': True}, 'write': True, 'confirm': False})
         cal.save({'on': False})
         for agent in ('claude', 'gpt'):
             with self.assertRaises(PermissionError):
@@ -133,16 +134,55 @@ class CalendarTests(unittest.TestCase):
             cal.add('claude', {'title': 'x', 'start': '2026-10-15T15:00'})
         self.assertFalse(cal.status()['on'])
         cal.save({'on': True})
-        self.assertTrue(cal.settings()['apps']['gpt'] and cal.can_write('claude'))
+        self.assertTrue(cal.settings()['apps']['gpt'] and cal.can_write('claude') and cal.can_write('gpt'))
         self.assertIn('Meeting', cal.events('gpt', now=self.now))
 
     def test_writing_is_off_until_allowed(self):
         with self.assertRaises(PermissionError):
             cal.add('claude', {'title': 'x', 'start': '2026-10-15T15:00'})
         self.assertNotIn('#e', cal.events('claude', now=self.now))      # no ids for readers only
+        self.assertFalse(cal.settings()['write'])
+
+    def test_write_switch_starts_from_the_old_per_ai_choice(self):
+        moods.save_settings(calendar={'write_apps': {'gpt': True}})
+        self.assertTrue(cal.settings()['write'])                         # some AI could change events before
+        cal.save({'write': False})
+        self.assertFalse(cal.settings()['write'])
+        self.assertTrue(cal.settings()['write_apps']['gpt'])             # the old choice is kept
+
+    def test_confirmed_change_checked_again(self):
+        cal.save({'write': True})
+        answered = []
+
+        def user():
+            for _ in range(100):
+                asks = cal.pending()
+                if asks:
+                    cal.save({'write': False})                          # turned off while the window waited
+                    cal.decide(asks[0]['id'], True)
+                    answered.append(1)
+                    return
+                time.sleep(0.02)
+        t = threading.Thread(target=user); t.start()
+        with self.assertRaises(PermissionError):
+            cal.add('claude', {'title': 'Late', 'start': '2026-10-15T15:00'})
+        t.join()
+        self.assertEqual(answered, [1])
+        cal.save({'write': True, 'confirm': False})
+        self.assertNotIn('Late', cal.events('claude', '2026-10-15', now=self.now))
+
+        def removed():
+            raise PermissionError('disconnected')
+        cal.save({'confirm': True})
+        t = threading.Thread(target=lambda: [time.sleep(0.1), cal.decide(cal.pending()[0]['id'], True)]); t.start()
+        with self.assertRaises(PermissionError):
+            cal.add('claude', {'title': 'Late', 'start': '2026-10-15T15:00'}, still=removed)
+        t.join()
+        cal.save({'confirm': False})
+        self.assertNotIn('Late', cal.events('claude', '2026-10-15', now=self.now))
 
     def test_add_change_delete_undo_without_asking(self):
-        cal.save({'write_apps': {'claude': True}, 'confirm': False})
+        cal.save({'write': True, 'confirm': False})
         text = cal.add('claude', {'title': 'Kristen', 'start': '2026-10-15T15:00'})
         self.assertTrue(text.startswith('Added: 10-15 Thu 15:00–16:00 Kristen [Calendar] #e'))   # default calendar
         listing = cal.events('claude', '2026-10-15', now=self.now)
@@ -165,14 +205,14 @@ class CalendarTests(unittest.TestCase):
         self.assertNotIn('Kristen', cal.events('claude', '2026-10-15', now=self.now))
 
     def test_writable_calendars_choice(self):
-        cal.save({'write_apps': {'claude': True}, 'confirm': False, 'writable': ['home']})
+        cal.save({'write': True, 'confirm': False, 'writable': ['home']})
         self.assertIn('[Home]', cal.add('claude', {'title': 'Gym', 'start': '2026-10-16T07:00'}))
         with self.assertRaises(PermissionError):
             cal.add('claude', {'title': 'x', 'start': '2026-10-16T07:00', 'calendar': 'Calendar'})
         self.assertEqual({c['id']: c['write'] for c in cal.status()['calendars']}, {'w': False, 'h': False, 'home': True})
 
     def test_change_waits_for_the_users_ok(self):
-        cal.save({'write_apps': {'claude': True}})
+        cal.save({'write': True})
         answers = []
 
         def user(allow):
@@ -194,7 +234,7 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(cal.pending(), [])
 
     def test_safety_fixes(self):
-        cal.save({'write_apps': {'claude': True}, 'confirm': False})
+        cal.save({'write': True, 'confirm': False})
         first = cal.add('claude', {'title': 'Kristen', 'start': '2026-10-15T15:00'})
         again = cal.add('claude', {'title': 'Kristen', 'start': '2026-10-15T15:00'})
         self.assertTrue(again.startswith('Already there'))                       # no duplicate

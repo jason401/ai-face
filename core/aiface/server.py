@@ -25,6 +25,8 @@ from . import integrations
 from . import mail_access
 from . import kakao_access
 from . import messages_access
+from . import whatsapp_access
+from . import connections
 from . import mirror_access
 from . import transcript_access
 from . import updater
@@ -242,6 +244,34 @@ def _stream_reply(device, path, headers, body):
         return 400, reply
 
 
+# Routes the AIs use (through the MCP server) and the feature each needs. They need the token and
+# the connection's key (connections.py): a removed key is refused, and the agent comes from the key.
+AI_ROUTES = {
+    '/calendar/events': 'calendar', '/calendar/list': 'calendar',
+    '/mail/messages': 'mail', '/mail/read': 'mail',
+    '/messages/chats': 'messages', '/messages/read': 'messages', '/messages/search': 'messages',
+    '/whatsapp/chats': 'whatsapp', '/whatsapp/read': 'whatsapp', '/whatsapp/search': 'whatsapp',
+    '/kakao/ai_status': 'kakao', '/kakao/chats': 'kakao', '/kakao/read': 'kakao', '/kakao/search': 'kakao',
+    '/folders/list': 'folders', '/folders/files': 'folders', '/folders/search': 'folders', '/folders/read': 'folders',
+    '/transcripts/list': 'transcripts', '/transcripts/search': 'transcripts', '/transcripts/read': 'transcripts',
+}
+
+
+# /api actions the MCP server sends ('awake' only with minutes 0: release_awake all=true).
+AI_ACTIONS = ('emotion', 'timer', 'mode', 'photo_show', 'firmware', 'awake_acquire', 'awake_release', 'awake')
+
+
+def ai_caller(headers, agent, feature=None, mirror_ok=False):
+    """The connection behind an AI's request (PermissionError when refused). mirror_ok: a KakaoTalk call
+    the viewing Mac forwarded through MirrorHost; that Mac checked its own caller already."""
+    if mirror_ok and headers.get('X-AIFace-Mirror') == '1' and not headers.get('X-AIFace-Key'):
+        return connections.Caller(agent=agent)
+    who = connections.caller(headers.get('X-AIFace-Key'), agent)
+    if feature:
+        who.require(feature)
+    return who
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--no-browser', action='store_true')   # accepted for old launchers
@@ -312,6 +342,16 @@ def main():
         def handle_get(self):
             if not self.allowed():
                 return self.reply(403, {'error': 'Invalid host'})
+            self.ai_agent = None
+            feature = AI_ROUTES.get(urllib.parse.urlparse(self.path).path)
+            if feature:
+                if self.headers.get('X-ESP-Token') != token:
+                    return self.reply(403, {'message': 'Invalid token'})
+                claimed = (urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('agent') or [None])[0]
+                try:
+                    self.ai_agent = ai_caller(self.headers, claimed, feature, mirror_ok=feature == 'kakao').agent
+                except PermissionError as exc:
+                    return self.reply(403, {'message': str(exc)})
             if self.path == '/':
                 return self.reply(200, 'AI Face ' + VERSION, 'text/plain')
             if self.path == '/emotions':
@@ -374,9 +414,9 @@ def main():
                         return self.reply(200, calendar_access.status())
                     if route == '/calendar/events':
                         return self.reply(200, {'text': calendar_access.events(
-                            arg('agent'), arg('start'), arg('end'), arg('q'))})
+                            self.ai_agent, arg('start'), arg('end'), arg('q'))})
                     if route == '/calendar/list':
-                        return self.reply(200, {'text': calendar_access.calendar_names(arg('agent'))})
+                        return self.reply(200, {'text': calendar_access.calendar_names(self.ai_agent)})
                 except PermissionError as exc:
                     return self.reply(403, {'message': str(exc)})
                 except ValueError as exc:
@@ -393,10 +433,10 @@ def main():
                         return self.reply(200, mail_access.status())
                     if route == '/mail/messages':
                         return self.reply(200, {'text': mail_access.messages(
-                            arg('agent'), arg('days'), arg('q'), arg('unread') == '1', arg('limit'),
+                            self.ai_agent, arg('days'), arg('q'), arg('unread') == '1', arg('limit'),
                             fresh=arg('fresh') == '1')})
                     if route == '/mail/read':
-                        return self.reply(200, {'text': mail_access.read(arg('agent'), arg('id'))})
+                        return self.reply(200, {'text': mail_access.read(self.ai_agent, arg('id'))})
                 except PermissionError as exc:
                     return self.reply(403, {'message': str(exc)})
                 except ValueError as exc:
@@ -413,13 +453,36 @@ def main():
                         return self.reply(200, messages_access.status())
                     if route == '/messages/chats':
                         return self.reply(200, {'text': messages_access.chats(
-                            arg('agent'), arg('days'), arg('q'), arg('unread') == '1', arg('limit'))})
+                            self.ai_agent, arg('days'), arg('q'), arg('unread') == '1', arg('limit'))})
                     if route == '/messages/read':
                         return self.reply(200, {'text': messages_access.read(
-                            arg('agent'), arg('id'), arg('limit'), arg('before'))})
+                            self.ai_agent, arg('id'), arg('limit'), arg('before'))})
                     if route == '/messages/search':
                         return self.reply(200, {'text': messages_access.search(
-                            arg('agent'), arg('q'), arg('days'), arg('limit'), arg('person'))})
+                            self.ai_agent, arg('q'), arg('days'), arg('limit'), arg('person'))})
+                except PermissionError as exc:
+                    return self.reply(403, {'message': str(exc)})
+                except ValueError as exc:
+                    return self.reply(400, {'message': str(exc)})
+                return self.reply(404, {})
+            if self.path.startswith('/whatsapp/'):   # WhatsApp: token needed (personal data)
+                if self.headers.get('X-ESP-Token') != token:
+                    return self.reply(403, {'message': 'Invalid token'})
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                arg = lambda k: (query.get(k) or [None])[0]
+                route = urllib.parse.urlparse(self.path).path
+                try:
+                    if route == '/whatsapp/status':
+                        return self.reply(200, whatsapp_access.status())
+                    if route == '/whatsapp/chats':
+                        return self.reply(200, {'text': whatsapp_access.chats(
+                            self.ai_agent, arg('days'), arg('q'), arg('unread') == '1', arg('limit'))})
+                    if route == '/whatsapp/read':
+                        return self.reply(200, {'text': whatsapp_access.read(
+                            self.ai_agent, arg('id'), arg('limit'), arg('before'))})
+                    if route == '/whatsapp/search':
+                        return self.reply(200, {'text': whatsapp_access.search(
+                            self.ai_agent, arg('q'), arg('days'), arg('limit'), arg('person'))})
                 except PermissionError as exc:
                     return self.reply(403, {'message': str(exc)})
                 except ValueError as exc:
@@ -435,13 +498,13 @@ def main():
                     if route == '/kakao/status':
                         return self.reply(200, kakao_access.status())
                     if route == '/kakao/ai_status':
-                        return self.reply(200, {'text': kakao_access.ai_status(arg('agent'))})
+                        return self.reply(200, {'text': kakao_access.ai_status(self.ai_agent)})
                     if route == '/kakao/chats':
-                        return self.reply(200, {'text': kakao_access.chats(arg('agent'), arg('limit'), arg('unread') == '1')})
+                        return self.reply(200, {'text': kakao_access.chats(self.ai_agent, arg('limit'), arg('unread') == '1')})
                     if route == '/kakao/read':
-                        return self.reply(200, {'text': kakao_access.read(arg('agent'), arg('room'), arg('limit'))})
+                        return self.reply(200, {'text': kakao_access.read(self.ai_agent, arg('room'), arg('limit'))})
                     if route == '/kakao/search':
-                        return self.reply(200, {'text': kakao_access.search(arg('agent'), arg('q'), arg('limit'))})
+                        return self.reply(200, {'text': kakao_access.search(self.ai_agent, arg('q'), arg('limit'))})
                 except PermissionError as exc:
                     return self.reply(403, {'message': str(exc)})
                 except ValueError as exc:
@@ -463,16 +526,16 @@ def main():
                     if route == '/folders/status':
                         return self.reply(200, folder_access.status())
                     if route == '/folders/list':
-                        return self.reply(200, {'text': folder_access.folders_text(arg('agent'))})
+                        return self.reply(200, {'text': folder_access.folders_text(self.ai_agent)})
                     if route == '/folders/files':
                         return self.reply(200, {'text': folder_access.files(
-                            arg('agent'), arg('folder'), arg('path'), arg('recursive') == '1')})
+                            self.ai_agent, arg('folder'), arg('path'), arg('recursive') == '1')})
                     if route == '/folders/search':
                         return self.reply(200, {'text': folder_access.search(
-                            arg('agent'), arg('q'), arg('folder'), arg('content') != '0')})
+                            self.ai_agent, arg('q'), arg('folder'), arg('content') != '0')})
                     if route == '/folders/read':
                         return self.reply(200, {'text': folder_access.read(
-                            arg('agent'), arg('folder'), arg('path'), arg('offset'), arg('first'), arg('last'))})
+                            self.ai_agent, arg('folder'), arg('path'), arg('offset'), arg('first'), arg('last'))})
                 except PermissionError as exc:
                     return self.reply(403, {'message': str(exc)})
                 except (ValueError, OSError) as exc:
@@ -489,13 +552,13 @@ def main():
                         return self.reply(200, transcript_access.status())
                     if route == '/transcripts/list':
                         return self.reply(200, {'text': transcript_access.listing(
-                            arg('agent'), arg('days'), arg('q'), arg('limit'))})
+                            self.ai_agent, arg('days'), arg('q'), arg('limit'))})
                     if route == '/transcripts/search':
                         return self.reply(200, {'text': transcript_access.search(
-                            arg('agent'), arg('q'), arg('limit'))})
+                            self.ai_agent, arg('q'), arg('limit'))})
                     if route == '/transcripts/read':
                         return self.reply(200, {'text': transcript_access.read(
-                            arg('agent'), arg('id'), arg('offset'))})
+                            self.ai_agent, arg('id'), arg('offset'))})
                 except PermissionError as exc:
                     return self.reply(403, {'message': str(exc)})
                 except (ValueError, OSError) as exc:
@@ -504,7 +567,7 @@ def main():
             if self.path == '/awake':   # keep awake, for the helper and the MCP server
                 return self.reply(200, {'text': awake.describe(), 'status': awake.status()})
             if self.path == '/mcp':
-                return self.reply(200, integrations.status())
+                return self.reply(200, dict(integrations.status(), connections=integrations.connected_apps()))
             if self.path == '/weather':
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})
@@ -551,13 +614,16 @@ def main():
                     data = json.loads(self.rfile.read(length))
                     if not isinstance(data, dict):
                         raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
-                    agent, op = data.get('agent'), data.get('op')
+                    who = ai_caller(self.headers, data.get('agent'), 'calendar_write')
+                    who.require('calendar')
+                    agent, op = who.agent, data.get('op')
+                    # who.still: a connection removed while the confirmation waited changes nothing
                     if op == 'add':
-                        text = calendar_access.add(agent, data)
+                        text = calendar_access.add(agent, data, still=who.still)
                     elif op == 'update':
-                        text = calendar_access.update(agent, data.get('id'), data)
+                        text = calendar_access.update(agent, data.get('id'), data, still=who.still)
                     elif op == 'delete':
-                        text = calendar_access.delete(agent, data.get('id'))
+                        text = calendar_access.delete(agent, data.get('id'), still=who.still)
                     else:
                         raise ValueError(T('알 수 없는 요청입니다.', 'Unknown request.'))
                     return self.reply(200, {'text': text})
@@ -599,10 +665,29 @@ def main():
                     if not isinstance(data, dict):
                         raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
                     action = data.get('action')
+                    # An AI's request (the MCP server sends its key; old servers only an agent): a removed
+                    # key is refused, and the ring color / keep-awake owner come from the connection.
+                    ai_request = bool(self.headers.get('X-AIFace-Key')) or (
+                        action == 'emotion' and data.get('agent') not in (None, 'user')) or (
+                        action in ('awake_acquire', 'awake_release') and str(data.get('id', '')).startswith('mcp:'))
+                    if ai_request:
+                        if action not in AI_ACTIONS or (action == 'awake' and data.get('minutes') != 0):
+                            raise PermissionError('Not available to AI apps.')
+                        who = ai_caller(self.headers, data.get('agent') or str(data.get('id', ''))[4:])
+                        if action == 'emotion':
+                            data['agent'] = who.agent
+                        if action in ('awake_acquire', 'awake_release') or (action == 'awake' and data.get('minutes') == 0):
+                            who.require('awake')
+                            if not awake.ai_on():
+                                raise PermissionError(T('사용자가 AI 깨어 있기 요청을 꺼 두었습니다 (설정 → AI → 깨어 있기).',
+                                                        'The user turned off AI keep awake (AI Face settings → AI → Keep awake).'))
+                        if action in ('awake_acquire', 'awake_release'):
+                            data['id'] = 'mcp:' + who.id
+                            data['label'] = who.name
                     # A board that was plugged in after the app started is picked up here.
-                    if action not in ('connect', 'disconnect', 'quit', 'firmware', 'mcp_install', 'mcp_remove',
+                    if action not in ('connect', 'disconnect', 'quit', 'firmware', 'mcp_install', 'mcp_remove', 'mcp_forget',
                                       'awake_acquire', 'awake_release', 'awake_resume', 'awake_settings', 'calendar_settings',
-                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'messages_settings', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
+                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'messages_settings', 'whatsapp_settings', 'mcp_other', 'mcp_lift', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
                                       'update_channel', 'update_check', 'update_install') \
                             and device.fd is None and not device.paused and ports():
                         try:
@@ -678,6 +763,8 @@ def main():
                         mail_access.save(data.get('changes'))
                     elif action == 'messages_settings':
                         messages_access.save(data.get('changes'))
+                    elif action == 'whatsapp_settings':
+                        whatsapp_access.save(data.get('changes'))
                     elif action == 'kakao_settings':
                         kakao_access.save(data.get('changes'))
                     elif action == 'mirror_settings':
@@ -728,8 +815,19 @@ def main():
                             device.message = T('연결했습니다. 30초 안에 AI Illuminati에 적용됩니다.', 'Connected. AI Illuminati picks it up within 30 seconds.')
                         else:
                             device.message = T('연결했습니다. 그 앱을 완전히 종료(Cmd+Q)한 뒤 다시 실행하세요.', 'Connected. Quit that app completely (Cmd+Q) and open it again.')
+                    elif action == 'mcp_other':   # "Connect another app…": the entry is copied by the app
+                        self.reply(200, integrations.connect_other(str(data.get('name') or '')[:60]))
+                        return
+                    elif action == 'mcp_lift':   # the user lifts a connection's old per-AI limits
+                        integrations.lift_limits(str(data.get('id') or ''))
+                    elif action == 'mcp_forget':   # remove one connection (e.g. "another app") by its id
+                        connections.remove(cid=str(data.get('id') or ''))
+                        awake.release('mcp:' + str(data.get('id') or ''))   # its keep-awake request ends too
                     elif action == 'mcp_remove':
+                        gone = connections.by_app(data.get('target'))
                         integrations.remove(data.get('target'))
+                        if gone:
+                            awake.release('mcp:' + gone['id'])
                         if data.get('target') == 'illuminati':
                             device.message = T('연결을 해제했습니다. 30초 안에 AI Illuminati에 적용됩니다.', 'Disconnected. AI Illuminati picks it up within 30 seconds.')
                         else:
@@ -740,6 +838,9 @@ def main():
                         quitting = True
                     else:
                         raise ValueError(T('알 수 없는 요청입니다.', 'Unknown request.'))
+                except PermissionError as exc:
+                    status = 403
+                    device.message = str(exc)
                 except (OSError, ValueError, TypeError) as exc:
                     status = 400
                     if isinstance(exc, OSError):

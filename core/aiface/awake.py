@@ -271,7 +271,8 @@ def _reconcile(state, now, reason=''):
 
 def acquire(lid, minutes, label='', pid=None, auto=False, now=None):
     """Hold (or renew) lease `lid` for `minutes`; with pid, only while that process lives.
-    An AI's lease ('mcp:<ai>') needs that AI allowed in the settings window.
+    An AI's lease ('mcp:<connection>') needs AI keep awake on (which app may ask is the app's own rule;
+    the server checked the connection).
     auto: asked by a hook or an AI, not the user. It is ignored while the user's "Turn off
     all" pause runs; a lease from the user ends that pause. Returns True when held."""
     now = time.time() if now is None else now
@@ -279,10 +280,7 @@ def acquire(lid, minutes, label='', pid=None, auto=False, now=None):
         raise ValueError(T(f'1~{MAX_MINUTES}분 사이로 정해 주세요.', f'Choose 1 to {MAX_MINUTES} minutes.'))
     if not isinstance(lid, str) or not 1 <= len(lid) <= 80:
         raise ValueError('lease id')
-    if lid.startswith('mcp:') and not agent_allowed(lid[4:]):
-        raise ValueError(T('사용자가 이 AI의 깨어 있기 요청을 꺼 두었습니다 (설정 → AI → 깨어 있기).',
-                           'The user turned off keep awake for this AI (AI Face settings → AI → Keep awake).'))
-    if lid.startswith('claude-code:') and not ai_on():
+    if lid.startswith(('mcp:', 'claude-code:')) and not ai_on():
         raise ValueError(T('사용자가 AI 깨어 있기 요청을 꺼 두었습니다 (설정 → AI → 깨어 있기).',
                            'The user turned off AI keep awake (AI Face settings → AI → Keep awake).'))
     if pid is not None and (type(pid) is not int or not _alive(pid)):

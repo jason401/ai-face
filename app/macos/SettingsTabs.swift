@@ -382,6 +382,7 @@ private struct AIFeatureRow: View {
 
 struct AITab: View {
     @ObservedObject var store: SettingsStore
+    @ObservedObject var whatsApp = WhatsAppStore.shared
 
     func statusText(_ s: String) -> String {
         switch s {
@@ -392,16 +393,40 @@ struct AITab: View {
         }
     }
 
+    /// "Connected · 2 hours ago", "Connected · restart that app" (its new key not used yet) or the plain status.
+    func connectionText(_ status: String, _ c: AIConnection?) -> String {
+        guard status == "on", let c = c else { return statusText(status) }
+        if c.used <= 0 { return L("Connected · restart that app") }
+        let ago = RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: c.used), relativeTo: Date())
+        return L("Connected") + " · " + ago
+    }
+
     func appRow(_ title: String, _ status: String, _ target: String, available: Bool = true) -> some View {
-        SettingsRow(title: title) {
-            SettingsStatus(text: available ? statusText(status) : L("Not installed"), ok: status == "on")
-                .help(available ? statusText(status) : L("Not installed"))
-            if available {
-                SettingsAction(title: status == "on" ? L("Disconnect") : L("Connect")) {
-                    store.setAI(target, on: status != "on")
-                }.frame(width: 84)
+        let c = store.connection(target)
+        let text = available ? connectionText(status, c) : L("Not installed")
+        return VStack(spacing: 0) {
+            SettingsRow(title: title) {
+                SettingsStatus(text: text, ok: status == "on")
+                    .help(text)
+                if available {
+                    SettingsAction(title: status == "on" ? L("Disconnect") : L("Connect")) {
+                        store.setAI(target, on: status != "on")
+                    }.frame(width: 84)
+                }
             }
+            if status == "on", let c = c, c.limitsKept { oldLimitsRow(c) }
         }
+    }
+
+    /// AI Face still keeps this app from what the per-AI switches of earlier versions did not allow.
+    func oldLimitsRow(_ c: AIConnection) -> some View {
+        SettingsRow(title: "") {
+            Text(L("Old limits kept:") + " " + c.limits.map(AIConnection.featureName).joined(separator: ", "))
+                .font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            SettingsAction(title: L("Lift")) { store.liftLimits(c) }.fixedSize()
+        }
+        .help(L("Before, AI Face allowed each AI per feature. This app's own tool settings could not be checked, so AI Face still blocks these for it. Lift them when you have set the tools in that app."))
     }
 
     private var foldersSummary: (String, Bool) {
@@ -475,7 +500,7 @@ struct AITab: View {
         let transcribeInfo = transcribeSummary
 
         SettingsPage {
-            SettingsCard(title: L("AI apps")) {
+            SettingsCard(title: L("Connected apps")) {
                 appRow(L("Claude desktop"), store.claude, "claude")
                 Divider()
                 appRow("Codex (GPT)", store.codex, "codex", available: store.codexAvailable)
@@ -486,8 +511,21 @@ struct AITab: View {
                     appRow("AI Illuminati", store.illuminati, "illuminati")
                         .help(L("AI Illuminati shows its plain-chat replies here as its own AI (gold ring), whichever model answers. No restart needed: it applies within 30 seconds."))
                 }
-                SettingsNote(text: store.aiNotice.isEmpty ? L("After connecting or disconnecting, quit that app (⌘Q) and open it again.") : store.aiNotice, lines: 3)
-                    .help(L("Once connected, the AI picks a face for every reply. After connecting or disconnecting, quit that app (⌘Q) and open it again. Ring colors: Claude orange, GPT green, AI Illuminati gold, your own picks white."))
+                ForEach(store.connections.filter { $0.app == "other" }) { c in
+                    Divider()
+                    SettingsRow(title: c.name) {
+                        SettingsStatus(text: connectionText("on", c), ok: true)
+                        SettingsAction(title: L("Disconnect")) { store.forgetConnection(c) }.frame(width: 84)
+                    }
+                    if c.limitsKept { oldLimitsRow(c) }
+                }
+                Divider()
+                SettingsRow(title: L("Other app")) {
+                    SettingsAction(title: L("Connect another app…")) { store.connectOther() }.fixedSize()
+                        .help(L("Copies MCP settings with a new key for an app that is not listed. Paste them into that app's MCP settings; Disconnect here stops it."))
+                }
+                SettingsNote(text: store.aiNotice.isEmpty ? L("Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request.") : store.aiNotice, lines: 3)
+                    .help(L("Once connected, the AI picks a face for every reply. After connecting, quit that app (⌘Q) and open it again. Each app gets its own key; Disconnect removes it. Ring colors: Claude orange, GPT green, AI Illuminati gold, your own picks white."))
             }
 
             SettingsCard(title: L("AI access")) {
@@ -545,6 +583,16 @@ struct AITab: View {
                     switchHelp: L("Off: no AI can read KakaoTalk. Your choices below are kept for when you turn it back on."),
                     active: store.activeAIDetail == .kakaoTalk
                 ) { store.openAIDetail?(.kakaoTalk) }
+                Divider()
+                AIFeatureRow(
+                    title: "WhatsApp",
+                    subtitle: whatsApp.summary.0,
+                    ok: whatsApp.summary.1,
+                    switchTitle: "WhatsApp · " + L("AI access"),
+                    isOn: Binding(get: { whatsApp.on }, set: { whatsApp.set(["on": $0]) }),
+                    switchHelp: L("Off: no AI can read WhatsApp. Your choices below are kept for when you turn it back on."),
+                    active: store.activeAIDetail == .whatsApp
+                ) { store.openAIDetail?(.whatsApp) }
                 if store.awakeSupported {
                     Divider()
                     AIFeatureRow(
@@ -575,22 +623,10 @@ struct AITab: View {
                         active: store.activeAIDetail == .transcribe
                     ) { store.openAIDetail?(.transcribe) }
                 }
-                SettingsNote(text: L("Turn AI access on or off here, or click ⋯ for per-AI and item settings."), lines: 2)
-            }
-
-            SettingsCard(title: L("Other apps")) {
-                SettingsRow(title: L("Server command")) {
-                    SettingsAction(title: L("Copy")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(store.otherAppCommand, forType: .string)
-                    }
-                }
-                SettingsNote(text: store.otherAppCommand, lines: 3)
-                    .font(.system(size: 10, design: .monospaced))
-                    .textSelection(.enabled)
+                SettingsNote(text: L("Turn AI access on or off here (the same for every connected app), or click ⋯ for item settings."), lines: 2)
             }
         }
-        .onAppear { store.loadCalendar(); store.loadMail(); store.loadMessages(); store.loadKakao(); store.loadFolders(); store.loadTranscripts() }
+        .onAppear { store.loadCalendar(); store.loadMail(); store.loadMessages(); whatsApp.load(); store.loadKakao(); store.loadFolders(); store.loadTranscripts() }
     }
 }
 
@@ -806,18 +842,6 @@ func droppedURLs(_ providers: [NSItemProvider], _ done: @escaping ([URL]) -> Voi
     return true
 }
 
-/// One checkbox per AI for a read or write switch (AI Illuminati only when it is installed).
-private func perAICheckboxes(_ store: SettingsStore, _ claude: Bool, _ gpt: Bool, _ illuminati: Bool,
-                             _ set: @escaping (String, Bool) -> Void) -> some View {
-    HStack(spacing: 14) {
-        Toggle("Claude", isOn: Binding(get: { claude }, set: { set("claude", $0) })).fixedSize()
-        Toggle("GPT", isOn: Binding(get: { gpt }, set: { set("gpt", $0) })).fixedSize()
-        if store.illuminatiAvailable {
-            Toggle("AI Illuminati", isOn: Binding(get: { illuminati }, set: { set("illuminati", $0) })).fixedSize()
-        }
-    }.toggleStyle(.checkbox)
-}
-
 func accessStatusRow(_ text: String, ok: Bool, busy: Bool = false, button: String?,
                              title: String = L("Access"), _ action: @escaping () -> Void) -> some View {
     SettingsRow(title: title) {
@@ -840,6 +864,7 @@ struct AIDetailWindowView: View {
             case .calendar: CalendarDetailView(store: store)
             case .mail: MailDetailView(store: store)
             case .messages: MessagesDetailView(store: store)
+            case .whatsApp: WhatsAppDetailView()
             case .kakaoTalk: KakaoDetailView(store: store)
             case .keepAwake: KeepAwakeDetailView(store: store)
             case .transcribe: TranscribeDetailView(store: store)
@@ -860,16 +885,8 @@ struct SharedFoldersDetailView: View {
                     SettingsSwitch(title: L("AI access"), isOn: Binding(get: { store.folderOn }, set: { store.setFolderAccess($0) }))
                         .help(L("Off: no AI can read shared folders. Your choices below are kept for when you turn it back on."))
                 }
-                if store.folderOn {
-                    Divider()
-                    SettingsRow(title: L("Can read")) {
-                        perAICheckboxes(store, store.folderClaude, store.folderGPT, store.folderIlluminati) { ai, on in
-                            store.setFolderApps(ai, on)
-                        }
-                    }
-                }
                 SettingsNote(text: L("Read only. Drop folders below. Hidden and secret files are never shown."), lines: 2)
-                    .help(L("Folders you share here can be listed, searched and read from Claude desktop, Claude Code and Codex on this Mac, by the AIs you allow. Nothing is changed or deleted. Hidden files, keys and .env files are never shown, and paths cannot leave the folder. File text sent to an AI becomes part of that conversation."))
+                    .help(L("Folders you share here can be listed, searched and read from Claude desktop, Claude Code and Codex on this Mac, in the connected AI apps. Nothing is changed or deleted. Hidden files, keys and .env files are never shown, and paths cannot leave the folder. File text sent to an AI becomes part of that conversation."))
             }
 
             SettingsCard(title: L("Shared folders")) {
@@ -951,16 +968,9 @@ struct CalendarDetailView: View {
                 }
                 if store.calOn {
                     Divider()
-                    SettingsRow(title: L("Can read")) {
-                        perAICheckboxes(store, store.calClaude, store.calGPT, store.calIlluminati) { ai, on in
-                            store.setCalendar(["apps": [ai: on]])
-                        }
-                    }
-                    Divider()
-                    SettingsRow(title: L("Can change")) {
-                        perAICheckboxes(store, store.calWriteClaude, store.calWriteGPT, store.calWriteIlluminati) { ai, on in
-                            store.setCalendar(["write_apps": [ai: on]])
-                        }
+                    SettingsRow(title: L("Changes")) {
+                        SettingsSwitch(title: L("AI may change events"), isOn: Binding(get: { store.calWrite }, set: { store.setCalendar(["write": $0]) }))
+                            .help(L("On: AIs may add events, and change or delete events they added through AI Face. Off: the change tools are not offered at all."))
                     }
                     Divider()
                     SettingsRow(title: L("Details")) {
@@ -975,7 +985,7 @@ struct CalendarDetailView: View {
                     }
                 }
                 SettingsNote(text: L("AIs change or delete only events they added. Every change can be undone."), lines: 3)
-                    .help(L("Only the AIs you allow see the calendars you leave on: titles, times and places; notes and attendees only if you turn them on. After a change, quit that AI app (⌘Q) and open it again.")
+                    .help(L("Connected AI apps see the calendars you leave on: titles, times and places; notes and attendees only if you turn them on. After a change, quit that AI app (⌘Q) and open it again.")
                           + "\n\n" + L("AIs may add events to the calendars turned on here, and change or delete only events they added through AI Face; never anyone else's. With asking on, each change waits for your OK in a window. No invitations are sent."))
             }
 
@@ -1060,12 +1070,6 @@ struct MailDetailView: View {
                 }
                 if store.mailOn {
                     Divider()
-                    SettingsRow(title: L("Can read")) {
-                        perAICheckboxes(store, store.mailClaude, store.mailGPT, store.mailIlluminati) { ai, on in
-                            store.setMail(["apps": [ai: on]])
-                        }
-                    }
-                    Divider()
                     SettingsRow(title: L("Links")) {
                         Toggle(L("Hide links and codes"), isOn: Binding(get: { store.mailHideLinks }, set: { store.setMail(["hide_links": $0]) }))
                             .toggleStyle(.checkbox)
@@ -1073,7 +1077,7 @@ struct MailDetailView: View {
                 }
                 SettingsNote(text: L("Read only: never sends, moves, deletes or marks mail as read."), lines: 2)
                     .help(L("AI Face reads the Mail app's inboxes. It never sends, moves or deletes mail, and does not mark it as read.")
-                          + "\n\n" + L("Only the AIs you allow can read the accounts you leave on. With links and codes hidden, a link shows only its site and sign-in codes and passwords are left out. After a change, quit that AI app (⌘Q) and open it again."))
+                          + "\n\n" + L("Connected AI apps can read the accounts you leave on. With links and codes hidden, a link shows only its site and sign-in codes and passwords are left out. After a change, quit that AI app (⌘Q) and open it again."))
             }
 
             if store.mailOn {
@@ -1134,12 +1138,6 @@ struct MessagesDetailView: View {
                 }
                 if store.messagesOn {
                     Divider()
-                    SettingsRow(title: L("Can read")) {
-                        perAICheckboxes(store, store.messagesClaude, store.messagesGPT, store.messagesIlluminati) { ai, on in
-                            store.setMessages(["apps": [ai: on]])
-                        }
-                    }
-                    Divider()
                     SettingsRow(title: L("Codes")) {
                         Toggle(L("Hide codes and links"), isOn: Binding(get: { store.messagesHideCodes }, set: { store.setMessages(["hide_codes": $0]) }))
                             .toggleStyle(.checkbox)
@@ -1158,7 +1156,7 @@ struct MessagesDetailView: View {
                     }
                 }
                 SettingsNote(text: L("Full Disk Access applies to AI Face and everything it runs. Read only: never sends, deletes or marks messages read."), lines: 3)
-                    .help(L("Only the AIs you allow can read the chats you leave on, as names, never numbers. AI Face reads the Messages history on this Mac and never sends, deletes or marks messages as read. After a change, quit that AI app (⌘Q) and open it again."))
+                    .help(L("Connected AI apps can read the chats you leave on, as names, never numbers. AI Face reads the Messages history on this Mac and never sends, deletes or marks messages as read. After a change, quit that AI app (⌘Q) and open it again."))
             }
 
             if store.messagesOn && store.messagesAccess == "allowed" {
@@ -1239,12 +1237,6 @@ struct KakaoDetailView: View {
                     }
                     if store.kakaoOn {
                         Divider()
-                        SettingsRow(title: L("Can read")) {
-                            perAICheckboxes(store, store.kakaoClaude, store.kakaoGPT, store.kakaoIlluminati) { ai, on in
-                                store.setKakao(["apps": [ai: on]])
-                            }
-                        }
-                        Divider()
                         SettingsRow(title: L("Codes")) {
                             Toggle(L("Hide codes and links"), isOn: Binding(get: { store.kakaoHideCodes }, set: { store.setKakao(["hide_codes": $0]) }))
                                 .toggleStyle(.checkbox)
@@ -1269,7 +1261,7 @@ struct KakaoDetailView: View {
                         }
                     }
                     SettingsNote(text: L("Read only: never sends, deletes or marks messages read. Accessibility lets AI Face read KakaoTalk's screen."), lines: 3)
-                        .help(L("Only the AIs you allow can read the rooms you leave on. AI Face reads what KakaoTalk shows through Accessibility; it never opens KakaoTalk's data files. After a change, quit that AI app (⌘Q) and open it again."))
+                        .help(L("Connected AI apps can read the rooms you leave on. AI Face reads what KakaoTalk shows through Accessibility; it never opens KakaoTalk's data files. After a change, quit that AI app (⌘Q) and open it again."))
                 }
 
                 if store.kakaoOn && store.kakaoState == "ready" {
@@ -1368,13 +1360,6 @@ struct KeepAwakeDetailView: View {
                                 .toggleStyle(.checkbox)
                                 .help(L("Claude Code: keep the Mac awake while it works"))
                         }
-                        Divider()
-                        SettingsRow(title: L("AI can ask")) {
-                            perAICheckboxes(store, store.awakeClaude, store.awakeGPT, store.awakeIlluminati) { ai, on in
-                                store.setAwakeApps(ai, on)
-                            }
-                            .help(L("Which AIs may keep the Mac awake when you ask them to (up to 4 hours, renewed while they work)."))
-                        }
                     }
                     SettingsNote(text: L("Manual keep awake (menu bar and Terminal) works even when AI access is off."), lines: 2)
                 }
@@ -1399,12 +1384,6 @@ struct TranscribeDetailView: View {
                         .help(L("Off: no AI can read saved transcripts. Your choices below are kept for when you turn it back on."))
                 }
                 if store.transcriptOn {
-                    Divider()
-                    SettingsRow(title: L("Can read")) {
-                        perAICheckboxes(store, store.transcriptClaude, store.transcriptGPT, store.transcriptIlluminati) { ai, on in
-                            store.setTranscripts(["apps": [ai: on]])
-                        }
-                    }
                     if !store.transcriptLast.isEmpty {
                         Divider()
                         SettingsRow(title: L("Last read")) {
@@ -1416,7 +1395,7 @@ struct TranscribeDetailView: View {
                     }
                 }
                 SettingsNote(text: L("Read only: AIs can list, search and read saved transcripts, but cannot start or control transcription."), lines: 3)
-                    .help(L("Only the AIs you allow can read text transcripts saved in the folder below. AIs never start, stop or change transcription, and hidden or secret files are never shown. After a change, quit that AI app (⌘Q) and open it again."))
+                    .help(L("Connected AI apps can read text transcripts saved in the folder below. AIs never start, stop or change transcription, and hidden or secret files are never shown. After a change, quit that AI app (⌘Q) and open it again."))
             }
 
             SettingsCard(title: L("Storage")) {

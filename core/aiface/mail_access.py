@@ -135,18 +135,19 @@ def status():
 
 
 def _any_allowed(conf):
-    return conf['on'] and any(v is True for v in conf['apps'].values())
+    return conf['on']
 
 
-def allowed(agent):
-    conf = settings()
-    return conf['on'] and conf['apps'].get(agent, False) is True
+def allowed(agent=None):
+    """The one switch (the same for every app; which app may use the tools is that app's rule, and
+    'apps' is only kept for the old limits in connections.py). agent is only logged."""
+    return settings()['on']
 
 
 def _require(agent):
     if not allowed(agent):
-        raise PermissionError(T('이 AI는 메일을 읽도록 허용되지 않았습니다 (AI Face 설정 → 메일).',
-                                'This AI is not allowed to read mail (AI Face settings → Mail).'))
+        raise PermissionError(T('사용자가 AI의 메일 사용을 꺼 두었습니다 (AI Face 설정 → AI → 메일).',
+                                'The user turned AI access to mail off (AI Face settings → AI → Mail).'))
 
 
 def clean(text, hide_links):

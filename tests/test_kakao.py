@@ -151,9 +151,7 @@ class KakaoAccessTests(unittest.TestCase):
         self.assertEqual(self.calls(), [], 'nothing runs while it is off')
         self.on()
         self.assertTrue(kakao.allowed('claude'))
-        self.assertFalse(kakao.allowed('gpt'))
-        with self.assertRaisesRegex(PermissionError, r'\[not_allowed\]'):
-            kakao.read('gpt', '연구실')
+        self.assertTrue(kakao.allowed('gpt'))      # one switch; which app may read is the app's own rule
 
     def test_other_settings_survive(self):
         moods.save_settings(messages={'on': False})
@@ -403,6 +401,7 @@ class MCPGate(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'core'))
         import ai_face_mcp
         self.mcp = ai_face_mcp
+        isolate.old_path(self, ai_face_mcp)
 
     def names(self, agent):
         with patch.object(self.mcp, 'agent', return_value=agent):

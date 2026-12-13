@@ -133,11 +133,38 @@ struct LibraryItem: Identifiable, Hashable {
     var id: String { return "\(name)|\(mtime)" }
 }
 
+/// One connected AI app (connections.py): its own key, revoked by Disconnect. limitsKept: AI Face still applies
+/// the per-AI limits of earlier versions to it, because its own tool rules could not be written and read back.
+struct AIConnection: Identifiable, Hashable {
+    let id: String
+    let app: String
+    let name: String
+    let used: Double
+    let limits: [String]
+    let limitsKept: Bool
+
+    static func featureName(_ f: String) -> String {
+        switch f {
+        case "calendar": return L("Calendar")
+        case "calendar_write": return L("Calendar changes")
+        case "mail": return L("Mail")
+        case "messages": return L("Messages")
+        case "whatsapp": return "WhatsApp"
+        case "kakao": return L("KakaoTalk")
+        case "folders": return L("Shared folders")
+        case "transcripts": return L("Transcribe")
+        case "awake": return L("Keep awake")
+        default: return f
+        }
+    }
+}
+
 enum AIDetailSection: String, Equatable {
     case sharedFolders
     case calendar
     case mail
     case messages
+    case whatsApp
     case kakaoTalk
     case keepAwake
     case transcribe
@@ -148,6 +175,7 @@ enum AIDetailSection: String, Equatable {
         case .calendar: return L("Calendar")
         case .mail: return L("Mail")
         case .messages: return L("Messages")
+        case .whatsApp: return "WhatsApp"
         case .kakaoTalk: return L("KakaoTalk")
         case .keepAwake: return L("Keep awake")
         case .transcribe: return L("Transcribe")
@@ -270,6 +298,8 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var illuminatiAvailable = false
     @Published var serverPath = ""
     @Published var helperPath = ""
+    @Published var connections: [AIConnection] = []
+    @Published var calWrite = false   // "AI may change events": one switch, the same for every app
     // Calendar (read only): macOS permission, which AIs may read it, which calendars, details
     @Published var calAccess = ""
     @Published var calOn = true   // one switch for all AIs; the choices below are kept while off
@@ -878,6 +908,7 @@ final class SettingsStore: NSObject, ObservableObject {
             self.calWriteGPT = (writers["gpt"] as? Bool) ?? false
             self.calWriteIlluminati = (writers["illuminati"] as? Bool) ?? false
             self.calConfirm = (s["confirm"] as? Bool) ?? true
+            self.calWrite = (s["write"] as? Bool) ?? false
             self.calendars = ((s["calendars"] as? [[String: Any]]) ?? []).compactMap { c in
                 guard let id = c["id"] as? String else { return nil }
                 return CalendarItem(id: id, title: (c["title"] as? String) ?? id,
@@ -1525,6 +1556,41 @@ final class SettingsStore: NSObject, ObservableObject {
             self.serverPath = (s["server"] as? String) ?? ""
             self.helperPath = (s["helper"] as? String) ?? ""
             self.hooks = (s["claude_code_awake"] as? String) ?? "off"
+            self.connections = ((s["connections"] as? [[String: Any]]) ?? []).compactMap { c in
+                guard let id = c["id"] as? String, let app = c["app"] as? String else { return nil }
+                return AIConnection(id: id, app: app, name: (c["name"] as? String) ?? app,
+                                    used: (c["used"] as? NSNumber)?.doubleValue ?? 0,
+                                    limits: (c["limits"] as? [String]) ?? [], limitsKept: (c["limits_kept"] as? Bool) ?? false)
+            }
+        }
+    }
+
+    func connection(_ app: String) -> AIConnection? { connections.first { $0.app == app } }
+
+    /// The user lifts a connection's old per-AI limits: only that app's own tool rules apply from now on.
+    func liftLimits(_ c: AIConnection) {
+        API.shared.call("mcp_lift", ["id": c.id]) { [weak self] _, _ in self?.refreshAI() }
+    }
+
+    /// Removes one connection (e.g. another app): its key stops working right away.
+    func forgetConnection(_ c: AIConnection) {
+        API.shared.call("mcp_forget", ["id": c.id]) { [weak self] _, _ in self?.refreshAI() }
+    }
+
+    /// "Connect another app…": a new key, and the MCP entry with it copied for that app's settings.
+    func connectOther() {
+        API.shared.call("mcp_other", ["name": L("Other app")]) { [weak self] ok, reply in
+            guard let self = self else { return }
+            if ok, let entry = reply["entry"],
+               let data = try? JSONSerialization.data(withJSONObject: entry, options: [.prettyPrinted, .sortedKeys]),
+               let text = String(data: data, encoding: .utf8) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                self.aiNotice = L("Copied the MCP settings with a new key. Paste them into that app's MCP settings.")
+            } else {
+                self.aiNotice = (reply["message"] as? String) ?? ""
+            }
+            self.refreshAI()
         }
     }
 
@@ -1536,9 +1602,6 @@ final class SettingsStore: NSObject, ObservableObject {
         }
     }
 
-    var otherAppCommand: String {
-        return "/usr/bin/python3 '\(serverPath)'"
-    }
 
     // MARK: Board
 
@@ -1865,6 +1928,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case .calendar: store.loadCalendar()
         case .mail: store.loadMail()
         case .messages: store.loadMessages()
+        case .whatsApp: WhatsAppStore.shared.load()
         case .kakaoTalk: store.loadKakao()
         case .keepAwake: store.refresh(); store.refreshAI()
         case .transcribe: store.loadTranscripts()
