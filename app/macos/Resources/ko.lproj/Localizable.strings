@@ -16,6 +16,7 @@
 "AI apps" = "AI 앱 연결";
 "Connected apps" = "연결된 앱";
 "Connected · restart that app" = "앱을 다시 켜세요";
+"Connected · check it is on in AI Illuminati" = "AI Illuminati에서 켰는지 확인";
 "Old limits kept:" = "옛 제한 유지 중:";
 "Lift" = "풀기";
 "Before, AI Face allowed each AI per feature. This app's own tool settings could not be checked, so AI Face still blocks these for it. Lift them when you have set the tools in that app." = "전에는 AI Face가 기능마다 AI별로 허용했어요. 이 앱의 도구 설정은 AI Face가 확인할 수 없어서, 이 기능들을 계속 막고 있어요. 그 앱에서 도구 허용을 정한 뒤 풀어 주세요.";
@@ -385,7 +386,7 @@
 "Screen light, photos on the board, the photo library and firmware" = "화면 조명, 보드 사진, 사진 보관함, 펌웨어";
 "Screen light, photos and firmware are in Details." = "화면 조명, 사진, 펌웨어는 '자세히…'에 있어요.";
 "Plug in the board to change its settings." = "보드를 연결하면 설정을 바꿀 수 있어요.";
-"AI Illuminati shows its plain-chat replies here as its own AI (gold ring), whichever model answers. No restart needed: it applies within 30 seconds." = "AI Illuminati의 일반 채팅 답을 하나의 AI로 보여줘요(금색 테두리). 안에서 어떤 모델이 답하든 같아요. 다시 실행할 필요 없이 30초 안에 적용돼요.";
+"AI Illuminati shows its replies here as its own AI (gold ring), whichever model answers. After connecting, turn AI Face on in AI Illuminati Settings → MCP if it is off; which tools it may use is set there." = "AI Illuminati의 답을 하나의 AI로 보여줘요(금색 테두리). 안에서 어떤 모델이 답하든 같아요. 연결한 뒤 AI Illuminati 설정 → MCP에서 AI Face가 꺼져 있으면 켜 주세요. 어떤 도구를 쓸지도 거기서 정해요.";
 
 /* Shared General layout and live update progress */
 "Check automatically" = "자동 확인";

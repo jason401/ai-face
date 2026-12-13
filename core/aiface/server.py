@@ -811,8 +811,9 @@ def main():
                         device.set_light(data.get('light'))
                     elif action == 'mcp_install':
                         integrations.install(data.get('target'))
-                        if data.get('target') == 'illuminati':   # it checks the file every 30 seconds
-                            device.message = T('연결했습니다. 30초 안에 AI Illuminati에 적용됩니다.', 'Connected. AI Illuminati picks it up within 30 seconds.')
+                        if data.get('target') == 'illuminati':   # a new or changed server starts off there
+                            device.message = T('연결했습니다. AI Illuminati 설정 → MCP에서 AI Face가 꺼져 있으면 켜 주세요.',
+                                               'Connected. If AI Face is off in AI Illuminati Settings → MCP, turn it on.')
                         else:
                             device.message = T('연결했습니다. 그 앱을 완전히 종료(Cmd+Q)한 뒤 다시 실행하세요.', 'Connected. Quit that app completely (Cmd+Q) and open it again.')
                     elif action == 'mcp_other':   # "Connect another app…": the entry is copied by the app

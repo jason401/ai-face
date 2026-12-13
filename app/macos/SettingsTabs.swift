@@ -396,7 +396,9 @@ struct AITab: View {
     /// "Connected · 2 hours ago", "Connected · restart that app" (its new key not used yet) or the plain status.
     func connectionText(_ status: String, _ c: AIConnection?) -> String {
         guard status == "on", let c = c else { return statusText(status) }
-        if c.used <= 0 { return L("Connected · restart that app") }
+        if c.used <= 0 {   // AI Illuminati keeps a new server off until it is turned on there (or it has not answered yet)
+            return c.app == "illuminati" ? L("Connected · check it is on in AI Illuminati") : L("Connected · restart that app")
+        }
         let ago = RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: c.used), relativeTo: Date())
         return L("Connected") + " · " + ago
     }
@@ -509,7 +511,7 @@ struct AITab: View {
                 if store.illuminatiAvailable {
                     Divider()
                     appRow("AI Illuminati", store.illuminati, "illuminati")
-                        .help(L("AI Illuminati shows its plain-chat replies here as its own AI (gold ring), whichever model answers. No restart needed: it applies within 30 seconds."))
+                        .help(L("AI Illuminati shows its replies here as its own AI (gold ring), whichever model answers. After connecting, turn AI Face on in AI Illuminati Settings → MCP if it is off; which tools it may use is set there."))
                 }
                 ForEach(store.connections.filter { $0.app == "other" }) { c in
                     Divider()

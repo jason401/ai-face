@@ -188,6 +188,81 @@ class IntegrationTests(unittest.TestCase):
             integrations.install('illuminati')
         self.assertEqual(cfg.read_text(), '{broken')
 
+    def test_illuminati_key_from_env_or_argument(self):
+        integrations.install('illuminati')
+        cfg = integrations.illuminati_config()
+        data = json.loads(cfg.read_text())
+        entry = data['mcpServers']['ai-face']
+        key = entry['env']['AIFACE_KEY']
+        entry['args'] = [str(integrations.server_path())]                    # env only (later form)
+        cfg.write_text(json.dumps(data))
+        self.assertEqual(integrations.illuminati_status(), 'on')
+        entry['env'] = {}
+        entry['args'] = [str(integrations.server_path()), '--key', key]     # argument only (older form)
+        cfg.write_text(json.dumps(data))
+        self.assertEqual(integrations.illuminati_status(), 'on')
+        entry['env'] = {'AIFACE_KEY': '  '}                                  # blank env: the argument counts
+        cfg.write_text(json.dumps(data))
+        self.assertEqual(integrations.illuminati_status(), 'on')
+        entry['env'] = {}
+        entry['args'] = [str(integrations.server_path())]                    # no key at all
+        cfg.write_text(json.dumps(data))
+        self.assertEqual(integrations.illuminati_status(), 'other')
+
+    def test_key_files_are_private_and_written_in_one_step(self):
+        import os
+        import stat
+        for target in ('illuminati', 'claude', 'codex'):
+            integrations.claude_config().parent.mkdir(parents=True, exist_ok=True)
+            integrations.codex_config().parent.mkdir(parents=True, exist_ok=True)
+            integrations.install(target)
+        integrations.install('claude')                                       # again: now with a backup
+        for path in integrations.key_files():
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path)
+        backups = [p for p in integrations.claude_config().parent.iterdir() if '.backup-' in p.name]
+        self.assertTrue(backups)
+        for b in backups:
+            self.assertEqual(stat.S_IMODE(b.stat().st_mode), 0o600, b)
+            self.assertEqual([p.name for p in path.parent.iterdir() if p.name.endswith('.tmp')], [], path)
+        # an ordinary file keeps its mode; a new one gets 0644
+        plain = self.home / 'plain.json'
+        plain.write_text('{}')
+        os.chmod(plain, 0o640)
+        integrations._write(plain, '{"a": 1}')
+        self.assertEqual((stat.S_IMODE(plain.stat().st_mode), plain.read_text()), (0o640, '{"a": 1}'))
+        fresh = self.home / 'sub' / 'fresh.json'
+        integrations._write(fresh, 'x')
+        self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o644)
+        # a failed write leaves the file and no temp file behind
+        with patch.object(integrations.os, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                integrations._write(plain, 'broken', private=True)
+        self.assertEqual(plain.read_text(), '{"a": 1}')
+        self.assertEqual([p.name for p in self.home.iterdir() if p.name.endswith('.tmp')], [])
+        # two writers at once never share a temp file: the result is one of the two, whole
+        target = self.home / 'race.json'
+        texts = [json.dumps({'w': i, 'pad': 'x' * 20000}) for i in range(8)]
+        threads = [threading.Thread(target=integrations._write, args=(target, t, True)) for t in texts]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertIn(target.read_text(), texts)
+
+    def test_old_key_files_made_private_on_start(self):
+        import os
+        import stat
+        integrations.install('illuminati')
+        cfg = integrations.illuminati_config()
+        os.chmod(cfg, 0o644)                          # as written by an earlier version
+        other = integrations.claude_config()
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text('{"mcpServers": {}}')       # no AI Face key in it: left alone
+        os.chmod(other, 0o644)
+        integrations.refresh()
+        self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(other.stat().st_mode), 0o644)
+
     def test_codex_toml(self):
         cfg = integrations.codex_config()
         cfg.parent.mkdir(parents=True)

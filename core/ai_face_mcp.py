@@ -33,9 +33,10 @@ sent again (notifications/tools/list_changed) when the user changes a switch.
 
 Each connection has its own key (AIFACE_KEY in the environment, or "--key KEY" as an argument for AI
 Illuminati), written by AI Face's Connect button; it goes with every request and the app refuses a key
-it removed (Disconnect). A connection may still carry old per-AI limits (connections.json limits_kept).
-A server without a key (started before the update) keeps the old per-AI limits until every connection
-has used its key, then it gets nothing.
+it removed (Disconnect). A connection may still carry old per-AI limits (connections.json limits_kept):
+those tools are left out of its list. A server without a key (started before the update) keeps the old
+per-AI limits until every connection has used its key. A refused server (removed key, or no key once keys
+are required) answers initialize, tools/list and tools/call with a JSON-RPC error (-32001) that says why.
 
 The ring around the face shows which AI chose it: Claude orange, GPT green, AI Illuminati gold.
 The AI comes from the connection, else from AIFACE_AGENT (claude / gpt / illuminati; the older
@@ -68,6 +69,9 @@ CLIENT_NAME = ''   # the chat app's name from "initialize"
 WATCH_SECONDS = 3  # how often the tool list is compared, to tell the app when it changed
 REMOVED = ('This app was disconnected from AI Face. The user can connect it again in AI Face settings '
            '→ AI → Connected apps.')
+NO_KEY = ('This AI app connects to AI Face without its key. The user can connect it again in AI Face '
+          'settings → AI → Connected apps, then restart the app.')
+REFUSED = -32001   # JSON-RPC server error: this connection is refused (disconnected, or no key)
 
 
 def _key():
@@ -516,9 +520,15 @@ WHATSAPP_TOOLS = [
 ]
 
 
+def refused():
+    """Why this server's requests are refused (REMOVED / NO_KEY), or None when it may go on."""
+    _, state = connection()
+    return REMOVED if state == 'removed' else NO_KEY if state == 'closed' else None
+
+
 def tools():
     """The same list for every connection: the tools of the features that are on. A disconnected
-    app (unknown key) gets none."""
+    app (unknown key) gets none (handle() answers it with an error)."""
     _, state = connection()
     if state in ('removed', 'closed'):
         return []
@@ -681,11 +691,9 @@ def start_timer(minutes, color='blue'):
 
 
 def call_tool(name, args):
-    _, state = connection()
-    if state in ('removed', 'closed'):
-        raise Failed(REMOVED if state == 'removed' else
-                     'This AI app connects to AI Face without its key. The user can connect it again in AI Face '
-                     'settings → AI → Connected apps, then restart the app.')
+    reason = refused()
+    if reason:
+        raise Failed(reason)
     if name == 'set_expression':
         if not isinstance(args.get('emotion'), str):
             raise ValueError('emotion (string) is required')
@@ -858,6 +866,12 @@ def handle(message):
     rid, method, params = message.get('id'), message.get('method'), message.get('params') or {}
     if 'id' not in message:
         return None
+    if method in ('initialize', 'tools/list', 'tools/call'):
+        # A disconnected app (or one without its key once keys are required) gets an error, not
+        # "connected, 0 tools": the app shows the server as failed, with this message.
+        reason = refused()
+        if reason:
+            return _error(rid, REFUSED, reason)
     if method == 'initialize':
         global CLIENT_NAME
         info = params.get('clientInfo')

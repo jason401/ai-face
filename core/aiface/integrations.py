@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -74,16 +75,59 @@ def illuminati_available():
 def _backup(path):
     if path.exists():
         backup = path.with_name(path.name + time.strftime('.backup-%Y%m%d-%H%M%S'))
-        shutil.copy2(path, backup)
+        info = path.stat()
+        # 0600 before anything is written: it may hold an (older) connection key
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            os.fchmod(f.fileno(), 0o600)   # also when a backup of the same second existed
+            f.write(path.read_bytes())
+        os.utime(backup, ns=(info.st_atime_ns, info.st_mtime_ns))
         return backup
     return None
 
 
-def _write(path, text):
+def _write(path, text, private=False):
+    """Replace path with text in one step: a temp file of its own (two writers never share one) in
+    the same folder, flushed to disk, then renamed over it. private: only the user may read it
+    (0600; files holding a connection key), else the file keeps its mode (new files 0644)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + '.tmp')
-    temp.write_text(text)
-    temp.replace(path)
+    if private:
+        mode = 0o600
+    else:
+        try:
+            mode = path.stat().st_mode & 0o777
+        except OSError:
+            mode = 0o644
+    fd, temp = tempfile.mkstemp(dir=str(path.parent), prefix='.' + path.name + '.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def key_files():
+    """The apps' settings files AI Face writes a connection key into."""
+    return (claude_config(), codex_config(), illuminati_config())
+
+
+def protect_key_files():
+    """Make the key files written by earlier versions (0644) readable only by the user. Only files
+    that hold an AI Face key are touched; their contents are not."""
+    for path in key_files():
+        try:
+            if path.stat().st_mode & 0o077 and 'AIFACE_KEY' in path.read_text():
+                os.chmod(path, 0o600)
+        except (OSError, ValueError):
+            pass
 
 
 def _key_ok(app, key):
@@ -193,7 +237,7 @@ def claude_install(key):
     for old in OLD_NAMES:
         servers.pop(old, None)
     servers[NAME] = _claude_entry(key)
-    _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False))
+    _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
     return False   # Claude desktop's tool rules are not in a file AI Face can write
 
 
@@ -205,15 +249,18 @@ def claude_remove():
         _backup(claude_config())
         for n in names:
             del servers[n]
-        _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False))
+        _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
 
 
 # ---------------------------------------------------------------------------
 # AI Illuminati: JSON like Claude desktop, in its own data folder (docs in AI Illuminati's
-# docs/AI_FACE.md). It reads the file before every plain-chat answer: no restart needed.
+# docs/AI_FACE.md). It only reads the file (every 30 s) and treats ai-face as any MCP server: a new
+# entry, or one whose command changed, stays off until the user turns it on in its Settings → MCP.
 # ---------------------------------------------------------------------------
 def _illuminati_entry(key):
-    # Its launcher passes args but not env (docs/AI_FACE.md), so the key is an argument too.
+    # Earlier AI Illuminati launchers passed args but not env, so the key is an argument too. Dropping
+    # it waits until AI Illuminati leaves secret arguments out of the command it approves (else the
+    # changed arguments turn ai-face off and forget its tool rules).
     return {'command': PYTHON, 'args': [str(server_path()), '--key', key],
             'env': {'AIFACE_AGENT': 'illuminati', 'AIFACE_KEY': key}}
 
@@ -242,14 +289,16 @@ def illuminati_status():
     if not isinstance(entry, dict):
         return 'off'
     args = entry.get('args') or []
-    key = args[2] if len(args) == 3 and args[1] == '--key' else None
+    env = entry.get('env') if isinstance(entry.get('env'), dict) else {}
+    # the same choice as the server file: env AIFACE_KEY (trimmed), else the --key argument
+    key = str(env.get('AIFACE_KEY') or '').strip() or (args[2] if len(args) == 3 and args[1] == '--key' else None)
     return 'on' if args and args[0] == str(server_path()) and _key_ok('illuminati', key) else 'other'
 
 
 def illuminati_install(key):
     data = _illuminati_load()
     data.setdefault('mcpServers', {})[NAME] = _illuminati_entry(key)   # other entries are kept
-    _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False))
+    _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
     return False   # its tool rules live inside AI Illuminati
 
 
@@ -262,7 +311,7 @@ def illuminati_remove():
     if not servers:
         data.pop('mcpServers', None)
     if data:
-        _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False))
+        _write(illuminati_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
     else:
         illuminati_config().unlink(missing_ok=True)   # nothing else was in it
 
@@ -353,7 +402,7 @@ def codex_install(key, limits=()):
     while keep and not keep[-1].strip():
         keep.pop()
     _backup(path)
-    _write(path, '\n'.join(keep + ([''] if keep else []) + _codex_block(key, limits)) + '\n')
+    _write(path, '\n'.join(keep + ([''] if keep else []) + _codex_block(key, limits)) + '\n', private=True)
     _, ours = _codex_split(_codex_text(), (NAME,))
     return _codex_key(ours) == key and set(_tool_rules(limits)[2]) <= _codex_blocked(ours)
 
@@ -367,7 +416,7 @@ def codex_remove():
         _backup(path)
         while keep and not keep[-1].strip():
             keep.pop()
-        _write(path, '\n'.join(keep) + '\n' if keep else '')
+        _write(path, '\n'.join(keep) + '\n' if keep else '', private=True)
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +741,7 @@ def refresh():
     """Run when the app starts: keep the installed server file current, and move apps that
     were connected by an older version (other name or path) to the current registration."""
     install_helper()
+    protect_key_files()
     connected = [t for t, (st, _, _) in TARGETS.items() if st() in ('on', 'other')]
     if connected or server_path().exists():
         install_server()

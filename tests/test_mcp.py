@@ -332,15 +332,51 @@ class KeyTests(Base):
         self.connect(key='key-b', limits=['mail'], limits_kept=False)   # moved to the app's own rules
         self.assertIn('mail_read', self.names())
 
-    def test_removed_key_gets_nothing(self):
+    def test_removed_key_gets_an_error(self):
         self.connect()
         app = self.run_app()
         p = patch.object(mcp, 'KEY', 'some-removed-key'); p.start(); self.addCleanup(p.stop)
-        self.assertEqual(self.names(), [])
-        r = tool('set_expression', emotion='happy')
-        self.assertTrue(r['isError'])
-        self.assertIn('disconnected from AI Face', r['content'][0]['text'])
+        for method, params in (('initialize', {'protocolVersion': '2025-06-18'}), ('tools/list', {}),
+                               ('tools/call', {'name': 'set_expression', 'arguments': {'emotion': 'happy'}})):
+            r = call(method, params)
+            self.assertNotIn('result', r)
+            self.assertEqual(r['error']['code'], mcp.REFUSED)
+            self.assertIn('disconnected from AI Face', r['error']['message'])
+        self.assertEqual(call('ping')['result'], {})
         self.assertEqual(app.calls, [])
+
+    def test_no_key_refused_once_keys_are_required_else_old_limits(self):
+        mcp.CONNECTIONS.write_text(json.dumps({'connections': []}))
+        self.connect()                          # every connection has used its key: the old path is closed
+        p = patch.object(mcp, 'KEY', ''); p.start(); self.addCleanup(p.stop)
+        for method in ('initialize', 'tools/list'):
+            r = call(method)
+            self.assertEqual(r['error']['code'], mcp.REFUSED)
+            self.assertIn('without its key', r['error']['message'])
+        self.connect(key='key-n', used=0)       # an app has not used its new key yet: old path open
+        p = patch.object(mcp, 'KEY', ''); p.start(); self.addCleanup(p.stop)
+        with patch.object(mcp, 'CLIENT_NAME', 'codex'):
+            self.assertIn('result', call('initialize'))
+            names = self.names()
+        self.assertIn('set_expression', names)
+        self.assertNotIn('mail_read', names)    # GPT could not read mail before keys
+
+    def test_disconnect_while_running_announces_then_errors(self):
+        self.connect()
+        call('tools/list')
+        sent = []
+        stop = threading.Event()
+        with patch.object(mcp, 'WATCH_SECONDS', 0.05), patch.object(mcp, '_send', sent.append):
+            t = threading.Thread(target=mcp.watch, args=(stop,), daemon=True)
+            t.start()
+            mcp.CONNECTIONS.write_text(json.dumps({'connections': []}))
+            deadline = time.time() + 3
+            while not sent and time.time() < deadline:
+                time.sleep(0.05)
+            stop.set()
+            t.join(2)
+        self.assertEqual(sent[:1], [{'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}])
+        self.assertEqual(call('tools/list')['error']['code'], mcp.REFUSED)
 
     def test_key_goes_with_every_request_and_agent_from_connection(self):
         self.connect(agent='illuminati', key='key-z')
@@ -469,7 +505,11 @@ class EndToEndTests(unittest.TestCase):
 
             def run(**extra):
                 p = subprocess.run(shim, input=stdin, env=dict(env, **extra), capture_output=True, text=True, timeout=20)
-                return [json.loads(line) for line in p.stdout.splitlines()][1]['result']['content'][0]['text']
+                answers = [json.loads(line) for line in p.stdout.splitlines()]
+                if 'error' in answers[1]:   # refused: initialize and the call both say why
+                    self.assertEqual(answers[0]['error'], answers[1]['error'])
+                    return answers[1]['error']['message']
+                return answers[1]['result']['content'][0]['text']
 
             self.assertEqual(run(), 'app_not_running')
             (data / 'settings.json').write_text(json.dumps({'weather': {'enabled': False}}))
