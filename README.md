@@ -17,7 +17,7 @@ The GitHub download is the starting point. Once installed, choose **Settings →
 - **Use the face.** Pick from 78 animated expressions, choose a color or monochrome menu bar display, and use the panel to start a timer or manage shared folders.
 - **See expression history.** Browse day, week, month or year. Optionally combine history across your Macs using iCloud Drive. History records the time, expression and who picked it.
 - **Transcribe a meeting or call.** On macOS 14.2 or later, turn system audio and microphone input into Markdown on your Mac after everyone agrees. See [Transcribe setup](docs/USER_GUIDE.md#transcribe-text-only).
-- **Choose what connected AIs can access.** Calendar, read-only Mail, Messages and KakaoTalk, shared folders and saved transcripts each have controls for which AIs can use them. Calendar write access has separate controls.
+- **Choose what connected AIs can access.** Like Notion's or Google's MCP servers: each connected app has its own revocable key, and which AI may use which tool is set in that app. In AI Face, Calendar, read-only Mail, Messages, WhatsApp and KakaoTalk, shared folders and saved transcripts each have one switch and their own choices; calendar writing has its own switch.
 - **Keep a MacBook awake for a limited time.** Optional setup enables manual and authorized AI requests with a deadline and battery and temperature safeguards.
 
 The interface supports English and Korean.

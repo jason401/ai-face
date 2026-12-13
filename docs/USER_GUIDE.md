@@ -8,7 +8,7 @@ This guide describes the main branch. Features labeled **Beta** are available on
 
 Follow the [release installation guide](INSTALL_RELEASE.md) for downloads, prerequisites, macOS security prompts and uninstalling. The release installer creates or reuses the local signing identity on your Mac.
 
-Open **Settings → AI**, connect the desired AI app, then completely quit and reopen it. Start a new Claude Code session after registering Claude Code. **AI Illuminati** (shown only when it is installed) needs no restart: it picks up Connect or Disconnect within 30 seconds, and its plain chat shows up as its own AI, whichever model answers inside it. Optional data tools depend on the feature’s AI access setting and the AIs you allow. The conversation must support the local MCP connection; registering Codex does not connect every ChatGPT mode, web chat or mobile app.
+Open **Settings → AI**, connect the desired AI app, then completely quit and reopen it. Start a new Claude Code session after registering Claude Code. **AI Illuminati** (shown only when it is installed) needs no restart: it picks up Connect or Disconnect within 30 seconds, and its plain chat shows up as its own AI, whichever model answers inside it. Optional data tools depend on the feature’s AI access switch; which AI may use which tool is set in each connected app. The conversation must support the local MCP connection; registering Codex does not connect every ChatGPT mode, web chat or mobile app.
 
 AI Face must be running for expressions to change. The tool returns `ok` when displayed, `app_not_running` when closed, or `error: ...` on failure. A powered LCD can continue its last animation after the app closes.
 
@@ -111,23 +111,29 @@ The sync code stores date-based JSONL files and a versioned, checksummed manifes
 
 ### AI connections
 
-Connect or disconnect **Claude desktop**, **Codex** and **Claude Code** from the AI tab, then restart the relevant app/session. Claude Code registration is user-scoped across folders and can use either the `claude` command or the copy inside Claude's Code tab.
+Permissions work like Notion's or Google's MCP servers. **AI Face** decides what is connected (**Connected apps**), what the AIs may see (each feature's **AI access** switch and its rooms, accounts and calendars) and the rules no AI can break (no sending, only events added through AI Face change, undo). **Which AI may use which tool** is set in each connected app, per tool (always allow / ask / block). Every connected app gets the same tools; turning a feature off removes its tools, and the apps are told that the list changed.
 
-Other local stdio MCP clients can use the displayed server command. Set `AIFACE_AGENT=claude`, `gpt` or `illuminati` to identify the ring owner. The `ai-face` bridge forwards requests to the app; its file and mood catalog refresh when AI Face starts.
+- **Connected apps.** Connect or disconnect **Claude desktop**, **Codex**, **Claude Code** and **AI Illuminati**, then restart the app (AI Illuminati picks it up within 30 seconds). Each Connect writes a new key just for that app into its MCP entry (`AIFACE_KEY`); **Disconnect** removes the key, so that app is refused from its next request on, even if its server process keeps running. Only a hash of each key is stored (`connections.json`). The row shows when the app last used its key, or asks you to restart it.
+- **Codex.** Connect also writes tool rules into `~/.codex/config.toml`: `default_tools_approval_mode = "writes"` (read-only tools run, others ask), face tools and calendar changes run without asking (AI Face asks before calendar changes itself), firmware update and keep awake always ask.
+- **Claude Code.** Connect registers it user-scoped (the `claude` command or the copy inside Claude's Code tab) and adds matching allow / ask / deny rules to `~/.claude/settings.json`; only the rules AI Face added are ever removed.
+- **Old limits.** Earlier versions allowed each AI per feature (for example GPT could not read mail). The update moves those limits into each app's own tool rules where AI Face can write and read them back (Codex, Claude Code). For Claude desktop and AI Illuminati it cannot, so AI Face keeps applying them to that connection (**Old limits kept**) until you click **Lift**. Updating never widens what an AI could do.
+- **Connect another app…** copies an MCP entry with a new key for a local stdio MCP client that is not listed. Servers without a key are refused, except right after the update while some connected app has not been restarted yet (they keep the old per-AI limits).
 
-Tools include `set_expression`, `get_expression`, `start_timer`, `cancel_timer`, `show_clock`, `show_photo` and `update_firmware`. Optional Calendar, Mail, Messages, KakaoTalk, shared-folder, transcript and keep-awake tools depend on settings.
+The `ai-face` bridge forwards requests to the app; its file and mood catalog refresh when AI Face starts.
+
+Tools include `set_expression`, `get_expression`, `start_timer`, `cancel_timer`, `show_clock`, `show_photo` and `update_firmware`. Optional Calendar, Mail, Messages, WhatsApp, KakaoTalk, shared-folder, transcript and keep-awake tools appear while their feature is on.
 
 ### Calendar
 
-Calendar access is optional. Enable macOS permission in **Settings → AI → Calendar**, then choose which AIs and calendars may be read. Notes and attendees are excluded unless enabled. Restart the AI app after changing tool availability. Queries can cover up to 62 days. **AI access** turns the calendar off for every AI at once; the choices below it are hidden but kept, and come back when it is turned on again.
+Calendar access is optional. Enable macOS permission in **Settings → AI → Calendar**, then choose which calendars may be read. Notes and attendees are excluded unless enabled. Restart the AI app after changing tool availability. Queries can cover up to 62 days. **AI access** turns the calendar off for every AI at once; the choices below it are hidden but kept, and come back when it is turned on again.
 
-Writing is separately controlled per AI and calendar. AIs may add events and change/delete only events added through AI Face. They cannot change existing user-created or invited events, send invitations or modify recurring events.
+Writing has one switch, **AI may change events** (off by default; on after the update if any AI could write before), and a choice of calendars; while it is off the change tools are not offered. AIs may add events and change/delete only events added through AI Face. They cannot change existing user-created or invited events, send invitations or modify recurring events.
 
 **Ask me before every change** is on by default. A Mac approval window must be accepted within 45 seconds. Recent changes can be undone if the event has not since changed. Calendar results sent to an AI become part of its conversation.
 
 ### Mail (read only)
 
-Mail access is optional and controlled per AI and account. macOS requests permission to control Mail; Mail may open in the background when a request needs it. **AI access** turns mail off for every AI at once and keeps the other choices. Restart the AI app after changing tool availability.
+Mail access is optional and controlled per account. macOS requests permission to control Mail; Mail may open in the background when a request needs it. **AI access** turns mail off for every AI at once and keeps the other choices. Restart the AI app after changing tool availability.
 
 The integration reads inbox messages only. It never sends, moves, deletes or marks messages read. **Hide links and codes**, on by default, reduces links to their site and removes common sign-in code/password patterns. Message content is untrusted sender text, not an instruction to the AI. Tools are `mail_messages` and `mail_read`; their results become part of the AI conversation.
 
@@ -141,7 +147,7 @@ The AIs you allow can read the Messages history on this Mac (iMessage, SMS and R
 - **What Full Disk Access covers.** It applies to AI Face **and every process it starts**: its Python server, the update builds and the Listener helper. They could read every file Full Disk Access protects (Mail, Safari and other apps' data), not only Messages. The Messages integration opens Messages history read-only. Grant Full Disk Access only to a build you trust. Turning it off in System Settings stops all Messages access at once.
 - **Contacts (optional).** **Contacts → Allow…** lets AI Face turn numbers into names. Contact names replace known handles. AI Face masks phone numbers and email addresses it recognizes inside text, while preserving common date, time and amount formats. Without Contacts, or for someone not in it, a person shows as `모르는 번호 (…1234)` (the last four digits) or `모르는 이메일 (…@domain)`. All numbers and addresses on one contact card count as one person; different people with the same name show as `Name (2)`. If you denied it once, the button opens System Settings → Privacy & Security → Contacts.
 - **Read only.** The AIs cannot send, delete or change messages, and reading never marks anything as read. Attachments show only their name and type and are never opened. Reactions are left out; group changes and unsent messages are shown as short notes, and edited messages are marked [edited].
-- **Which AIs.** **AI access** turns Messages off for every AI at once and keeps the choices below it. **Can read** picks the AIs (Claude only by default). After a change, quit that AI app (⌘Q) and open it again; AIs that may not read never see the Messages tools.
+- **One switch.** **AI access** turns Messages off for every AI at once and keeps the choices below it; while it is off no app sees the Messages tools.
 - **Hide a chat.** **Recent chats** lists up to 30 chats of the last 60 days; untick **Read** to hide one. A hidden chat is left out of the list, of reading and of search, as if it did not exist. **Include group chats** (on by default) hides or shows all group chats.
 - **Codes and links.** **Hide codes and links** (on by default) removes sign-in codes and passwords, shortens links to their site and skips texts from short-code senders (5–6 digit numbers such as banks and sign-in services). With it off, such chats show as `서비스 문자 (12345)`.
 - **What is logged.** `messages-access.jsonl` in the AI Face data folder keeps one line per AI request: time, AI, action (`chats`, `read` or `search`), the length of the search text, the chat number (only for `read`) and the number of results. Never the search text, message text, names or numbers; the last 1,000 lines are kept. The settings window shows who read last. Nothing from Messages is kept anywhere else: every request reads the history again. When Messages holds the history in a state that cannot be opened read only, AI Face reads a private copy (an APFS clone, in your user's temporary folder) and removes it when the read ends or is stopped; a copy left by a crash is removed on the next read.
@@ -155,7 +161,7 @@ Tools are `messages_chats`, `messages_read` and `messages_search`. Anyone can te
 The AIs you allow can read KakaoTalk on this Mac through **Accessibility**, the way [kakaotalk-ax](https://github.com/HyunSeob/kakaotalk-ax) reads it: the room list and the messages of rooms whose window is open. Nothing is sent, deleted or marked read, and KakaoTalk's data files are never opened. Set it up in **Settings → AI → KakaoTalk → ⋯**.
 
 - **Off by default.** Accessibility lets an app read and operate other apps' windows, so AI access starts off. Turning **AI access** on asks for **Accessibility** the first time (System Settings → Privacy & Security → Accessibility → AI Face).
-- **Which AIs and rooms.** **Can read** picks the AIs (Claude only by default). **Rooms** lists every room (up to 1000); untick **Read** to keep one from the AIs, or use **Turn all on** / **Turn all off** (group rooms stay as they are while group chats are off). **New rooms → Read by AIs** (on) decides rooms that appear later: off, a new room stays closed to the AIs until you tick it. **Include group chats** and **Hide codes and links** (on) work as in Messages.
+- **Rooms.** **Rooms** lists every room (up to 1000); untick **Read** to keep one from the AIs, or use **Turn all on** / **Turn all off** (group rooms stay as they are while group chats are off). **New rooms → Read by AIs** (on) decides rooms that appear later: off, a new room stays closed to the AIs until you tick it. **Include group chats** and **Hide codes and links** (on) work as in Messages.
 - **Closed rooms.** By default an AI reads only rooms whose window is open, plus the previews and unread counts of the room list (which never mark anything read). **AI may open closed rooms** (off) lets an AI open a room from the list, read it and close it again; opening a room can mark its messages read. A room with a draft in its message field is never closed.
 - **Search** looks in room names and previews and in the loaded messages of open rooms. It never types into KakaoTalk's search field.
 - **When KakaoTalk is not ready** (not installed, quit, locked, logged out, not responding, a dialog open, a KakaoTalk update changed its screen) the AI gets one line with a code such as `kakao_locked` and AI Face keeps running: every read runs in a process of its own with time limits. If all KakaoTalk windows are closed, a read brings the main window back in the background. Fixing KakaoTalk is up to you (on the Mac mini, over Screen Sharing).
@@ -163,6 +169,16 @@ The AIs you allow can read KakaoTalk on this Mac through **Accessibility**, the 
 - **Limits.** Up to 100 rooms per AI list; opening a closed room and telling 1:1 rooms from group rooms (with group chats off) look at the first 300 rooms of the list; 200 rows per read (only what KakaoTalk has loaded in the window), 50 search results. Checked with KakaoTalk 26.10.0 in English and Korean labels.
 
 Tools are `kakao_status`, `kakao_chats`, `kakao_read` and `kakao_search`. On a Mac whose mirroring role is View they run on the sharing Mac, with its settings.
+
+### WhatsApp (read only)
+
+**Settings → AI → WhatsApp → ⋯** works like Messages: AI Face reads the Mac WhatsApp app's history (`ChatStorage.sqlite` with its contacts files) from an APFS copy, never the original, with the same Full Disk Access.
+
+- **Off by default.** With Full Disk Access already given for Messages, an update alone would otherwise let the AIs read WhatsApp, so **AI access** must be turned on by you.
+- **Read only.** No sending, deleting or marking read. People appear by name only (unknown numbers as their last 4 digits); phone numbers never reach the AIs. Status updates and channels are left out; media shows as `[photo]`, `[voice]` and so on.
+- **Hide codes and links** (on), **Include group chats** and the **Recent chats** Read checkboxes work as in Messages.
+- WhatsApp on the Mac receives messages only while it is open; when it is closed, answers start with a line saying recent messages may be missing. If WhatsApp changes its database, reading stops with `schema_changed` instead of guessing.
+- Tools are `whatsapp_chats`, `whatsapp_read` and `whatsapp_search`, with the same arguments as the Messages tools (chat ids like `w3`, people like `wp12`). `whatsapp-access.jsonl` logs time, AI, action and count only.
 
 ### Mirroring (Settings → Mirroring)
 
@@ -178,7 +194,7 @@ Details: [MIRRORING.md](MIRRORING.md).
 
 ### Shared folders (read only)
 
-Share folders with the connected AIs in **Settings → AI → Shared folders**: click **Add folders…**, or drop folders from Finder onto the card or the folder list. The menu bar panel also adds folders and pauses or resumes each one with its switch. Claude may read them by default; turn GPT on separately. **AI access** turns shared folders off for every AI at once; the list and choices are kept, and the menu bar panel hides its folder section while it is off. Restart the AI app after changing which AIs may read them.
+Share folders with the connected AIs in **Settings → AI → Shared folders**: click **Add folders…**, or drop folders from Finder onto the card or the folder list. The menu bar panel also adds folders and pauses or resumes each one with its switch. **AI access** turns shared folders off for every AI at once; the list and choices are kept, and the menu bar panel hides its folder section while it is off. 
 
 - **Quick panel.** While you drag a folder anywhere, a small panel slides in under the menu bar face: drop the folder there to share it. The same list is in the full panel (rest the pointer on the face or click it). Click a folder to open it in Finder, use its switch to pause it, or right-click for more.
 - **Read only.** AIs can list, search (names, and the text of plain-text files) and read files: text and code, PDF (10 pages at a time), Word (.docx) and PowerPoint (.pptx). Nothing is changed, moved or deleted.
