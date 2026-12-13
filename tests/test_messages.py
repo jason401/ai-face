@@ -10,15 +10,40 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.tests.messages_check.verify import build_cli, verify, verify_read, verify_search  # noqa: E402
+from tools.tests.messages_check import verify as messages_check  # noqa: E402
+from tools.tests.messages_check.verify import verify, verify_read, verify_search  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'core'))
 from aiface import messages_access as messages, moods  # noqa: E402
+
+
+def build_cli(root, *, whatsapp=False):
+    """Build the fixture entry point with the Swift sources shared with the app."""
+    sources = messages_check.ROOT / 'app/macos'
+
+    def run(args, **kwargs):
+        if args[:2] == ['xcrun', 'swiftc']:
+            args = [*args, sources / 'SQLiteCopy.swift']
+            if whatsapp:
+                main = root / 'main.swift'
+                dispatch = (
+                    'if CommandLine.arguments.dropFirst().first == "--whatsapp" {\n'
+                    '    exit(WhatsAppCLI.run(Array(CommandLine.arguments.dropFirst(2))))\n'
+                    '}\n'
+                )
+                main.write_text(main.read_text().replace('guard CommandLine.arguments.dropFirst()', dispatch
+                                                         + 'guard CommandLine.arguments.dropFirst()'))
+                args.append(sources / 'WhatsApp.swift')
+        return subprocess.run(args, **kwargs)
+
+    with patch.object(messages_check, 'subprocess', SimpleNamespace(run=run)):
+        return messages_check.build_cli(root)
 
 
 @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('xcrun'), 'needs macOS Swift')
