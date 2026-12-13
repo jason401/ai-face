@@ -294,6 +294,8 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var codexAvailable = false
     @Published var claudeCode = "off"
     @Published var claudeCodeAvailable = false
+    @Published var illuminati = "off"
+    @Published var illuminatiAvailable = false
     @Published var serverPath = ""
     @Published var helperPath = ""
     @Published var connections: [AIConnection] = []
@@ -1530,6 +1532,8 @@ final class SettingsStore: NSObject, ObservableObject {
             self.codexAvailable = (s["codex_available"] as? Bool) ?? false
             self.claudeCode = (s["claude_code"] as? String) ?? "off"
             self.claudeCodeAvailable = (s["claude_code_available"] as? Bool) ?? false
+            self.illuminati = (s["illuminati"] as? String) ?? "off"
+            self.illuminatiAvailable = (s["illuminati_available"] as? Bool) ?? false
             self.serverPath = (s["server"] as? String) ?? ""
             self.helperPath = (s["helper"] as? String) ?? ""
             self.hooks = (s["claude_code_awake"] as? String) ?? "off"

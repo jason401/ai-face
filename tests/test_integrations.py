@@ -188,12 +188,93 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(who.agent, 'other')
             self.assertIn('mail', who.blocked)
 
+    def test_illuminati_like_claude_desktop(self):
+        self.assertFalse(integrations.status()['illuminati_available'])     # not installed: no file made
+        self.assertEqual(integrations.illuminati_status(), 'off')
+        cfg = integrations.illuminati_config()
+        cfg.parent.mkdir(parents=True)                                       # AI Illuminati made its folder
+        self.assertTrue(integrations.status()['illuminati_available'])
+        cfg.write_text(json.dumps({'mcpServers': {'notes': {'command': 'n'}}, 'v': 1}))
+        integrations.install('illuminati')
+        data = json.loads(cfg.read_text())
+        entry = data['mcpServers']['ai-face']
+        key = entry['env']['AIFACE_KEY']
+        # the same entry as for Claude desktop: key only in env, no AI kind (any model answers in it)
+        self.assertEqual(entry, {'command': '/usr/bin/python3', 'args': [str(integrations.server_path())],
+                                 'env': {'AIFACE_KEY': key}})
+        self.assertEqual((data['v'], data['mcpServers']['notes']), (1, {'command': 'n'}))
+        record = connections.find(key)
+        self.assertEqual((record['app'], record['agent'], record['name']), ('illuminati', 'other', 'AI Illuminati'))
+        self.assertEqual(integrations.illuminati_status(), 'on')
+        self.assertTrue(list(cfg.parent.glob('mcp.json.backup-*')))
+        self.assertEqual([c['status'] for c in integrations.connected_apps()], ['on'])
+        integrations.refresh()                                               # nothing to move
+        self.assertEqual(json.loads(cfg.read_text())['mcpServers']['ai-face'], entry)
+        integrations.remove('illuminati')
+        self.assertEqual(json.loads(cfg.read_text()), {'mcpServers': {'notes': {'command': 'n'}}, 'v': 1})
+        self.assertEqual(integrations.illuminati_status(), 'off')
+        self.assertIsNone(connections.find(key))                             # refused from the next request on
+        cfg.write_text('{broken')
+        self.assertEqual(integrations.illuminati_status(), 'error')
+        with self.assertRaises(ValueError):
+            integrations.install('illuminati')
+        self.assertEqual(cfg.read_text(), '{broken')
+        self.assertEqual(connections.load(), [])                             # the failed Connect left no key
+
+    def test_illuminati_entry_of_an_earlier_version_moves_with_its_limits(self):
+        # an earlier AI Face: app 'illuminati', the gold ring kind, the key also as --key argument
+        integrations.illuminati_data().mkdir(parents=True)
+        record, key = connections.create('illuminati', limits=['mail'], kept=True)
+        items = connections.load()
+        items[0]['agent'] = 'illuminati'
+        connections._save(items)
+        integrations.install_server()
+        old = {'command': '/usr/bin/python3', 'args': [str(integrations.server_path()), '--key', key],
+               'env': {'AIFACE_AGENT': 'illuminati', 'AIFACE_KEY': key}}
+        integrations.illuminati_config().write_text(json.dumps({'mcpServers': {'ai-face': old}}))
+        self.assertEqual(integrations.illuminati_status(), 'other')          # older arguments
+        integrations.refresh()
+        entry = json.loads(integrations.illuminati_config().read_text())['mcpServers']['ai-face']
+        self.assertEqual(entry['args'], [str(integrations.server_path())])
+        self.assertIsNone(connections.find(key))                             # a new key replaced the old one
+        moved = connections.find(entry['env']['AIFACE_KEY'])
+        self.assertEqual((moved['app'], moved['agent']), ('illuminati', 'other'))
+        self.assertEqual((moved['limits'], moved['limits_kept']), (['mail'], True))   # old limits carried over
+        self.assertEqual(integrations.illuminati_status(), 'on')
+
+    def test_key_of_another_app_put_into_a_button_app_becomes_its_connection(self):
+        # "Connect another app…" for AI Illuminati, pasted into its mcp.json by hand
+        integrations.illuminati_data().mkdir(parents=True)
+        out = integrations.connect_other('AI Illuminati')
+        old_key = out['entry']['mcpServers']['ai-face']['env']['AIFACE_KEY']
+        items = connections.load()
+        items[0].update(limits=['mail'], limits_kept=True)                   # kept old limits move along
+        connections._save(items)
+        integrations.illuminati_config().write_text(json.dumps(out['entry']))
+        self.assertEqual(integrations.registered_key('illuminati'), old_key)
+        self.assertEqual(integrations.illuminati_status(), 'other')
+        integrations.refresh()
+        self.assertIsNone(connections.find(old_key))                         # no second, forgotten key
+        [record] = connections.load()
+        self.assertEqual((record['app'], record['limits'], record['limits_kept']), ('illuminati', ['mail'], True))
+        self.assertEqual(integrations.illuminati_status(), 'on')
+        # a key of another app's own button is not taken over
+        integrations.claude_config().parent.mkdir(parents=True)
+        integrations.install('claude')
+        claude_key = integrations.registered_key('claude')
+        integrations.illuminati_config().write_text(json.dumps(
+            {'mcpServers': {'ai-face': {'command': 'x', 'args': ['y'], 'env': {'AIFACE_KEY': claude_key}}}}))
+        integrations.refresh()
+        self.assertEqual(connections.find(claude_key)['app'], 'claude')
+        self.assertIsNone(integrations.registered_key('codex'))
+
     def test_key_files_are_private_and_written_in_one_step(self):
         import os
         import stat
-        for target in ('claude', 'codex'):
+        for target in ('claude', 'codex', 'illuminati'):
             integrations.claude_config().parent.mkdir(parents=True, exist_ok=True)
             integrations.codex_config().parent.mkdir(parents=True, exist_ok=True)
+            integrations.illuminati_data().mkdir(parents=True, exist_ok=True)
             integrations.install(target)
         integrations.install('claude')                                       # again: now with a backup
         for path in integrations.key_files():

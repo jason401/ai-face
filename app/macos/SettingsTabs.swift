@@ -506,6 +506,8 @@ struct AITab: View {
                 appRow("Codex (GPT)", store.codex, "codex", available: store.codexAvailable)
                 Divider()
                 appRow("Claude Code", store.claudeCode, "claude_code", available: store.claudeCodeAvailable)
+                Divider()
+                appRow("AI Illuminati", store.illuminati, "illuminati", available: store.illuminatiAvailable)
                 ForEach(store.connections.filter { $0.app == "other" }) { c in
                     Divider()
                     SettingsRow(title: c.name) {

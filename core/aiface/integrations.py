@@ -1,5 +1,5 @@
-"""Connect AI apps to the AI Face MCP server ("ai-face"): Claude desktop, Codex and Claude Code;
-any other MCP app through "Connect another app…" (an entry the user pastes into it).
+"""Connect AI apps to the AI Face MCP server ("ai-face"): Claude desktop, Codex, Claude Code and
+AI Illuminati; any other MCP app through "Connect another app…" (an entry the user pastes into it).
 
 The MCP server is one small file (core/ai_face_mcp.py) that only forwards requests to the
 running app. It is copied to ~/Library/Application Support/AI Face, because macOS does not
@@ -60,6 +60,14 @@ def codex_config():
     return Path.home() / '.codex' / 'config.toml'
 
 
+def illuminati_data():
+    return Path.home() / 'Library' / 'Application Support' / 'AI Illuminati'
+
+
+def illuminati_config():
+    return illuminati_data() / 'mcp.json'
+
+
 def _backup(path):
     if path.exists():
         backup = path.with_name(path.name + time.strftime('.backup-%Y%m%d-%H%M%S'))
@@ -104,7 +112,7 @@ def _write(path, text, private=False):
 
 def key_files():
     """The apps' settings files AI Face writes a connection key into."""
-    return (claude_config(), codex_config())
+    return (claude_config(), codex_config(), illuminati_config())
 
 
 def protect_key_files():
@@ -172,11 +180,14 @@ def remove_server():
 
 
 # ---------------------------------------------------------------------------
-# Claude desktop: JSON, mcpServers.<name>
+# JSON settings files with mcpServers.<name> (Claude desktop, AI Illuminati): the same entry in each,
+# other servers and keys kept, the file backed up first.
 # ---------------------------------------------------------------------------
-def _claude_entry(key):
-    # AIFACE_AGENT: the AI it serves (Claude: orange ring); AIFACE_KEY: this connection's key.
-    return {'command': PYTHON, 'args': [str(server_path())], 'env': {'AIFACE_AGENT': 'claude', 'AIFACE_KEY': key}}
+def _json_entry(key, agent):
+    # AIFACE_AGENT: the AI it serves (Claude: orange ring), left out for an app of any model ('other');
+    # AIFACE_KEY: this connection's key.
+    env = {'AIFACE_KEY': key} if agent == 'other' else {'AIFACE_AGENT': agent, 'AIFACE_KEY': key}
+    return {'command': PYTHON, 'args': [str(server_path())], 'env': env}
 
 
 def _entry_key(entry):
@@ -184,60 +195,88 @@ def _entry_key(entry):
     return env.get('AIFACE_KEY') if isinstance(env, dict) else None
 
 
-def _claude_load():
-    path = claude_config()
+def _json_load(path, label):
     if not path.exists():
         return {}
     try:
         data = json.loads(path.read_text() or '{}')
     except ValueError:
-        raise ValueError(T(f'Claude 설정 파일 형식이 올바르지 않아 고치지 않았습니다: {path}',
-                           f'The Claude settings file is not valid JSON, so it was left alone: {path}'))
+        raise ValueError(T(f'{label} 설정 파일 형식이 올바르지 않아 고치지 않았습니다: {path}',
+                           f'The {label} settings file is not valid JSON, so it was left alone: {path}'))
     if not isinstance(data, dict):
-        raise ValueError(T(f'Claude 설정 파일 형식이 올바르지 않습니다: {path}',
-                           f'The Claude settings file has an unexpected format: {path}'))
+        raise ValueError(T(f'{label} 설정 파일 형식이 올바르지 않습니다: {path}',
+                           f'The {label} settings file has an unexpected format: {path}'))
     return data
 
 
-def claude_status():
-    """'on', 'other' (registered, but an older name or another path), 'off' or 'error'."""
+def _json_status(path, label, app):
+    """'on', 'other' (registered, but an older name, another path or older arguments), 'off' or 'error'."""
     try:
-        servers = _claude_load().get('mcpServers') or {}
+        servers = _json_load(path, label).get('mcpServers') or {}
     except (OSError, ValueError, AttributeError):
         return 'error'
     if not isinstance(servers, dict):
         return 'error'
     entry = servers.get(NAME)
     if isinstance(entry, dict):
-        args = entry.get('args') or []
-        current = args and args[0] == str(server_path()) and _key_ok('claude', _entry_key(entry))
+        current = entry.get('args') == [str(server_path())] and _key_ok(app, _entry_key(entry))
         return 'on' if current else 'other'
     return 'other' if any(isinstance(servers.get(n), dict) for n in OLD_NAMES) else 'off'
 
 
-def claude_install(key):
-    data = _claude_load()
-    _backup(claude_config())
+def _json_install(path, label, entry):
+    data = _json_load(path, label)
+    _backup(path)
     servers = data.setdefault('mcpServers', {})
     if not isinstance(servers, dict):
-        raise ValueError(T('Claude 설정의 mcpServers 형식이 올바르지 않습니다.',
-                           'mcpServers in the Claude settings has an unexpected format.'))
+        raise ValueError(T(f'{label} 설정의 mcpServers 형식이 올바르지 않습니다.',
+                           f'mcpServers in the {label} settings has an unexpected format.'))
     for old in OLD_NAMES:
         servers.pop(old, None)
-    servers[NAME] = _claude_entry(key)
-    _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
-    return False   # Claude desktop's tool rules are not in a file AI Face can write
+    servers[NAME] = entry
+    _write(path, json.dumps(data, indent=2, ensure_ascii=False), private=True)
+    return False   # these apps keep their tool rules where AI Face cannot write them
 
 
-def claude_remove():
-    data = _claude_load()
+def _json_remove(path, label):
+    data = _json_load(path, label)
     servers = data.get('mcpServers')
     names = [n for n in (NAME,) + OLD_NAMES if isinstance(servers, dict) and n in servers]
     if names:
-        _backup(claude_config())
+        _backup(path)
         for n in names:
             del servers[n]
-        _write(claude_config(), json.dumps(data, indent=2, ensure_ascii=False), private=True)
+        _write(path, json.dumps(data, indent=2, ensure_ascii=False), private=True)
+
+
+# Claude desktop: claude_desktop_config.json
+def claude_status():
+    return _json_status(claude_config(), 'Claude', 'claude')
+
+
+def claude_install(key):
+    return _json_install(claude_config(), 'Claude', _json_entry(key, 'claude'))
+
+
+def claude_remove():
+    _json_remove(claude_config(), 'Claude')
+
+
+# AI Illuminati: mcp.json in its data folder, the same format; it runs what is registered there.
+def illuminati_available():
+    return illuminati_data().is_dir()
+
+
+def illuminati_status():
+    return _json_status(illuminati_config(), 'AI Illuminati', 'illuminati')
+
+
+def illuminati_install(key):
+    return _json_install(illuminati_config(), 'AI Illuminati', _json_entry(key, connections.APPS['illuminati'][1]))
+
+
+def illuminati_remove():
+    _json_remove(illuminati_config(), 'AI Illuminati')
 
 
 # ---------------------------------------------------------------------------
@@ -579,23 +618,44 @@ def hooks_remove():
 TARGETS = {'claude': (claude_status, claude_install, claude_remove),
            'codex': (codex_status, codex_install, codex_remove),
            'claude_code': (claude_code_status, claude_code_install, claude_code_remove),
+           'illuminati': (illuminati_status, illuminati_install, illuminati_remove),
            'claude_code_awake': (hooks_status, hooks_install, hooks_remove)}
 
 
 def status():
     return dict(claude=claude_status(), codex=codex_status(), codex_available=codex_available(),
                 claude_code=claude_code_status(), claude_code_available=claude_code_cli() is not None,
+                illuminati=illuminati_status(), illuminati_available=illuminati_available(),
                 claude_code_awake=hooks_status(), server=str(server_path()), helper=str(helper_path()),
                 python=PYTHON)
 
 
+def registered_key(target):
+    """The key in this app's ai-face entry now (None if none or unreadable)."""
+    try:
+        if target == 'codex':
+            return _codex_key(_codex_split(_codex_text(), (NAME,))[1])
+        path = {'claude': claude_config, 'illuminati': illuminati_config, 'claude_code': claude_code_config}[target]()
+        servers = (json.loads(path.read_text() or '{}') or {}).get('mcpServers') if path.exists() else None
+        return _entry_key(servers.get(NAME)) if isinstance(servers, dict) else None
+    except (OSError, ValueError, AttributeError, KeyError):
+        return None
+
+
 def _connect(target, migrate=False):
     """A new key for this app and its entry rewritten. The old limits move along: the previous
-    connection's, or (migrate: an app connected before keys) what the per-AI switches allowed."""
+    connection's, or (migrate: an app connected before keys) what the per-AI switches allowed.
+    A key of "Connect another app…" already put into this app's entry by hand is that app's
+    connection too: the new one takes its place and its limits, and the old key stops working."""
     previous = connections.by_app(target)
+    pasted = None
+    if previous is None:
+        found = connections.find(registered_key(target))
+        pasted = found if found is not None and found.get('app') == 'other' else None
     agent = connections.APPS[target][1]
-    if previous is not None:
-        limits, lifted = previous.get('limits') or [], not previous.get('limits_kept')
+    earlier = previous or pasted
+    if earlier is not None:
+        limits, lifted = earlier.get('limits') or [], not earlier.get('limits_kept')
     else:
         limits, lifted = (sorted(connections.old_limits(agent)) if migrate else []), False
     record, key = connections.create(target, limits)
@@ -609,8 +669,10 @@ def _connect(target, migrate=False):
         if previous is not None:   # the old entry and its key stay as they were
             connections.restore(previous)
         raise
+    if pasted is not None:
+        connections.remove(cid=pasted['id'])
     # Old limits the app now enforces itself (read back) are lifted here; else AI Face keeps them.
-    connections.update(record['id'], limits_kept=bool(limits) and not moved and not (lifted and previous))
+    connections.update(record['id'], limits_kept=bool(limits) and not moved and not (lifted and earlier))
     return record
 
 

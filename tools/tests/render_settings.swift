@@ -38,6 +38,8 @@ import SwiftUI
         store.awakeCommand = true
         store.updateText = String(format: L("New version available (%@)"), "90a4d6e") + "\nNew build\n" + String(format: L("Last checked %@"), "Oct 28, 11:13")
         store.updateAvailable = true
+        store.connections.append(AIConnection(id: "k6", app: "illuminati", name: "AI Illuminati",
+                                              used: Date().timeIntervalSince1970 - 600, limits: [], limitsKept: false))
         store.saverType = "slideshow"
         store.claude = "on"; store.claudeCode = "on"; store.claudeCodeAvailable = true; store.codexAvailable = true
         store.hooks = "on"
@@ -189,6 +191,7 @@ import SwiftUI
         store.kakaoLast = "Read by Claude · 1 min ago"
         // Connected apps: one used a while ago, one waiting for its restart, one keeping old limits.
         store.claude = "on"; store.codex = "on"; store.codexAvailable = true; store.claudeCodeAvailable = true
+        store.illuminati = "on"; store.illuminatiAvailable = true
         store.calWrite = true
         let wallNow = Date().timeIntervalSince1970
         store.connections = [

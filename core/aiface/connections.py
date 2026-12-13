@@ -12,7 +12,7 @@ if its server process keeps running. Only a hash of each key is kept here (conne
 Old limits: before keys, AI Face itself allowed each AI per feature (settings 'apps', e.g. GPT could not
 read mail). When an app is moved to a key, its old limits are written into that app's own tool rules
 where AI Face can write and read them back (Codex config.toml, Claude Code settings.json); for the other
-apps (Claude desktop, other apps) AI Face keeps applying the old limits to that connection
+apps (Claude desktop, AI Illuminati, other apps) AI Face keeps applying the old limits to that connection
 ('limits_kept') until the user lifts them. Requests without a key (servers started before the update)
 keep the old per-AI limits, and are refused once every connection has used its key. Standard library only.
 """
@@ -30,7 +30,8 @@ from . import paths
 FILE = 'connections.json'
 AGENTS = ('claude', 'gpt', 'other')   # the AI kind: ring color and logs ('other': any other MCP app)
 # Connect buttons: target -> (name shown, the AI kind). Any other app connects through "Connect another app…".
-APPS = {'claude': ('Claude desktop', 'claude'), 'codex': ('Codex', 'gpt'), 'claude_code': ('Claude Code', 'claude')}
+APPS = {'claude': ('Claude desktop', 'claude'), 'codex': ('Codex', 'gpt'), 'claude_code': ('Claude Code', 'claude'),
+        'illuminati': ('AI Illuminati', 'other')}   # any model answers in it: the 'other' kind
 # Every feature an AI may be kept from, and its MCP tools (the app-side rules name tools).
 TOOLS = {
     'calendar': ('calendar_events', 'calendar_list'),
