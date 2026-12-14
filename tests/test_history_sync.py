@@ -61,6 +61,60 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(sync.aggregate("local")), 1)
         self.assertEqual(len(sync.aggregate(self.a)), 1)
 
+    def test_app_attribution_survives_sync_and_includes_only_identified_legacy_events(self):
+        day = history._day(self.now)
+
+        def remote(owner, **app):
+            return dict(t=self.now, owner=owner, emotion="happy", device=self.a, **app)
+
+        sync.replicate(self.payload(self.a, rows=[
+            remote("illuminati"),
+            remote("other"),
+            remote("other", app="k12345678", app_name="Cursor"),
+        ]))
+        cache = sync.replicate(self.payload(self.b))["cache"]
+        legacy = copy.deepcopy(cache)
+        del legacy[self.a]["decode_version"]
+        del legacy[self.a]["events"][0]["app"]
+        path = self.cloud / self.a / (day + ".jsonl")
+        original = path.read_bytes()
+        path.unlink()
+        result = sync.replicate(self.payload(self.b, cache=legacy))
+        self.assertTrue(result["pending"])
+        self.assertEqual(result["cache"], legacy)
+        path.write_bytes(original)
+        result = sync.replicate(self.payload(self.b, cache=legacy))
+        self.assertEqual(result["cache"], cache)  # unchanged manifest, re-decoded once
+        self.assertEqual(path.read_bytes(), original)
+
+        sync._identity = dict(id=self.b, imported=True)
+        sync.save_json(sync.folder() / "settings.json", dict(enabled=True))
+        sync.save_json(sync.folder() / "cache.json", cache)
+        history.record("other", "happy", self.now, app="illuminati")
+        history.record("other", "happy", self.now, app="k9abcdef0", app_name="Cursor")
+        history.record("claude", "happy", self.now, app="claude_code")
+        history.record("claude", "happy", self.now, app="claude")
+        history.record("claude", "happy", self.now)
+        history.record("gpt", "happy", self.now, app="codex")
+        before = (history.FOLDER / (day + ".jsonl")).read_bytes()
+
+        for kind in ("day", "week", "month", "year"):
+            result = history.period(kind, day, [], source=sync.aggregate("all", kind, day))
+            counts = {"illuminati": 2, "other": 1, "k12345678": 1, "k9abcdef0": 1,
+                      "claude_code": 1, "claude": 1, "claude_legacy": 1, "codex": 1}
+            self.assertEqual(result["total"], 9)
+            self.assertEqual({app: stats["count"] for app, stats in result["apps"].items()}, counts)
+            self.assertEqual(result["owners"]["other"]["count"], 5)
+            self.assertEqual([result["apps"][app]["name"] for app in ("k12345678", "k9abcdef0")],
+                             ["Cursor", "Cursor"])
+            if kind == "day":
+                self.assertEqual(sum(e["app"] == "illuminati" for e in result["timeline"]), 2)
+            elif kind == "week":
+                self.assertEqual(sum(e["app"] == "illuminati" for r in result["rows"] for e in r["timeline"]), 2)
+            else:
+                self.assertEqual(next(r["app_counts"] for r in result["rows"] if r["app_counts"]), counts)
+        self.assertEqual((history.FOLDER / (day + ".jsonl")).read_bytes(), before)
+
     def test_missing_checksum_failure_and_manifest_deletion(self):
         sync.replicate(self.payload(self.a))
         cache = sync.replicate(self.payload(self.b))["cache"]

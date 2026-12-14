@@ -42,6 +42,7 @@ func secondsText(_ s: Int) -> String {
 }
 
 struct OwnerStats: Equatable {
+    var name = ""
     var count = 0
     var top: [String] = []            // "Happy ×3"
     var groups: [String: Int] = [:]   // emotion group -> count
@@ -50,7 +51,7 @@ struct OwnerStats: Equatable {
 struct TimelineEvent: Identifiable, Equatable {
     let id: Int
     let t: Double                     // seconds since 1970
-    let owner: String
+    let app: String
     let name: String
 }
 
@@ -58,22 +59,32 @@ struct TimelineEvent: Identifiable, Equatable {
 struct PeriodRow: Identifiable, Equatable {
     let id: String                    // yyyy-MM-dd or yyyy-MM
     let label: String                 // weekday, day of the month or month
-    var counts: [String: Int]         // owner -> changes
+    var counts: [String: Int]         // app -> changes
     var events: [TimelineEvent] = []  // week only: that day's changes
     var start = Date()                // week only: that day's midnight
 }
 
-let OWNERS = ["claude", "gpt", "other", "user"]
-let OWNER_LABEL = ["claude": "Claude", "gpt": "GPT", "other": L("Other app"), "user": L("You")]   // short: fits the history label column
-let OWNER_COLOR: [String: Color] = [
-    "claude": Color(nsColor: ownerColor("claude")),
-    "gpt": Color(nsColor: ownerColor("gpt")),
-    // Sky blue on dark backgrounds, a darker blue on light ones (readable as text).
-    "other": Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ownerColor("other") : rgb(20, 140, 200)
-    }),
-    "user": Color.gray,
+private let LEGACY_HISTORY_OWNERS = ["claude", "gpt", "other", "user"]
+private let HISTORY_APP_ORDER = ["claude", "claude_code", "claude_legacy", "codex", "gpt", "illuminati"]
+private let HISTORY_APP_NAMES = [
+    "claude": L("Claude desktop"), "claude_code": "Claude Code", "claude_legacy": "Claude",
+    "codex": "Codex", "gpt": "GPT", "illuminati": "AI Illuminati", "other": L("Other app"), "user": L("You"),
 ]
+
+private func legacyHistoryApp(_ owner: String) -> String {
+    owner == "claude" ? "claude_legacy" : owner
+}
+
+extension AppRingColors {
+    func historyColor(for app: String) -> Color {
+        switch app {
+        case "claude_legacy": return Color(nsColor: ownerColor("claude"))
+        case "gpt", "other": return Color(nsColor: ownerColor(app))
+        case "user": return .gray
+        default: return Color(nsColor: color(for: app))
+        }
+    }
+}
 // Emotion groups by id (from the server), with their names and colors.
 let GROUP_ORDER = ["joy", "love", "wonder", "work", "stance", "oops", "rest", "sad", "tense", "angry", "body"]
 let GROUP_LABEL: [String: String] = [
@@ -415,6 +426,14 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var historyDay = Calendar.current.startOfDay(for: Date())   // any day in the period
     @Published var dayTotal = 0
     @Published var dayStats: [String: OwnerStats] = [:]
+    var historyApps: [String] {
+        let fixed = HISTORY_APP_ORDER + ["other", "user"]
+        let manual = dayStats.keys.filter { !fixed.contains($0) }.sorted {
+            let order = dayStats[$0]?.name.localizedStandardCompare(dayStats[$1]?.name ?? "") ?? .orderedSame
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+        }
+        return (HISTORY_APP_ORDER + manual + ["other", "user"]).filter { (dayStats[$0]?.count ?? 0) > 0 }
+    }
     @Published var timeline: [TimelineEvent] = []
     @Published var periodRows: [PeriodRow] = []
     @Published var historySyncOn = false
@@ -702,10 +721,14 @@ final class SettingsStore: NSObject, ObservableObject {
     func applyHistory(_ s: [String: Any]) {
         dayTotal = (s["total"] as? NSNumber)?.intValue ?? 0
         var stats: [String: OwnerStats] = [:]
-        let owners = (s["owners"] as? [String: Any]) ?? [:]
-        for owner in OWNERS {
-            let o = (owners[owner] as? [String: Any]) ?? [:]
+        let apps = s["apps"] as? [String: Any]
+            ?? Dictionary(uniqueKeysWithValues: ((s["owners"] as? [String: Any]) ?? [:]).map {
+                (legacyHistoryApp($0.key), $0.value)
+            })
+        for (app, raw) in apps {
+            let o = (raw as? [String: Any]) ?? [:]
             var st = OwnerStats()
+            st.name = HISTORY_APP_NAMES[app] ?? (o["name"] as? String) ?? L("Other app")
             st.count = (o["count"] as? NSNumber)?.intValue ?? 0
             st.top = ((o["top"] as? [[String: Any]]) ?? []).map { item in
                 "\((item["name"] as? String) ?? "") ×\((item["count"] as? NSNumber)?.intValue ?? 0)"
@@ -713,14 +736,15 @@ final class SettingsStore: NSObject, ObservableObject {
             for (g, n) in (o["groups"] as? [String: Any]) ?? [:] {
                 st.groups[g] = (n as? NSNumber)?.intValue ?? 0
             }
-            stats[owner] = st
+            stats[app] = st
         }
         dayStats = stats
         func events(_ list: [[String: Any]]) -> [TimelineEvent] {
             return list.enumerated().map { pair in
                 let e = pair.element
                 return TimelineEvent(id: pair.offset, t: (e["t"] as? NSNumber)?.doubleValue ?? 0,
-                                     owner: (e["owner"] as? String) ?? "user", name: (e["name"] as? String) ?? "")
+                                     app: (e["app"] as? String) ?? legacyHistoryApp((e["owner"] as? String) ?? "user"),
+                                     name: (e["name"] as? String) ?? "")
             }
         }
         timeline = events((s["timeline"] as? [[String: Any]]) ?? [])
@@ -732,13 +756,15 @@ final class SettingsStore: NSObject, ObservableObject {
         label.setLocalizedDateFormatFromTemplate(kind == "week" ? "E" : kind == "year" ? "MMM" : "d")
         periodRows = ((s["rows"] as? [[String: Any]]) ?? []).map { r in
             let d = (r["day"] as? String) ?? ""
-            var counts: [String: Int] = [:]
-            for owner in OWNERS { counts[owner] = (r[owner] as? NSNumber)?.intValue ?? 0 }
+            let counts = (r["app_counts"] as? [String: Int]) ??
+                Dictionary(uniqueKeysWithValues: LEGACY_HISTORY_OWNERS.map {
+                    (legacyHistoryApp($0), (r[$0] as? NSNumber)?.intValue ?? 0)
+                })
             let date = SettingsStore.dayFormat.date(from: d) ?? month.date(from: d)
             var row = PeriodRow(id: d, label: date.map { label.string(from: $0) } ?? d, counts: counts)
             if let list = r["timeline"] as? [[String: Any]] {
                 row.events = events(list)
-                row.counts = OWNERS.reduce(into: [:]) { c, o in c[o] = row.events.filter { $0.owner == o }.count }
+                row.counts = row.events.reduce(into: [:]) { $0[$1.app, default: 0] += 1 }
                 row.start = date ?? Date()
             }
             return row
@@ -2111,6 +2137,7 @@ struct TimelineTicks: View {
     let events: [TimelineEvent]
     let day: Date
     var height: CGFloat = 30
+    @ObservedObject private var colors = AppRingColors.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -2118,7 +2145,7 @@ struct TimelineTicks: View {
                 RoundedRectangle(cornerRadius: 3).fill(Color.secondary.opacity(0.08))
                 ForEach(events) { e in
                     let x = geo.size.width * CGFloat(max(0, min(86400, e.t - day.timeIntervalSince1970)) / 86400)
-                    Rectangle().fill(OWNER_COLOR[e.owner] ?? .gray)
+                    Rectangle().fill(colors.historyColor(for: e.app))
                         .frame(width: 2, height: max(2, geo.size.height - 6))
                         .offset(x: min(geo.size.width - 2, x))
                         .help(e.name)
@@ -2179,10 +2206,12 @@ struct WeekTimeline: View {
 /// Changes per day (month view) or per month (year view), stacked by who chose the face.
 struct BarChart: View {
     let rows: [PeriodRow]
+    let apps: [String]
     var labelEvery = 1     // label every n-th bar (and the last); a month has too many for all
+    @ObservedObject private var colors = AppRingColors.shared
 
     var body: some View {
-        let totals = rows.map { r in OWNERS.reduce(0) { $0 + (r.counts[$1] ?? 0) } }
+        let totals = rows.map { $0.counts.values.reduce(0, +) }
         let most = max(1, totals.max() ?? 1)
         let spacing: CGFloat = rows.count > 12 ? 2 : 5
         return HStack(alignment: .bottom, spacing: spacing) {
@@ -2192,12 +2221,12 @@ struct BarChart: View {
                         Text(totals[index] > 0 ? compactCount(totals[index]) : "").font(.system(size: 9)).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    VStack(spacing: 1) {
-                        ForEach(OWNERS.reversed(), id: \.self) { owner in
-                            let n = r.counts[owner] ?? 0
+                    VStack(spacing: 0) {
+                        ForEach(apps.reversed(), id: \.self) { app in
+                            let n = r.counts[app] ?? 0
                             if n > 0 {
-                                Rectangle().fill(OWNER_COLOR[owner] ?? .gray)
-                                    .frame(height: max(2, 70 * CGFloat(n) / CGFloat(most)))
+                                Rectangle().fill(colors.historyColor(for: app))
+                                    .frame(height: 70 * CGFloat(n) / CGFloat(most))
                             }
                         }
                     }

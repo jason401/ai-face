@@ -99,7 +99,8 @@ uint32_t frameStart=0, lastDraw=0;
 // 0 = picked in the Mac app (white), 1 = Claude (Anthropic orange #D97757),
 // 2 = GPT (ChatGPT green #10A37F), 3 = any other connected app (sky blue #5AC8FA). "OWNERS" answers
 // how many colors this firmware knows, so the Mac sends the 4th only to boards that have it (older
-// ones would refuse OWNER:3). A new owner "pours" in clockwise from
+// ones would refuse OWNER:3). The RGB flag adds an optional six-digit color to OWNER.
+// A new owner "pours" in clockwise from
 // 12 o'clock with a soft blended edge instead of switching at once.
 const int OWNER_COLORS=4;
 const uint8_t OWNER_RGB[OWNER_COLORS][3]={{255,255,255},{0xD9,0x77,0x57},{0x10,0xA3,0x7F},{0x5A,0xC8,0xFA}};
@@ -117,6 +118,7 @@ RingGeo TIMER_RING;   // r 104-110: countdown timer just inside the owner ring (
 typedef uint16_t (*RingColorFn)(float);
 void perfNote(uint32_t &avg,uint32_t start) { uint32_t d=micros()-start; avg=avg ? (avg*7+d)/8 : d; }
 int owner=0, ringFrom=0;
+uint8_t ownerRgb[3]={255,255,255}, ringFromRgb[3]={255,255,255};
 // Monochrome style (STYLE:1): the face is drawn in grays and the owner ring shows who chose
 // the face by its pattern instead of its color: app = solid, Claude = short dashes,
 // GPT = six long arcs, other apps = 45 dots. Kept across restarts.
@@ -201,7 +203,7 @@ uint16_t ringColor(float a) {
   float u=sweeping?constrain((ringHeadNow-a)/RING_BAND,0.0f,1.0f):1.0f;
   if(mono) return ringOn(u>=0.5f?owner:ringFrom,a)?0xFFFF:C_BLACK;
   u=u*u*(3-2*u);
-  const uint8_t *n=OWNER_RGB[owner], *o=OWNER_RGB[ringFrom];
+  const uint8_t *n=ownerRgb, *o=ringFromRgb;
   return rgb((int)(o[0]+(n[0]-o[0])*u),(int)(o[1]+(n[1]-o[1])*u),(int)(o[2]+(n[2]-o[2])*u));
 }
 // Draw ring segments covering angles a0..a1 (degrees clockwise from 12 o'clock)
@@ -257,11 +259,16 @@ void updateCountdown(uint32_t now) {
 void flushCountdown(const RingGeo &r) {
   if(cdDirty) { ringArc(tft,0,0,240,240,0,360,r,cdColor); cdDirty=false; }
 }
-void setOwner(int who) {
-  if(who==owner) return;             // same AI again: keep the ring (and any sweep) as is
+void setOwner(int who,int32_t color) {
+  uint8_t next[3];
+  if(color<0) memcpy(next,OWNER_RGB[who],sizeof(next));
+  else { next[0]=color>>16; next[1]=color>>8; next[2]=color; }
+  if(who==owner && !memcmp(ownerRgb,next,sizeof(next))) return;
   if(sweeping) ringDirty=true;       // interrupted sweep: repaint everything consistently
-  ringFrom=owner; owner=who;
-  prefs.putInt("owner",owner);
+  ringFrom=owner;
+  memcpy(ringFromRgb,ownerRgb,sizeof(ringFromRgb));
+  memcpy(ownerRgb,next,sizeof(ownerRgb));  // color comes from the Mac, kept only in RAM
+  if(who!=owner) { owner=who; prefs.putInt("owner",owner); }
   if(active>=0 && ringFrom!=owner) { sweeping=true; sweepStart=millis(); headDrawn=0; ringHeadNow=0; }
   else { sweeping=false; ringHeadNow=360.0f+RING_BAND; ringDirty=true; }
 }
@@ -1434,7 +1441,7 @@ void command(char *line) {
      && wi>=0 && wi<=100 && ww>=-100 && ww<=100) {
     setFireWeather(we,wk,wd,wc,wi,ww); Usb.println("OK WEATHER"); return;
   }
-  if(!strcmp(line,"OWNERS")) { Usb.printf("OK OWNERS:%d\r\n",OWNER_COLORS); return; }
+  if(!strcmp(line,"OWNERS")) { Usb.printf("OK OWNERS:%d:RGB\r\n",OWNER_COLORS); return; }
   if(!strcmp(line,"TOUCH")) { Usb.printf("OK TOUCH:%d\r\n",touchChip); return; }
   int style=0, days=0, used=0;
   if(sscanf(line,"CLOCKSTYLE:%d%n",&style,&used)==1 && !line[used] && style>=0 && style<CLOCK_STYLES) {
@@ -1537,7 +1544,12 @@ void command(char *line) {
   }
   n=0;
   if(sscanf(line,"OWNER:%d%n",&slot,&n)==1 && !line[n] && slot>=0 && slot<OWNER_COLORS) {
-    setOwner(slot); Usb.println("OK OWNER"); return;
+    setOwner(slot,-1); Usb.println("OK OWNER"); return;
+  }
+  n=0;
+  if(sscanf(line,"OWNER:%d:%n",&slot,&n)==1 && n>0 && slot>=0 && slot<OWNER_COLORS
+     && strlen(line+n)==6 && strspn(line+n,"0123456789abcdefABCDEF")==6) {
+    setOwner(slot,strtoul(line+n,nullptr,16)); Usb.println("OK OWNER"); return;
   }
   n=0;
   if(sscanf(line,"PLAY:%d%n",&slot,&n)==1 && !line[n] && slot>=0 && slot<SLOTS && validMode(modes[slot])) {
@@ -1568,6 +1580,8 @@ void setup() {
   initRing(OWNER_RING,RING_IN,RING_OUT);
   initRing(TIMER_RING,104,110);
   owner=constrain(prefs.getInt("owner",0),0,OWNER_COLORS-1); ringFrom=owner;
+  memcpy(ownerRgb,OWNER_RGB[owner],sizeof(ownerRgb));
+  memcpy(ringFromRgb,ownerRgb,sizeof(ringFromRgb));
   mono=prefs.getBool("mono",false);
   clockStyle=constrain(prefs.getInt("clockstyle",0),0,CLOCK_STYLES-1);
   if(prefs.getBytesLength("saver")==sizeof(saver)) {

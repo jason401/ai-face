@@ -29,6 +29,7 @@ _wake = threading.Event()
 CLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/AI Face/history/v1/devices"
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
 ID = re.compile(r"^[a-f0-9]{32}$")
+CACHE_DECODER_VERSION = 2   # preserve explicit legacy app attribution
 
 
 def folder():
@@ -336,7 +337,8 @@ def replicate(payload):
             if old and head["generation"] == old["generation"]:
                 if head["files"] != old["files"]:
                     raise ValueError("Conflicting manifest")
-                continue
+                if old.get("decode_version") == CACHE_DECODER_VERSION:
+                    continue
             rows = []
             download([peer / name for name in head["files"]])
             for name, checksum in head["files"].items():
@@ -350,7 +352,7 @@ def replicate(payload):
                 rows.extend(events)
             # Commit the complete verified snapshot, including authoritative empty lists.
             cache[peer.name] = dict(name=head["name"], generation=head["generation"],
-                                   files=head["files"], events=rows)
+                                   files=head["files"], events=rows, decode_version=CACHE_DECODER_VERSION)
         except (OSError, ValueError, TypeError):
             pending = True
     pending = pending or bool(set(cache) - seen - {owner})

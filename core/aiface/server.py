@@ -134,6 +134,7 @@ def watch_board(device, stop, interval=0.25):
             device.poll_events()
             device.stream_tick()
             device.catch_up()
+            device.refresh_owner_ring()
         except OSError:
             device.close()   # unplugged: auto_connect takes over
         except (ValueError, TimeoutError) as exc:
@@ -706,7 +707,8 @@ def main():
                         if preset is None:
                             raise ValueError(T('감정을 선택해 주세요.', 'Choose a mood.'))
                         owner = who.agent if who else data.get('agent', 'user')
-                        device.show_emotion(preset, owner, app_color_key=who.app_color_key if who else None)
+                        device.show_emotion(preset, owner, app_color_key=who.app_color_key if who else None,
+                                            app_name=who.name if who else None)
                     elif action == 'disconnect':
                         device.close()
                         device.paused = True   # until 'connect': lets Arduino IDE use the port

@@ -243,6 +243,7 @@ final class StatusController: NSObject, FacePanelActions {
         name = (v["name"] as? String) ?? ""
         board = (v["board"] as? Bool) ?? false
         Face3D.view = view
+        Face3D.appColorKey = appColorKey
         Face3D.emotion = pendingEmotion
         Face3D.keepUp(board: board, now: now)
         item.button?.toolTip = "AI Face · \(name) · \(ownerName(view.owner))"
@@ -283,9 +284,7 @@ final class StatusController: NSObject, FacePanelActions {
     // MARK: - Drawing
 
     private var menuBarView: FaceView {
-        var styled = view
-        if let appColorKey { styled.ringColor = AppRingColors.shared.customColor(for: appColorKey) }
-        return styled
+        AppRingColors.shared.applying(to: view, for: appColorKey)
     }
 
     @objc func tick() {

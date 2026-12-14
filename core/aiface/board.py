@@ -4,6 +4,7 @@ import datetime
 import importlib
 import fcntl
 import glob
+import json
 import os
 import select
 import termios
@@ -12,12 +13,14 @@ import time
 
 from . import flasher
 from . import history
+from . import paths
 from . import stream
 from .i18n import T
 from . import moods as face_modes
 
 
 WORKING_LIMIT = 180   # seconds a working mood may stay before the face returns to calm
+RING_REFRESH = 3     # recover the RAM-only color if the board resets without dropping USB
 
 
 def ports():
@@ -37,6 +40,9 @@ class Device:
         self.owner = ''  # user / claude / gpt / other: who chose the current face
         self.app_color_key = None  # the connected app's Mac color preference
         self.owner_colors = 3   # owner ring colors the board knows (OWNERS reply), set in prepare()
+        self.owner_rgb = False
+        self.ring_sent = None
+        self.ring_sent_at = 0
         self.photos = []  # photo ids stored on the board
         self.current_photo = -1
         # What the face should show even with no board (menu bar): the last chosen screen.
@@ -73,6 +79,8 @@ class Device:
         self.mode = ''
         self.streaming = False
         self.stream_jpeg = None   # the next board may have other firmware
+        self.owner_rgb = False
+        self.ring_sent = None
 
     def exchange(self, command, expected, payload=b'', timeout=3):
         """Send one line and wait up to `timeout` seconds for its reply. An expected value
@@ -229,8 +237,12 @@ class Device:
             self.exchange(*face_modes.light_command(face_modes.load_settings()['light']))
         except ValueError:
             self.touch = 0   # older firmware: no touch support, one clock design
+        self.owner_rgb = False
+        self.ring_sent = None
         try:
-            self.owner_colors = int(self.exchange('OWNERS', 'OK OWNERS:').split(':')[1])
+            owners = self.exchange('OWNERS', 'OK OWNERS:').split(':')
+            self.owner_colors = int(owners[1])
+            self.owner_rgb = 'RGB' in owners[2:]
         except ValueError:
             self.owner_colors = 3   # older firmware: no 4th ring color (other apps show white)
         self.weather_supported = None
@@ -251,6 +263,7 @@ class Device:
                 self.exchange(*face_modes.timer_command(left, timer['total'], timer['color']))
             else:
                 face_modes.save_settings(timer=None)
+        self.refresh_owner_ring()
 
     def start_timer(self, seconds, color='blue'):
         command = face_modes.timer_command(seconds, seconds, color)  # validate first
@@ -480,7 +493,7 @@ class Device:
             return
         preset = next((m for m in face_modes.emotions() if m['id'] == self.emotion), None)
         if preset:
-            self.upload(preset, self.owner or 'user')
+            self.upload(preset, self.owner or 'user', app_color_key=self.app_color_key)
 
     def refresh_photos(self):
         self.photos, self.current_photo = face_modes.parse_photo_list(self.exchange('PHOTO:LIST', 'OK LIST:'))
@@ -617,18 +630,41 @@ class Device:
         self.screen = 'clock'
         self.message = T('시계를 설정했습니다.', 'Clock shown.')
 
-    def upload(self, mode, owner='user'):
+    def owner_ring_command(self, owner, app_color_key):
+        command, expected = face_modes.owner_command(owner, self.owner_colors)
+        if self.owner_rgb and app_color_key is not None:
+            try:
+                prefs = json.loads((paths.DATA / 'connected-app-colors.json').read_text())
+                rgb = prefs['custom'].get(app_color_key, prefs['defaults'].get(owner))
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
+                rgb = None
+            if type(rgb) is int and 0 <= rgb <= 0xffffff:
+                command += f':{rgb:06X}'
+        return command, expected
+
+    def sync_owner_ring(self, owner, app_color_key, force=False):
+        command, expected = self.owner_ring_command(owner, app_color_key)
+        if force or command != self.ring_sent or time.monotonic() - self.ring_sent_at >= RING_REFRESH:
+            self.exchange(command, expected)
+            self.ring_sent, self.ring_sent_at = command, time.monotonic()
+
+    def refresh_owner_ring(self):
+        # Clock, fire and photos can swipe back to the last face without a new emotion.
+        if self.owner_rgb and not self.streaming and self.owner:
+            self.sync_owner_ring(self.owner, self.app_color_key)
+
+    def upload(self, mode, owner='user', *, app_color_key=None):
         mode = face_modes.validate(mode)
-        owner_line = face_modes.owner_command(owner, self.owner_colors)  # validate before touching the board
+        face_modes.owner_command(owner, self.owner_colors)  # validate before touching the board
         for command, expected in face_modes.commands(mode):
             self.exchange(command, expected)
         # Sent after PLAY so the new face is already showing while the ring color sweeps in.
-        self.exchange(*owner_line)
+        self.sync_owner_ring(owner, app_color_key, force=True)
         self.owner = owner
         self.mode = mode['name']
         self.message = mode['name'] + T(' 재생 중', ' playing')
 
-    def show_emotion(self, preset, owner='user', record=True, *, app_color_key=None):
+    def show_emotion(self, preset, owner='user', record=True, *, app_color_key=None, app_name=None):
         """Show a mood: on the board when one is connected, and always in the menu bar."""
         face_modes.owner_command(owner)   # validate
         if self.fd is None and ports():
@@ -640,13 +676,13 @@ class Device:
             self.stream_missed = True   # the stream keeps the board; the face follows at the end
         elif self.fd is not None:
             try:
-                self.upload(preset, owner)
+                self.upload(preset, owner, app_color_key=app_color_key)
             except OSError:
                 self.close()
         self.owner, self.app_color_key = owner, app_color_key
         self.emotion, self.screen, self.changed = preset['id'], 'face', time.time()
         if record:
-            history.record(owner, preset['id'])
+            history.record(owner, preset['id'], app=app_color_key, app_name=app_name)
         self.mode = preset['name']
         self.message = preset['name'] + (T(' 재생 중', ' playing') if self.fd is not None
                                           else T(' · 보드 없이 메뉴바에 표시 중', ' · in the menu bar (no board)'))

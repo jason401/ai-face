@@ -29,6 +29,7 @@ enum Face3D {
 
     /// What to show, set by the menu bar controller from /view and /emotions (main thread).
     static var view = FaceView()
+    static var appColorKey: String?
     static var emotion = ""
     static var moods: [String: [String: Any]] = [:]
 
@@ -158,7 +159,7 @@ final class Face3DSource: VideoFrameSource {
             renderer = other
         }
         let now = Date.timeIntervalSinceReferenceDate
-        let view = Face3D.view
+        let view = AppRingColors.shared.applying(to: Face3D.view, for: Face3D.appColorKey)
         // The board's screen saver (clock, campfire, photos) has the 3D face asleep instead.
         let id = view.kind == "face" ? Face3D.emotion : "sleeping"
         if !id.isEmpty, let mood = Face3D.moods[id] {

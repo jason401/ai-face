@@ -98,7 +98,8 @@ def create(app, limits=(), kept=False, name=None, agent=None, pasted=False):
     old path open."""
     default_name, default_agent = APPS.get(app, ('Other app', 'other'))
     key = secrets.token_urlsafe(32)
-    record = dict(id='k' + secrets.token_hex(4), app=app, name=str(name or default_name)[:60],
+    record = dict(id='k' + secrets.token_hex(16 if app == 'other' else 4),
+                  app=app, name=str(name or default_name)[:60],
                   agent=agent if agent in AGENTS else default_agent, hash=_hash(key), created=int(time.time()),
                   used=0, limits=sorted(f for f in set(limits) if f in FEATURES), limits_kept=bool(kept and limits),
                   pasted=bool(pasted))

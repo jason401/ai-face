@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status = face
 
         try? FileManager.default.createDirectory(at: Deployment.support, withIntermediateDirectories: true)
+        _ = AppRingColors.shared   // make the Mac's current colors available before the board connects
         logPath = Deployment.support.appendingPathComponent("app-launch.log").path
         FileManager.default.createFile(atPath: logPath, contents: nil, attributes: nil)
         let output = Pipe()

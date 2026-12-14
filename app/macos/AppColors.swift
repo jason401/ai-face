@@ -6,10 +6,34 @@ import SwiftUI
 final class AppRingColors: ObservableObject {
     static let shared = AppRingColors()
     private static let preference = "connectedAppRingColors"
+    private static let file = Deployment.support.appendingPathComponent("connected-app-colors.json")
+    // The same sRGB defaults are sent to the board, independent of the Mac's appearance.
+    private static let defaults = ["claude": 0xFF9F0A, "gpt": 0x30D158, "other": 0x5AC8FA]
+
+    private struct Preferences: Codable, Equatable {
+        let custom: [String: Int]
+        let defaults: [String: Int]
+    }
+
     @Published private var saved: [String: Int]
 
     private init() {
-        saved = API.preview ? [:] : UserDefaults.standard.dictionary(forKey: Self.preference) as? [String: Int] ?? [:]
+        saved = [:]
+        guard !API.preview else { return }
+        let previous = (try? Data(contentsOf: Self.file)).flatMap {
+            try? JSONDecoder().decode(Preferences.self, from: $0)
+        }
+        saved = previous?.custom ?? UserDefaults.standard.dictionary(forKey: Self.preference) as? [String: Int] ?? [:]
+        let prefs = Preferences(custom: saved, defaults: Self.defaults)
+        if prefs != previous && (previous != nil || !FileManager.default.fileExists(atPath: Self.file.path)) {
+            do { try Self.write(prefs) }
+            catch { NSLog("Could not save app ring colors: %@", error.localizedDescription) }
+        }
+    }
+
+    private static func write(_ prefs: Preferences) throws {
+        try FileManager.default.createDirectory(at: Deployment.support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(prefs).write(to: file, options: .atomic)
     }
 
     static func defaultOwner(for key: String) -> String {
@@ -38,7 +62,18 @@ final class AppRingColors: ObservableObject {
     }
 
     func color(for key: String) -> NSColor {
-        customColor(for: key) ?? ownerColor(Self.defaultOwner(for: key))
+        customColor(for: key) ?? Self.defaultColor(for: key)
+    }
+
+    func applying(to view: FaceView, for key: String?) -> FaceView {
+        guard let key else { return view }
+        var styled = view
+        styled.ringColor = color(for: key)
+        return styled
+    }
+
+    static func defaultColor(for key: String) -> NSColor {
+        color(from: defaults[defaultOwner(for: key)] ?? 0xFFFFFF)
     }
 
     func set(_ color: NSColor?, for key: String) {
@@ -50,8 +85,16 @@ final class AppRingColors: ObservableObject {
             value = nil
         }
         guard saved[key] != value else { return }
-        saved[key] = value
-        if !API.preview { UserDefaults.standard.set(saved, forKey: Self.preference) }
+        var next = saved
+        next[key] = value
+        if !API.preview {
+            do { try Self.write(Preferences(custom: next, defaults: Self.defaults)) }
+            catch {
+                NSApp.presentError(error)
+                return
+            }
+        }
+        saved = next
     }
 }
 
@@ -197,7 +240,7 @@ private struct AppColorEditor: View {
                 ForEach(Self.presets, id: \.name) { preset in
                     let owner = AppRingColors.defaultOwner(for: colorKey)
                     let isDefault = preset.owner == owner
-                    let color = isDefault ? ownerColor(owner) : AppRingColors.color(from: preset.rgb)
+                    let color = isDefault ? AppRingColors.defaultColor(for: colorKey) : AppRingColors.color(from: preset.rgb)
                     swatch(preset.name, color, isDefault: isDefault)
                 }
             }

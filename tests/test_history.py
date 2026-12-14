@@ -23,7 +23,8 @@ class HistoryTests(unittest.TestCase):
             history.record(who, mood, noon + i * 60)
         history.record('claude', 'idea', noon - 86400)      # yesterday
         history.record('robot', 'happy', noon)              # ignored
-        (history.FOLDER / '2026-10-04.jsonl').open('a').write('not json\n')
+        with (history.FOLDER / '2026-10-04.jsonl').open('a') as log:
+            log.write('not json\n')
         s = history.summary('2026-10-04', moods.emotions())
         self.assertEqual(s['total'], 5)
         self.assertEqual(s['owners']['claude']['count'], 3)
@@ -59,10 +60,13 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([len(r['timeline']) for r in w['rows']], [0, 0, 1, 0, 0, 0, 3])
         self.assertEqual(w['owners']['claude']['count'], 2)
         m = history.period('month', '2026-10-20', emotions)
-        self.assertEqual((len(m['rows']), m['total'], m['rows'][3]), (31, 3, dict(day='2026-10-04', claude=1, gpt=1, other=0, user=1)))
+        self.assertEqual((len(m['rows']), m['total'], m['rows'][3]), (
+            31, 3, dict(day='2026-10-04', claude=1, gpt=1, other=0, user=1,
+                        app_counts=dict(claude_legacy=1, gpt=1, user=1))))
         y = history.period('year', '2026-06-01', emotions)
         self.assertEqual((len(y['rows']), y['total']), (12, 5))
-        self.assertEqual(y['rows'][2], dict(day='2026-03', claude=0, gpt=1, other=0, user=0))
+        self.assertEqual(y['rows'][2], dict(day='2026-03', claude=0, gpt=1, other=0, user=0,
+                                            app_counts=dict(gpt=1)))
         self.assertEqual(y['rows'][8]['claude'], 1)
         self.assertEqual(history.period('nonsense', '2026-10-04', emotions)['kind'], 'day')
 

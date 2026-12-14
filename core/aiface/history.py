@@ -8,14 +8,18 @@ import math
 import threading
 import json
 import os
+import re
 import time
+from collections import Counter
 
-from . import paths
+from . import connections, paths
 
 OTHER = 'other'   # group of a mood that is not in the catalog any more
 
 FOLDER = paths.DATA / 'history'
 OWNERS = ('claude', 'gpt', 'other', 'user')
+REGISTRATION_ID = re.compile(r'k(?:[0-9a-f]{8}|[0-9a-f]{32})')
+LEGACY_ILLUMINATI = ('illuminati', 'ai_illuminati', 'ai-illuminati')
 KEEP_DAYS = 400
 LOCK = threading.RLock()
 
@@ -37,7 +41,7 @@ def _file(day):
 
 
 @locked
-def record(owner, emotion, now=None):
+def record(owner, emotion, now=None, *, app=None, app_name=None):
     """Append one face change. Never raises: the log is a nice-to-have."""
     now = time.time() if now is None else now
     if owner not in OWNERS or not isinstance(emotion, str) or not emotion:
@@ -46,8 +50,12 @@ def record(owner, emotion, now=None):
         FOLDER.mkdir(parents=True, exist_ok=True)
         from . import history_sync
         entry = dict(t=round(now, 1), owner=owner, emotion=emotion)
-        if history_sync.device_id():
-            entry['device'] = history_sync.device_id()
+        if app in connections.APPS or app and REGISTRATION_ID.fullmatch(app):
+            entry['app'] = app
+            if app not in connections.APPS and app_name:
+                entry['app_name'] = app_name
+        if device := history_sync.device_id():
+            entry['device'] = device
         line = json.dumps(entry, ensure_ascii=False)
         with open(_file(_day(now)), 'a') as f:
             f.write(line + '\n')
@@ -79,15 +87,23 @@ def decode_events(text):
                 _day(e['t'])
             except (ValueError, OverflowError, OSError):
                 continue
-            if e['owner'] not in OWNERS:   # an AI kind of an earlier version: counted as another app
-                e['owner'] = 'other'
-            out.append(e)
+            out.append(_normalize_owner(e))
     return out
 
 
 def read_events(path):
     return decode_events(path.read_text())
 
+
+def _normalize_owner(event):
+    owner = event['owner']
+    if owner in OWNERS:
+        return event
+    # Preserve the explicit source before converting older owners for the group-based API.
+    event = dict(event, owner='other')
+    if owner in LEGACY_ILLUMINATI:
+        event.setdefault('app', 'illuminati')
+    return event
 
 @locked
 def assign_legacy(device):
@@ -131,25 +147,51 @@ def picks(n=5, known=None, now=None, days=60):
     return out
 
 
+def _stats(events, info):
+    counts = Counter(e['emotion'] for e in events)
+    groups = Counter()
+    for mood, count in counts.items():
+        groups[info.get(mood, {}).get('group_id', OTHER)] += count
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    return dict(count=len(events),
+                top=[dict(id=k, name=info.get(k, {}).get('name', k), count=v) for k, v in top],
+                groups=dict(groups))
+
+
 def _owners(list_, info):
-    """Per owner: how many changes, the top 3 moods and the count per emotion group."""
-    per = {}
-    for owner in OWNERS:
-        mine = [e for e in list_ if e['owner'] == owner]
-        counts, groups = {}, {}
-        for e in mine:
-            counts[e['emotion']] = counts.get(e['emotion'], 0) + 1
-            g = info.get(e['emotion'], {}).get('group_id', OTHER)
-            groups[g] = groups.get(g, 0) + 1
-        top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-        per[owner] = dict(count=len(mine),
-                          top=[dict(id=k, name=info.get(k, {}).get('name', k), count=v) for k, v in top],
-                          groups=groups)
-    return per
+    return {owner: _stats([e for e in list_ if e['owner'] == owner], info) for owner in OWNERS}
+
+
+def _app(event):
+    """Use only explicit attribution. The generic groups cannot identify a particular app."""
+    for key in ('app', 'app_color_key'):
+        app = event.get(key)
+        if isinstance(app, str):
+            if app in LEGACY_ILLUMINATI:
+                return 'illuminati'
+            if app in connections.APPS or REGISTRATION_ID.fullmatch(app):
+                return app
+    return {'claude': 'claude_legacy', 'gpt': 'gpt', 'user': 'user'}.get(event['owner'], 'other')
+
+
+def _apps(events, info):
+    grouped = {}
+    for event in events:
+        grouped.setdefault(_app(event), []).append(event)
+    result = {}
+    for app, rows in grouped.items():
+        stats = _stats(rows, info)
+        if REGISTRATION_ID.fullmatch(app):
+            name = next((e['app_name'] for e in reversed(rows) if isinstance(e.get('app_name'), str)
+                         and e['app_name']), None)
+            if name:
+                stats['name'] = name[:60]
+        result[app] = stats
+    return result
 
 
 def _timeline(list_, info):
-    return [dict(t=e['t'], owner=e['owner'], emotion=e['emotion'],
+    return [dict(t=e['t'], owner=e['owner'], app=_app(e), emotion=e['emotion'],
                  name=info.get(e['emotion'], {}).get('name', e['emotion']),
                  group=info.get(e['emotion'], {}).get('group_id', OTHER)) for e in list_]
 
@@ -196,7 +238,7 @@ def period(kind, day, moods, source=None):
         grouped = {}
         for e in source:
             key = _day(e['t'])
-            grouped.setdefault(key, []).append(e)
+            grouped.setdefault(key, []).append(_normalize_owner(e))
     d = start
     while d <= last:
         days[d.isoformat()] = events(d.isoformat()) if grouped is None else grouped.get(d.isoformat(), [])
@@ -204,13 +246,16 @@ def period(kind, day, moods, source=None):
     every = [e for list_ in days.values() for e in list_]
 
     def counts(list_):
-        return {owner: sum(1 for e in list_ if e['owner'] == owner) for owner in OWNERS}
+        owners = Counter(e['owner'] for e in list_)
+        return dict({owner: owners[owner] for owner in OWNERS},
+                    app_counts=dict(Counter(_app(e) for e in list_)))
 
     rows = []
     if kind == 'week':
         for back in range(7):
             key = (start + datetime.timedelta(days=back)).isoformat()
-            rows.append(dict(day=key, timeline=[dict(t=e['t'], owner=e['owner']) for e in days.get(key, [])]))
+            rows.append(dict(day=key, timeline=[dict(t=e['t'], owner=e['owner'], app=_app(e))
+                                                for e in days.get(key, [])]))
     elif kind == 'month':
         d = start
         while d <= end:
@@ -221,7 +266,8 @@ def period(kind, day, moods, source=None):
             prefix = f'{start.year:04d}-{month:02d}'
             rows.append(dict(day=prefix, **counts([e for k, list_ in days.items() if k.startswith(prefix) for e in list_])))
     return dict(kind=kind, start=start.isoformat(), end=end.isoformat(), total=len(every),
-                owners=_owners(every, info), timeline=_timeline(every, info) if kind == 'day' else [], rows=rows)
+                owners=_owners(every, info), apps=_apps(every, info),
+                timeline=_timeline(every, info) if kind == 'day' else [], rows=rows)
 
 
 def week(day):

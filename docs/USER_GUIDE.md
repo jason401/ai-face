@@ -97,7 +97,7 @@ Drag photos into the library or use **Add photos…**. JPG, PNG and HEIC are sup
 
 ### History
 
-Only timestamps, expression IDs and the selecting agent are recorded, never conversation text. Records older than 400 days are pruned. Choose day, week, month or year; weeks run Monday through Sunday. Charts show owner totals, expression groups, frequent expressions and changes over time. Browse previous periods with the arrows. **Delete this Mac’s history…** removes this Mac’s records. Records from other Macs remain available.
+History records the time, expression and the app that chose it. Conversation text stays out of history. Records older than 400 days are pruned. Choose day, week, month or year. Weeks run Monday through Sunday. Charts show counts by app, expression groups, frequent expressions and changes over time. Older records with an AI Illuminati identifier count under **AI Illuminati**. Records with only the generic other-app group count under **Other app**. Browse previous periods with the arrows. **Delete this Mac’s history…** removes this Mac’s records. Records from other Macs remain available.
 
 The AI’s `get_expression` tool reads the current face and local expression history. That result becomes part of its AI conversation.
 
@@ -106,6 +106,8 @@ The AI’s `get_expression` tool reads the current face and local expression his
 Open **Settings → History → Saved history** and turn on **Sync history** on each Mac using the same iCloud Drive account. While offline, AI Face continues recording and shows the last verified copies of records from other Macs. Use **Sync now** to request another check. With multiple devices, choose **All devices**, **This Mac** or an individual Mac. Dates use the viewing Mac’s time zone.
 
 On first enable, choose whether to import existing records. If you manually copied the same history to more than one Mac, use **Import existing** on one and **New records only** on the others. Turning sync off keeps saved local and cloud copies. Deleting this Mac’s history propagates when sync is enabled again. History sync copies expression records, including timestamps and who selected the expression, plus a generated device ID and the Mac’s network name, which labels the device in History. These are stored in your iCloud Drive. Conversation text stays out of history.
+
+Select the color dot in **Settings → AI → Connected apps** to change that app’s ring in the menu bar and its color across History, including past records. Each Mac uses its own color for shared records. A record keeps its app even if that app quits or disconnects. The ESP32 uses the USB-connected Mac’s color after a one-time firmware update. Older firmware uses its built-in colors.
 
 The sync code stores date-based JSONL files and a versioned, checksummed manifest for each Mac. It replaces its cache of another Mac only after verifying a complete generation. Missing files and failed downloads preserve the last verified copy.
 

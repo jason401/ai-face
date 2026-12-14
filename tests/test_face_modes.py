@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 import pty
 import sys
@@ -13,9 +14,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolate  # noqa: E402,F401  (temporary HOME for the whole test run)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'core'))
 from aiface import moods as face_modes
+from aiface import paths
 from aiface.board import Device
 
 class EngineTests(unittest.TestCase):
+    def test_app_ring_color_refresh_default_and_reconnect(self):
+        device = Device()
+        device.owner_colors = 4
+        device.owner_rgb = True
+        device.owner, device.app_color_key, device.emotion = 'other', 'illuminati', 'happy'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(paths, 'DATA', Path(tmp)), \
+                patch.object(device, 'exchange') as exchange:
+            prefs = Path(tmp) / 'connected-app-colors.json'
+            defaults = {'other': 0x5AC8FA}
+            prefs.write_text(json.dumps(dict(custom={'illuminati': 0xA855F7}, defaults=defaults)))
+            device.refresh_owner_ring()
+            device.refresh_owner_ring()
+            exchange.assert_called_once_with('OWNER:3:A855F7', 'OK OWNER')
+            device.screen, device.emotion = 'clock', ''
+            prefs.write_text(json.dumps(dict(custom={}, defaults=defaults)))
+            device.refresh_owner_ring()
+            exchange.assert_called_with('OWNER:3:5AC8FA', 'OK OWNER')
+            device.event('EVT SCREEN:face')
+            device.ring_sent_at -= 4
+            device.refresh_owner_ring()
+            self.assertEqual(exchange.call_count, 3)  # USB can stay open across a reset
+            device.close()
+            with patch.object(device, 'sync_time'), patch.object(device, 'set_weather'), \
+                    patch.object(device, 'refresh_photos'):
+                exchange.side_effect = lambda cmd, reply: {
+                    'OWNERS': 'OK OWNERS:4:RGB', 'TOUCH': 'OK TOUCH:0'
+                }.get(cmd, reply)
+                device.prepare()
+            exchange.assert_called_with('OWNER:3:5AC8FA', 'OK OWNER')
+            device.owner_rgb = False
+            self.assertEqual(device.owner_ring_command('other', 'illuminati'), ('OWNER:3', 'OK OWNER'))
+            device.owner_colors = 3
+            self.assertEqual(device.owner_ring_command('other', 'illuminati'), ('OWNER:0', 'OK OWNER'))
+
     def test_defaults_and_validation(self):
         for mode in face_modes.defaults():
             face_modes.validate(mode)

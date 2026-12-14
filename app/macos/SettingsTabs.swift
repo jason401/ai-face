@@ -1477,6 +1477,7 @@ struct TranscribeDetailView: View {
 
 struct HistoryTab: View {
     @ObservedObject var store: SettingsStore
+    @ObservedObject private var colors = AppRingColors.shared
 
     static let kinds = [(L("Day"), "day"), (L("Week"), "week"), (L("Month"), "month"), (L("Year"), "year")]
 
@@ -1511,8 +1512,8 @@ struct HistoryTab: View {
                 Group {
                     switch store.historyKind {
                     case "week": WeekTimeline(rows: store.periodRows)
-                    case "month": BarChart(rows: store.periodRows, labelEvery: 5)
-                    case "year": BarChart(rows: store.periodRows)
+                    case "month": BarChart(rows: store.periodRows, apps: store.historyApps, labelEvery: 5)
+                    case "year": BarChart(rows: store.periodRows, apps: store.historyApps)
                     default: TimelineStrip(events: store.timeline, day: store.periodBounds.0)
                     }
                 }
@@ -1562,12 +1563,12 @@ struct HistoryTab: View {
                 Text(L("Nothing recorded in this period.")).font(.system(size: 11)).foregroundStyle(.secondary)
                     .padding(10)
             } else {
-                ForEach(OWNERS.filter { (store.dayStats[$0]?.count ?? 0) > 0 }, id: \.self) { owner in
-                    let s = store.dayStats[owner] ?? OwnerStats()
+                ForEach(store.historyApps, id: \.self) { app in
+                    let s = store.dayStats[app] ?? OwnerStats()
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Circle().fill(OWNER_COLOR[owner] ?? .gray).frame(width: 7, height: 7)
-                            Text(OWNER_LABEL[owner] ?? owner).frame(width: 58, alignment: .leading).lineLimit(1)
+                            Circle().fill(colors.historyColor(for: app)).frame(width: 7, height: 7)
+                            Text(s.name).lineLimit(1).frame(width: 112, alignment: .leading).help(s.name)
                             CountText(count: s.count)
                             GroupBar(groups: s.groups, total: s.count)
                         }

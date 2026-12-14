@@ -34,13 +34,20 @@ int main(){ static uint16_t fb[240*240]; tft.fb=fb; setup();
   CHECK(on>100 && on<125);                                                // Claude: dashes
   CHECK(cmd("OWNER:2")=="OK OWNER"); run(2000);
   on=0; for(int i=0;i<180;i++) on+=ringColor(i*2+1.0f)==0xFFFF; CHECK(on==150);   // GPT: six arcs
-  CHECK(cmd("OWNERS")=="OK OWNERS:4");                                   // the Mac sends the 4th color only then
+  CHECK(cmd("OWNERS")=="OK OWNERS:4:RGB");
   CHECK(cmd("OWNER:3")=="OK OWNER"); run(2000);
   on=0; for(int i=0;i<180;i++) on+=ringColor(i*2+1.0f)==0xFFFF; CHECK(on==45);    // other apps: dots
   CHECK(cmd("OWNER:4")=="ERR COMMAND");
   mono=false; owner=0; setup(); CHECK(owner==3); mono=true;               // kept across restarts
   CHECK(cmd("STYLE:0")=="OK STYLE"); run(2000);
   CHECK(ringColor(1)==rgb(0x5A,0xC8,0xFA));                               // sky blue in color
+  CHECK(cmd("OWNER:3:A855F7")=="OK OWNER");                              // same group, no new PLAY
+  CHECK(ringColor(1)==rgb(0xA8,0x55,0xF7));
+  CHECK(cmd("OWNER:3:5AC8FG")=="ERR COMMAND");
+  CHECK(cmd("OWNER:3:000000")=="OK OWNER");
+  CHECK(ringColor(1)==0);
+  CHECK(cmd("OWNER:3")=="OK OWNER");                                     // older Mac requests the built-in color
+  CHECK(ringColor(1)==rgb(0x5A,0xC8,0xFA));
   CHECK(cmd("STYLE:1")=="OK STYLE"); run(500);
   CHECK(cmd("OWNER:0")=="OK OWNER"); run(2000);
   on=0; for(int i=0;i<180;i++) on+=ringColor(i*2+1.0f)==0xFFFF; CHECK(on==180);   // app: solid

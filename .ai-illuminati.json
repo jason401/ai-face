@@ -11,6 +11,7 @@
     "test-messages": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_messages.py", "-v"]},
     "history-icloud-probe": {"executable": "/usr/bin/python3", "args": ["-B", "tools/test_history_icloud.py"]},
     "test-history": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_history*.py"]},
+    "test-app-colors": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=tests", "python3", "-m", "unittest", "test_connections", "test_face_modes", "test_history", "test_history_sync", "test_view"]},
     "listener-e2e": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "AIFACE_LISTENER_E2E=1", "python3", "-m", "unittest", "tests.test_listener", "-v"]}
   }
 }
