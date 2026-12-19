@@ -195,10 +195,14 @@ enum MailCLI {
                 end try
             end repeat
             set targets to {}
-            repeat with acct in (name of every account)
-                if hiddenNames does not contain (acct as text) then
-                    repeat with mb in (every mailbox of account (acct as text))
-                        set end of targets to {acct as text, contents of mb}
+            -- Fetch the names first: "repeat with x in (name of every account)" inside this tell block
+            -- leaves x as a reference Mail cannot turn into text (error -1700).
+            set acctNames to name of every account
+            repeat with acctRef in acctNames
+                set acctName to contents of acctRef
+                if hiddenNames does not contain acctName then
+                    repeat with mb in (every mailbox of account acctName)
+                        set end of targets to {acctName, contents of mb}
                     end repeat
                 end if
             end repeat
@@ -255,10 +259,12 @@ enum MailCLI {
         tell application "Mail"
             set hiddenNames to {\(hidden.map(quote).joined(separator: ", "))}
             set out to {}
-            repeat with acct in ((name of every account) & {"\(localAccount)"})
-                if hiddenNames does not contain (acct as text) then
-                    repeat with mb in my boxesOf(acct as text)
-                        set end of out to {acct as text, my boxPath(mb), count of messages of mb}
+            set acctNames to (name of every account) & {"\(localAccount)"}
+            repeat with acctRef in acctNames
+                set acctName to contents of acctRef
+                if hiddenNames does not contain acctName then
+                    repeat with mb in my boxesOf(acctName)
+                        set end of out to {acctName, my boxPath(mb), count of messages of mb}
                     end repeat
                 end if
             end repeat

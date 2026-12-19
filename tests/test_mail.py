@@ -1,5 +1,6 @@
 """Mail reading with a fake app binary (the real one needs the Mail app)."""
 import json
+import re
 import stat
 import sys
 import tempfile
@@ -481,6 +482,18 @@ class MailTests(unittest.TestCase):
         self.assertEqual(self.writes()[-1][1]['reply'], {'account': 'Example', 'box': '', 'id': 11})
         with self.assertRaises(ValueError):
             mail.write(self.Who(), 'send', self.message(reply_to='m999'))
+
+
+class MailScriptShapeTest(unittest.TestCase):
+    """The AppleScript only runs against the real Mail app, so check the shape that broke there."""
+
+    def test_no_loop_over_a_property_list_of_mail(self):
+        # "repeat with x in (name of every account)" inside tell "Mail" leaves x as a reference
+        # Mail cannot turn into text (error -1700). Fetch the list into a variable first.
+        source = (ROOT / 'app' / 'macos' / 'Mail.swift').read_text()
+        code = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith(('--', '//')))
+        bad = re.findall(r'repeat with \w+ in \(+\w+ of every\b[^\n]*', code)
+        self.assertEqual(bad, [])
 
 
 if __name__ == '__main__':
