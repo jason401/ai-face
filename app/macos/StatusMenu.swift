@@ -45,6 +45,8 @@ final class StatusController: NSObject, FacePanelActions {
     private var heatSent = false
     private var confirming = false           // a calendar confirmation window is open
     private var answered: Set<String> = []
+    private var mailNoticed: Set<String> = []   // sends already shown as a notification
+    private var mailNoticeStart = 0
     var openSettings: (() -> Void)?
     private var icons: [String: NSImage] = [:]
 
@@ -147,6 +149,22 @@ final class StatusController: NSObject, FacePanelActions {
         API.shared.call("calendar_decide", ["id": id, "allow": allow]) { _, _ in }
     }
 
+    /// "Ask me in AI Face" before an AI sends an email: the whole message, then Send or Don't send.
+    private func confirmMail(_ ask: [String: Any]) {
+        guard let id = ask["id"] as? String else { return }
+        confirming = true
+        answered.insert(id)
+        let alert = NSAlert()
+        alert.messageText = L("Send this email?")
+        alert.informativeText = (ask["text"] as? String) ?? ""
+        alert.addButton(withTitle: L("Send"))
+        alert.addButton(withTitle: L("Don't send"))
+        NSApp.activate(ignoringOtherApps: true)
+        let allow = alert.runModal() == .alertFirstButtonReturn
+        confirming = false
+        API.shared.call("mail_decide", ["id": id, "allow": allow]) { _, _ in }
+    }
+
     /// Keep awake must not cook a closed MacBook in a bag: off when it runs hot or in Low Power Mode.
     private func watchHeat() {
         guard awakeOurs else { heatSent = false; return }
@@ -214,6 +232,20 @@ final class StatusController: NSObject, FacePanelActions {
            let ask = asks.first(where: { !answered.contains(($0["id"] as? String) ?? "") }) {
             confirmCalendar(ask)
         }
+        if let asks = v["mail_pending"] as? [[String: Any]], !confirming,
+           let ask = asks.first(where: { !answered.contains(($0["id"] as? String) ?? "") }) {
+            confirmMail(ask)
+        }
+        for sent in (v["mail_sent"] as? [[String: Any]]) ?? [] {
+            guard let id = sent["id"] as? String, !mailNoticed.contains(id) else { continue }
+            mailNoticed.insert(id)
+            if mailNoticeStart == 0 { continue }   // sent before this app started: already told
+            let app = (sent["app"] as? String) ?? "AI"
+            let to = ((sent["to"] as? [String]) ?? []).joined(separator: ", ")
+            MailNotifier.shared.post(title: String(format: L("%@ sent an email"), app),
+                                     body: to + " · " + ((sent["subject"] as? String) ?? ""))
+        }
+        mailNoticeStart = 1
         if let a = v["awake"] as? [String: Any] {
             awakeSupported = (a["supported"] as? Bool) ?? false
             awakeReady = (a["ready"] as? Bool) ?? false

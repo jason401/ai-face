@@ -1086,10 +1086,69 @@ struct MailDetailView: View {
                         Toggle(L("Hide links and codes"), isOn: Binding(get: { store.mailHideLinks }, set: { store.setMail(["hide_links": $0]) }))
                             .toggleStyle(.checkbox)
                     }
+                    Divider()
+                    SettingsRow(title: L("Mailboxes")) {
+                        Toggle(L("Read all mailboxes"), isOn: Binding(get: { store.mailAll }, set: { store.setMail(["all_mailboxes": $0]) }))
+                            .toggleStyle(.checkbox)
+                            .help(L("Off: only the inboxes. On: also Sent, Drafts, Archive, Junk, Trash and your folders. AIs still read the inbox unless they ask for another mailbox; the other mailboxes take longer to read."))
+                    }
                 }
-                SettingsNote(text: L("Read only: never sends, moves, deletes or marks mail as read."), lines: 2)
-                    .help(L("AI Face reads the Mail app's inboxes. It never sends, moves or deletes mail, and does not mark it as read.")
+                SettingsNote(text: L("Never moves, deletes or marks mail as read."), lines: 2)
+                    .help(L("AI Face reads the Mail app's inboxes, and the other mailboxes when you turn that on. It never moves or deletes mail and does not mark it as read. Writing has its own switch below.")
                           + "\n\n" + L("Connected AI apps can read the accounts you leave on. With links and codes hidden, a link shows only its site and sign-in codes and passwords are left out. After a change, quit that AI app (⌘Q) and open it again."))
+            }
+
+            if store.mailOn {
+                SettingsCard(title: L("Writing mail")) {
+                    SettingsRow(title: L("AI may write")) {
+                        Picker(L("AI may write"), selection: Binding(get: { store.mailSend }, set: { store.setMail(["send": $0]) })) {
+                            Text(L("Off")).tag("off")
+                            Text(L("Drafts only")).tag("compose")
+                            Text(L("Send")).tag("send")
+                        }.labelsHidden()
+                    }
+                    if store.mailSend == "send" {
+                        Divider()
+                        SettingsRow(title: L("Ask in AI Face")) {
+                            SettingsSwitch(title: L("Ask in AI Face"), isOn: Binding(get: { store.mailSendConfirm }, set: { store.setMail(["send_confirm": $0]) }))
+                                .help(L("Also asks you in AI Face before each send (45 s to answer). Your AI app should ask you first anyway; an app with a short tool time limit may give up while this waits."))
+                        }
+                        Divider()
+                        HStack(spacing: 0) {
+                            Text(L("Apps that may send")).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(L("Send")).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 48)
+                        }
+                        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 2)
+                        if store.connections.isEmpty {
+                            SettingsNote(text: L("No connected apps yet."), lines: 1).padding(.bottom, 6)
+                        }
+                        ForEach(store.connections) { c in
+                            HStack(spacing: 0) {
+                                nameLabel(c.name, "")
+                                Toggle(L("Send"), isOn: Binding(get: { store.mailSendConnections.contains(c.id) },
+                                                                set: { store.setMailSendConnection(c.id, $0) }))
+                                    .labelsHidden().toggleStyle(.checkbox).frame(width: 48)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 28)
+                        }
+                    }
+                    SettingsNote(text: store.mailSend == "send"
+                                 ? L("Pick the accounts below. Your AI app asks before each send; AI Face allows 10 recipients, no bcc or attachments, 10 an hour.")
+                                 : store.mailSend == "compose"
+                                 ? L("Mail opens the email in a window; you press Send yourself.")
+                                 : L("Off: AIs cannot write mail."), lines: 3)
+                        .help(L("Drafts only: Mail opens the email in a compose window and nothing leaves until you press Send. Send: Mail sends at once, only from the accounts you tick under Send and only for the apps you tick here. Whether to ask you before each send is your AI app's rule; AI Face always keeps these limits: at most 10 recipients (to and cc), no bcc, no attachments, plain text, 10 emails an hour and 50 a day, and it checks what Mail is about to send. Every send shows a notification and is listed here."))
+                    if !store.mailWritten.isEmpty {
+                        Divider()
+                        ForEach(store.mailWritten) { e in
+                            nameLabel((e.mode == "send" ? "✉︎ " : "✎ ") + e.subject,
+                                      e.app + " → " + e.to.joined(separator: ", ") + " · "
+                                      + DateFormatter.localizedString(from: Date(timeIntervalSince1970: e.at), dateStyle: .short, timeStyle: .short))
+                                .padding(.horizontal, 10).padding(.vertical, 3)
+                        }
+                    }
+                }
             }
 
             if store.mailOn {
@@ -1100,6 +1159,7 @@ struct MailDetailView: View {
                         HStack(spacing: 0) {
                             Spacer()
                             Text(L("Read")).frame(width: 48)
+                            if store.mailSend == "send" { Text(L("Send")).frame(width: 48) }
                         }
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                         .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
@@ -1109,6 +1169,10 @@ struct MailDetailView: View {
                                 nameLabel(acct.name, "")
                                 Toggle(L("Read"), isOn: Binding(get: { acct.shown }, set: { store.setMailShown(acct.name, $0) }))
                                     .labelsHidden().toggleStyle(.checkbox).frame(width: 48)
+                                if store.mailSend == "send" {
+                                    Toggle(L("Send"), isOn: Binding(get: { acct.send && acct.shown }, set: { store.setMailSendAccount(acct.name, $0) }))
+                                        .labelsHidden().toggleStyle(.checkbox).frame(width: 48).disabled(!acct.shown)
+                                }
                             }
                             .padding(.horizontal, 10)
                             .frame(minHeight: 32)

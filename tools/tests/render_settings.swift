@@ -219,6 +219,16 @@ import SwiftUI
                 : MirrorStatus(connected: true, device: "Mac mini", latencyMS: 18, peers: ["Mac mini"], remoteKakao: "ready", unread: 3)
             return AnyView(MirrorTab(store: s))
         }
+        let sendStore = SettingsStore()
+        sendStore.connections = store.connections
+        sendStore.mailAccess = "allowed"; sendStore.mailAll = true; sendStore.mailSend = "send"
+        sendStore.mailSendConnections = ["k1", "k7"]
+        sendStore.mailAccounts = [MailAccount(name: "Stanford", shown: true, send: true), MailAccount(name: "Google", shown: true),
+                                  MailAccount(name: "iCloud", shown: false)]
+        sendStore.mailWritten = [MailWritten(id: "w1", at: wallNow - 600, mode: "send", app: "Claude desktop",
+                                             to: ["alex@example.org"], subject: "Tuesday meeting"),
+                                 MailWritten(id: "w2", at: wallNow - 7200, mode: "compose", app: "AI Illuminati",
+                                             to: ["lab@example.edu"], subject: "Slides for Friday")]
         func aiDetail(_ section: AIDetailSection) -> AnyView {
             store.activeAIDetail = section
             return AnyView(AIDetailWindowView(store: store))
@@ -237,6 +247,7 @@ import SwiftUI
             ("2detail-folders", { aiDetail(.sharedFolders) }),
             ("2detail-calendar", { aiDetail(.calendar) }),
             ("2detail-mail", { aiDetail(.mail) }),
+            ("2detail-mail-send", { sendStore.activeAIDetail = .mail; return AnyView(AIDetailWindowView(store: sendStore)) }),
             ("2detail-messages", { aiDetail(.messages) }),
             ("2detail-whatsapp", { aiDetail(.whatsApp) }),
             ("2detail-kakao", { aiDetail(.kakaoTalk) }),

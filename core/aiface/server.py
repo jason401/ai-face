@@ -375,9 +375,12 @@ def main():
                     return self.reply(404, {})
                 return self.reply(200, data, kind)
             if self.path == '/view':   # for the menu bar face; no lock (a flash can hold it for minutes)
+                # Waiting emails (their whole text) and recent sends only with the app's token.
+                mail = (dict(mail_pending=mail_access.pending(), mail_sent=mail_access.notices())
+                        if self.headers.get('X-ESP-Token') == token else {})
                 return self.reply(200, dict(device.view(), awake=awake.status(),
                                             calendar_pending=calendar_access.pending(), weather=weather.scene(),
-                                            **updater.offer()))
+                                            **mail, **updater.offer()))
             if self.path == '/stream/info':   # can an app stream now? No token, no lock
                 return self.reply(200, device.stream_info())
             if self.path == '/status':   # for the settings window; no lock either
@@ -436,7 +439,7 @@ def main():
                     if route == '/mail/messages':
                         return self.reply(200, {'text': mail_access.messages(
                             self.ai_agent, arg('days'), arg('q'), arg('unread') == '1', arg('limit'),
-                            fresh=arg('fresh') == '1')})
+                            fresh=arg('fresh') == '1', mailbox=arg('mailbox'))})
                     if route == '/mail/read':
                         return self.reply(200, {'text': mail_access.read(self.ai_agent, arg('id'))})
                 except PermissionError as exc:
@@ -637,6 +640,24 @@ def main():
                     return self.reply(403, {'message': str(exc)})
                 except (ValueError, OSError) as exc:
                     return self.reply(400, {'message': str(exc)})
+            if self.path == '/mail/write':
+                # An AI opens a compose window or sends an email. Not under the device lock: it may wait
+                # for the user's OK ("Ask me in AI Face") and for Mail.
+                try:
+                    length = int(self.headers.get('Content-Length', 0))
+                    if not 0 < length <= 131072:
+                        raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+                    data = json.loads(self.rfile.read(length))
+                    if not isinstance(data, dict) or data.get('op') not in ('compose', 'send'):
+                        raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+                    op = data['op']
+                    who = ai_caller(self.headers, data.get('agent'), 'mail_' + op)
+                    who.require('mail')
+                    return self.reply(200, {'text': mail_access.write(who, op, data, still=who.still)})
+                except PermissionError as exc:
+                    return self.reply(403, {'message': str(exc)})
+                except (ValueError, OSError) as exc:
+                    return self.reply(400, {'message': str(exc)})
             if self.path == '/weather':
                 try:
                     length = int(self.headers.get('Content-Length', 0))
@@ -692,7 +713,7 @@ def main():
                     # A board that was plugged in after the app started is picked up here.
                     if action not in ('connect', 'disconnect', 'quit', 'firmware', 'mcp_install', 'mcp_remove', 'mcp_forget',
                                       'awake_acquire', 'awake_release', 'awake_resume', 'awake_settings', 'calendar_settings',
-                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'messages_settings', 'whatsapp_settings', 'mcp_other', 'mcp_lift', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
+                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'mail_decide', 'messages_settings', 'whatsapp_settings', 'mcp_other', 'mcp_lift', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
                                       'update_channel', 'update_check', 'update_install') \
                             and device.fd is None and not device.paused and ports():
                         try:
@@ -788,6 +809,8 @@ def main():
                         threading.Thread(target=updater.request_install, args=(device,), daemon=True).start()
                     elif action == 'calendar_decide':
                         calendar_access.decide(data.get('id'), data.get('allow'))
+                    elif action == 'mail_decide':
+                        mail_access.decide(data.get('id'), data.get('allow'))
                     elif action == 'calendar_undo':
                         calendar_access.undo(data.get('n'))
                         device.message = T('변경을 되돌렸습니다.', 'Undone.')

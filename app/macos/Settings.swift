@@ -120,7 +120,18 @@ struct CalendarChange: Identifiable, Hashable {
 struct MailAccount: Identifiable, Hashable {
     let name: String
     var shown: Bool
+    var send: Bool = false
     var id: String { return name }
+}
+
+/// One email an AI sent or opened as a draft (mail_sent.json, without the text).
+struct MailWritten: Identifiable, Hashable {
+    let id: String
+    let at: Double
+    let mode: String     // compose / send
+    let app: String
+    let to: [String]
+    let subject: String
 }
 
 struct MessagesChat: Identifiable, Hashable {
@@ -329,6 +340,11 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var mailClaude = true
     @Published var mailGPT = false
     @Published var mailHideLinks = true
+    @Published var mailAll = false                // also the other mailboxes (Sent, Archive, Junk...)
+    @Published var mailSend = "off"               // off / compose / send
+    @Published var mailSendConnections: [String] = []
+    @Published var mailSendConfirm = false
+    @Published var mailWritten: [MailWritten] = []
     @Published var mailAsking = false
     private var mailPermissionGeneration = 0
     // Messages (read only): Full Disk Access and Contacts, which AIs may read, which chats, codes and groups
@@ -997,7 +1013,17 @@ final class SettingsStore: NSObject, ObservableObject {
             self.mailHideLinks = (s["hide_links"] as? Bool) ?? true
             self.mailAccounts = ((s["accounts"] as? [[String: Any]]) ?? []).compactMap { a in
                 guard let name = a["name"] as? String else { return nil }
-                return MailAccount(name: name, shown: (a["shown"] as? Bool) ?? true)
+                return MailAccount(name: name, shown: (a["shown"] as? Bool) ?? true, send: (a["send"] as? Bool) ?? false)
+            }
+            self.mailAll = (s["all_mailboxes"] as? Bool) ?? false
+            self.mailSend = (s["send"] as? String) ?? "off"
+            self.mailSendConnections = (s["send_connections"] as? [String]) ?? []
+            self.mailSendConfirm = (s["send_confirm"] as? Bool) ?? false
+            self.mailWritten = ((s["sent"] as? [[String: Any]]) ?? []).compactMap { e in
+                guard let id = e["id"] as? String else { return nil }
+                return MailWritten(id: id, at: (e["at"] as? NSNumber)?.doubleValue ?? 0, mode: (e["mode"] as? String) ?? "",
+                                   app: (e["app"] as? String) ?? "", to: (e["to"] as? [String]) ?? [],
+                                   subject: (e["subject"] as? String) ?? "")
             }
         }
     }
@@ -1013,6 +1039,17 @@ final class SettingsStore: NSObject, ObservableObject {
     func setMailShown(_ name: String, _ on: Bool) {
         let hidden = mailAccounts.filter { $0.name == name ? !on : !$0.shown }.map { $0.name }
         setMail(["hidden": hidden])
+    }
+
+    func setMailSendAccount(_ name: String, _ on: Bool) {
+        setMail(["send_accounts": mailAccounts.filter { $0.name == name ? on : $0.send }.map { $0.name }])
+    }
+
+    func setMailSendConnection(_ id: String, _ on: Bool) {
+        let known = Set(connections.map { $0.id })
+        var ids = mailSendConnections.filter { $0 != id && known.contains($0) }
+        if on { ids.append(id) }
+        setMail(["send_connections": ids])
     }
 
     func requestMailAccess() {

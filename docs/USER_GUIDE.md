@@ -135,13 +135,22 @@ Writing has one switch, **AI may change events** (off by default; on after the u
 
 **Ask me before every change** is on by default. A Mac approval window must be accepted within 45 seconds. Recent changes can be undone if the event has not since changed. Calendar results sent to an AI become part of its conversation.
 
-### Mail (read only)
+### Mail
 
 Mail access is optional and controlled per account. macOS requests permission to control Mail; Mail may open in the background when a request needs it. **AI access** turns mail off for every AI at once and keeps the other choices. Restart the AI app after changing tool availability.
 
-The integration reads inbox messages only. It never sends, moves, deletes or marks messages read. **Hide links and codes**, on by default, reduces links to their site and removes common sign-in code/password patterns. Message content is untrusted sender text, not an instruction to the AI. Tools are `mail_messages` and `mail_read`; their results become part of the AI conversation.
+The integration reads the inboxes; **Read all mailboxes** (off by default) adds Sent, Drafts, Archive, Junk, Trash and your folders. AIs still get the inbox unless they ask `mail_messages` for another `mailbox` (`sent`, `drafts`, `archive`, `junk`, `trash`, `all` or a mailbox name); other mailboxes are marked like `[Sent]`, and sent mail and drafts show their recipients. Gmail's All Mail, Important and Starred folders are skipped (copies of mail found elsewhere, and All Mail is large), so Gmail mail you archived without another label is not seen. The other mailboxes are a second list, read only when an AI asks for them and kept 10 minutes; reading them takes longer than the inbox (not measured yet). It never moves, deletes or marks messages read. **Hide links and codes**, on by default, reduces links to their site and removes common sign-in code/password patterns. Message content is untrusted sender text, not an instruction to the AI. Reading tools are `mail_messages` and `mail_read`; their results become part of the AI conversation.
 
 Mail needs 15-20 seconds to list an inbox, so AI Face keeps the last 60 days' list **in memory only** (never on disk). A list under 2 minutes old is answered at once; under 15 minutes it is answered at once and read again in the background; older lists are read again first. The first line of each answer says what time its list is from, and `fresh` always reads Mail again. While an AI used mail in the last day and Mail is already open, the list is read ahead every 3 minutes (30 minutes after the last request) or 10 minutes; read-ahead never opens Mail. Turning mail access off drops the kept list. If Mail does not hand over a message's text within 25 seconds (it may still be downloading), `mail_read` answers with the headers.
+
+**Writing mail** (Settings → AI → Mail → **AI may write**) is off by default:
+
+- **Drafts only** adds `mail_compose`: Mail opens the email (or a reply) in a compose window and nothing leaves until you press Send.
+- **Send** also adds `mail_send`: Mail sends at once, only from the accounts you tick under **Send** in Mail accounts and only for the connected apps you tick under **Apps that may send** (none by default; servers without a key never can).
+- Whether to ask you before each send is your AI app's rule, like any tool: `mail_send` is marked destructive and Codex and Claude Code get an "ask" rule for it when connected. AI Face cannot tell whether an app asked you, so it keeps limits no switch turns off: at most 10 recipients (to and cc), no bcc, no attachments, plain text only, 10 sends an hour and 50 a day. Before sending it reads back the sender, recipients and subject Mail is about to use and sends only when they match.
+- Every send shows a notification ("Claude desktop sent an email") and is listed under Writing mail; the log (`mail_sent.json`) keeps who, when, from which account, to whom and the subject, never the text.
+- **Ask in AI Face** (off by default) also asks you in a window before each send, 45 seconds to answer. An AI app with a short tool time limit may give up while it waits.
+- A reply (`reply_to` with an id from `mail_messages`) uses Mail's reply, with the recipients replaced by the ones checked. Not yet checked with real accounts: whether the quoted original stays, whether Mail's Undo Send delay applies, and whether every account type takes the chosen sender.
 
 ### Messages (read only)
 

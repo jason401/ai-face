@@ -1,10 +1,14 @@
-// Mail reading (the Mail app, through Apple events), read only. Two parts, like Calendar.swift:
+// Mail (the Mail app, through Apple events). Two parts, like Calendar.swift:
 // - MailAccess: the macOS "AI Face may control Mail" permission, asked from the settings window.
 // - MailCLI: `AIFace --mail <command>` prints JSON and exits. The Python server runs this for
 //   the AIs (core/aiface/mail_access.py); being the app binary started by the app, the Apple
-//   events count as AI Face's. The scripts here only read: no sending, moving, deleting or
-//   marking as read (reading `content` does not mark a message read).
+//   events count as AI Face's. Reading never moves, deletes or marks mail as read (reading `content`
+//   does not mark a message read). Writing (compose / send) runs only when mail_access.py allowed it
+//   (the user's switch, accounts, connected apps, limits); the texts come as handler arguments, never
+//   pasted into script source, and what Mail is about to send is read back and compared first.
 import Cocoa
+import CryptoKit
+import UserNotifications
 
 enum MailAccess {
     static let bundleID = "com.apple.mail"
@@ -120,52 +124,415 @@ enum MailCLI {
         """
     }
 
+    // A mailbox's path inside its account ("Projects/2026"), the same in every script here.
+    static let boxPathHandler = """
+    on boxPath(mb)
+        tell application "Mail"
+            set p to name of mb
+            set c to mb
+            repeat 12 times
+                try
+                    set c to container of c
+                    if class of c is not mailbox then exit repeat
+                    set p to (name of c) & "/" & p
+                on error
+                    exit repeat
+                end try
+            end repeat
+            return p
+        end tell
+    end boxPath
+
+    on localBoxes()
+        tell application "Mail"
+            set found to {}
+            repeat with mb in (every mailbox)
+                set hasAccount to true
+                try
+                    get name of account of mb
+                on error
+                    set hasAccount to false
+                end try
+                if not hasAccount then set end of found to contents of mb
+            end repeat
+            return found
+        end tell
+    end localBoxes
+
+    on boxesOf(acctName)
+        tell application "Mail"
+            if acctName is "\(localAccount)" then return my localBoxes()
+            return every mailbox of account acctName
+        end tell
+    end boxesOf
+    """
+
+    static let localAccount = "On My Mac"
+    // Gmail shows labels as folders: these hold copies of mail found elsewhere (and All Mail is huge).
+    static let gmailCopies = ["All Mail", "Important", "Starred", "전체보관함", "중요", "별표편지함"]
+
+    // Every mailbox but the inboxes ("Read all mailboxes"): the same lists as messagesScript plus the
+    // mailbox path, its kind (Mail's own Sent / Drafts / Junk / Trash mailboxes) and, for sent mail and
+    // drafts, the recipients (the sender is the user there).
+    static func othersScript(hidden: [String]) -> String {
+        return boxPathHandler + """
+
+        tell application "Mail"
+            set hiddenNames to {\(hidden.map(quote).joined(separator: ", "))}
+            set skipNames to {\(gmailCopies.map(quote).joined(separator: ", "))}
+            set specialKeys to {}
+            set specialKinds to {}
+            repeat with pair in {{"inbox", inbox}, {"sent", sent mailbox}, {"drafts", drafts mailbox}, {"junk", junk mailbox}, {"trash", trash mailbox}}
+                try
+                    repeat with mb in (mailboxes of (item 2 of pair))
+                        set acct to "\(localAccount)"
+                        try
+                            set acct to name of account of mb
+                        end try
+                        set end of specialKeys to acct & tab & (name of mb)
+                        set end of specialKinds to item 1 of pair
+                    end repeat
+                end try
+            end repeat
+            set targets to {}
+            repeat with acct in (name of every account)
+                if hiddenNames does not contain (acct as text) then
+                    repeat with mb in (every mailbox of account (acct as text))
+                        set end of targets to {acct as text, contents of mb}
+                    end repeat
+                end if
+            end repeat
+            if hiddenNames does not contain "\(localAccount)" then
+                repeat with mb in my localBoxes()
+                    set end of targets to {"\(localAccount)", contents of mb}
+                end repeat
+            end if
+            set out to {}
+            repeat with t in targets
+                set acct to item 1 of t
+                set mb to item 2 of t
+                set mName to name of mb
+                set mPath to my boxPath(mb)
+                set kind to "other"
+                set k to acct & tab & mName
+                repeat with i from 1 to count of specialKeys
+                    if item i of specialKeys is k then set kind to item i of specialKinds
+                end repeat
+                if kind is not "inbox" and not (skipNames contains mName and mPath starts with "[G") then
+                    set mIds to id of every message of mb
+                    set mSubs to subject of every message of mb
+                    set mFroms to sender of every message of mb
+                    set mDates to date received of every message of mb
+                    set mSeen to read status of every message of mb
+                    set mFlags to flagged status of every message of mb
+                    set mSent to {}
+                    set mTos to {}
+                    if kind is "sent" or kind is "drafts" then
+                        try
+                            with timeout of 30 seconds
+                                set mSent to date sent of every message of mb
+                                set mTos to address of to recipients of every message of mb
+                            end timeout
+                        end try
+                    end if
+                    set c to count of mIds
+                    if (count of mSubs) = c and (count of mFroms) = c and (count of mDates) = c and (count of mSeen) = c and (count of mFlags) = c then
+                        set end of out to {acct, mIds, mSubs, mFroms, mDates, mSeen, mFlags, mPath, kind, mSent, mTos}
+                    else
+                        set end of out to {acct, {}, {}, {}, {}, {}, {}, mPath, kind, {}, {}, "shifted"}
+                    end if
+                end if
+            end repeat
+            return out
+        end tell
+        """
+    }
+
+    // The mailboxes, for checking what "Read all mailboxes" would read: account, path, message count.
+    static func mailboxesScript(hidden: [String]) -> String {
+        return boxPathHandler + """
+
+        tell application "Mail"
+            set hiddenNames to {\(hidden.map(quote).joined(separator: ", "))}
+            set out to {}
+            repeat with acct in ((name of every account) & {"\(localAccount)"})
+                if hiddenNames does not contain (acct as text) then
+                    repeat with mb in my boxesOf(acct as text)
+                        set end of out to {acct as text, my boxPath(mb), count of messages of mb}
+                    end repeat
+                end if
+            end repeat
+            return out
+        end tell
+        """
+    }
+
+    // Finds one message: in the account's inbox (box "") or in the mailbox with that path.
+    static let findHandler = """
+    on findMessage(rAccount, rBox, rId)
+        tell application "Mail"
+            if rBox is "" then
+                set boxes to {}
+                repeat with mb in (mailboxes of inbox)
+                    set acct to ""
+                    try
+                        set acct to name of account of mb
+                    end try
+                    if acct is rAccount then set end of boxes to contents of mb
+                end repeat
+            else
+                set boxes to {}
+                repeat with mb in my boxesOf(rAccount)
+                    if my boxPath(mb) is rBox then set end of boxes to contents of mb
+                end repeat
+            end if
+            repeat with mb in boxes
+                try
+                    set m to «class mssg» id rId of mb
+                    get subject of m
+                    return m
+                on error
+                    try
+                        set m to (first message of mb whose id is rId)
+                        return m
+                    end try
+                end try
+            end repeat
+            error "not_found" number 404
+        end tell
+    end findMessage
+    """
+
     // A direct reference by id first («class mssg» is Mail's message class: written as "message id N"
     // it would read as the Message-ID header property). "whose" searches are slow in large inboxes
     // (see messagesScript) and stay only as the fallback. Headers come first; the text and attachment
     // names then each get a time limit (Mail may still be downloading a new message, and the headers
     // alone are better than no answer). Mail answers one request at a time, so after the text timed
     // out the attachment names are not asked for.
-    static func readScript(account: String, id: Int) -> String {
-        return """
+    static func readScript(account: String, id: Int, box: String) -> String {
+        return boxPathHandler + "\n" + findHandler + """
+
         tell application "Mail"
-            repeat with mb in (mailboxes of inbox)
-                set acct to ""
+            set m to my findMessage(\(quote(account)), \(quote(box)), \(id))
+            set mHead to {subject of m, sender of m, date received of m, address of to recipients of m, address of cc recipients of m}
+            set mText to ""
+            set mState to "ok"
+            try
+                with timeout of 25 seconds
+                    set mText to content of m
+                end timeout
+            on error
+                set mState to "missing"
+            end try
+            set attNames to {}
+            if mState is "ok" then
                 try
-                    set acct to name of account of mb
+                    with timeout of 10 seconds
+                        set attNames to name of every mail attachment of m
+                    end timeout
                 end try
-                if acct is \(quote(account)) then
-                    try
-                        set m to «class mssg» id \(id) of mb
-                        set mSub to subject of m
-                    on error
-                        set m to (first message of mb whose id is \(id))
-                        set mSub to subject of m
-                    end try
-                    set mHead to {mSub, sender of m, date received of m, address of to recipients of m, address of cc recipients of m}
-                    set mText to ""
-                    set mState to "ok"
-                    try
-                        with timeout of 25 seconds
-                            set mText to content of m
-                        end timeout
-                    on error
-                        set mState to "missing"
-                    end try
-                    set attNames to {}
-                    if mState is "ok" then
-                        try
-                            with timeout of 10 seconds
-                                set attNames to name of every mail attachment of m
-                            end timeout
-                        end try
-                    end if
-                    return mHead & {mText, attNames, mState}
-                end if
-            end repeat
-            error "not_found" number 404
+            end if
+            return mHead & {mText, attNames, mState}
         end tell
         """
+    }
+
+    // Writing. Two handler calls on one script object: build the message (a new one, or Mail's reply to
+    // one message, with its recipients replaced by the checked ones), read back what Mail now holds,
+    // then send it / show it, or close it unsent when it differs from what was asked.
+    static let writeScript = boxPathHandler + "\n" + findHandler + """
+
+    on aiface_build(mAccount, mTo, mCc, mSubject, mBody, mVisible, rAccount, rBox, rId)
+        tell application "Mail"
+            set acc to account mAccount
+            set addrs to email addresses of acc
+            if (count of addrs) = 0 then error "no_address" number 501
+            set mSender to item 1 of addrs
+            try
+                set fullName to full name of acc
+                if fullName is not missing value and fullName is not "" then set mSender to fullName & " <" & (item 1 of addrs) & ">"
+            end try
+            if rId > 0 then
+                set orig to my findMessage(rAccount, rBox, rId)
+                set msg to reply orig opening window mVisible
+                delete every to recipient of msg
+                delete every cc recipient of msg
+                delete every bcc recipient of msg
+                set subject of msg to mSubject
+                set content of msg to mBody
+            else
+                set msg to make new outgoing message with properties {subject:mSubject, content:mBody, visible:mVisible}
+            end if
+            set sender of msg to mSender
+            tell msg
+                repeat with a in mTo
+                    make new to recipient at end of to recipients with properties {address:(contents of a)}
+                end repeat
+                repeat with a in mCc
+                    make new cc recipient at end of cc recipients with properties {address:(contents of a)}
+                end repeat
+            end tell
+            set mContent to ""
+            try
+                set mContent to content of msg as text
+            end try
+            set mAttached to 0
+            try
+                set mAttached to count of mail attachments of msg
+            end try
+            return {msg, sender of msg, address of every to recipient of msg, address of every cc recipient of msg, count of bcc recipients of msg, subject of msg, item 1 of addrs, mContent, mAttached}
+        end tell
+    end aiface_build
+
+    on aiface_finish(msg, mSend)
+        tell application "Mail"
+            if mSend then
+                return send msg
+            end if
+            set visible of msg to true
+            activate
+            return true
+        end tell
+    end aiface_finish
+
+    on aiface_discard(msg)
+        tell application "Mail"
+            try
+                close msg saving no
+            on error
+                try
+                    delete msg
+                end try
+            end try
+        end tell
+        return true
+    end aiface_discard
+    """
+
+    /// A four-character Apple event code (the OpenScripting constants live in Carbon, not imported here).
+    static func fourCC(_ s: String) -> UInt32 {
+        return s.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
+    }
+
+    /// Calls one handler of a compiled script with plain values as its arguments (no quoting needed).
+    static func call(_ script: NSAppleScript, _ handler: String, _ params: [NSAppleEventDescriptor]) -> (NSAppleEventDescriptor?, String?) {
+        let list = NSAppleEventDescriptor.list()
+        for (i, p) in params.enumerated() { list.insert(p, at: i + 1) }
+        let event = NSAppleEventDescriptor(eventClass: fourCC("ascr"), eventID: fourCC("psbr"),   // kASAppleScriptSuite, kASSubroutineEvent
+                                           targetDescriptor: NSAppleEventDescriptor.currentProcess(),
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setDescriptor(NSAppleEventDescriptor(string: handler.lowercased()), forKeyword: fourCC("snam"))   // keyASSubroutineName
+        event.setDescriptor(list, forKeyword: keyDirectObject)
+        var error: NSDictionary?
+        let result = script.executeAppleEvent(event, error: &error)
+        if let e = error {
+            return (nil, ((e[NSAppleScript.errorNumber] as? NSNumber)?.stringValue ?? "") + " "
+                    + ((e[NSAppleScript.errorMessage] as? String) ?? ""))
+        }
+        return (result, nil)
+    }
+
+    static func descriptor(_ items: [String]) -> NSAppleEventDescriptor {
+        let list = NSAppleEventDescriptor.list()
+        for (i, s) in items.enumerated() { list.insert(NSAppleEventDescriptor(string: s), at: i + 1) }
+        return list
+    }
+
+    static func address(_ s: String) -> String {
+        // "Name <a@b.c>" -> a@b.c
+        if let l = s.lastIndex(of: "<"), let r = s.lastIndex(of: ">"), l < r {
+            return String(s[s.index(after: l)..<r]).trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        return s.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    static func plain(_ s: String) -> String {
+        return s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{00a0}", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The server allowed this write: its one-time ticket (mail-tickets/<sha256 of the message JSON>, made
+    /// just before) and the user's switches in settings.json. So running `AIFace --mail send` by hand, or
+    /// from another program, does nothing. nil = allowed, else the error to print.
+    static func allowedByServer(_ data: Data, send: Bool, account: String) -> String? {
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let ticket = Deployment.support.appendingPathComponent("mail-tickets/" + hash)
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: ticket.path),
+              let made = attrs[.modificationDate] as? Date, abs(made.timeIntervalSinceNow) < 120,
+              (try? String(contentsOf: ticket, encoding: .utf8)) == (send ? "send" : "compose") else { return "not_allowed" }
+        try? fm.removeItem(at: ticket)   // one use
+        guard let settings = (try? JSONSerialization.jsonObject(with: Data(contentsOf: MirrorConfig.settingsURL))) as? [String: Any],
+              let mail = settings["mail"] as? [String: Any], mail["on"] as? Bool != false else { return "not_allowed" }
+        let level = mail["send"] as? String ?? "off"
+        if send {
+            let accounts = mail["send_accounts"] as? [String] ?? []
+            let hidden = mail["hidden"] as? [String] ?? []
+            return level == "send" && accounts.contains(account) && !hidden.contains(account) ? nil : "not_allowed"
+        }
+        return level == "compose" || level == "send" ? nil : "not_allowed"
+    }
+
+    static let maxRecipients = 10
+    static let maxBody = 20000
+
+    /// compose | send, the message as JSON on stdin:
+    /// {account, to: [..], cc: [..], subject, body, reply: {account, box, id}?}.
+    static func write(send: Bool) -> Int32 {
+        let stdin = FileHandle.standardInput.readDataToEndOfFile()
+        guard let m = (try? JSONSerialization.jsonObject(with: stdin)) as? [String: Any],
+              let account = m["account"] as? String, !account.isEmpty,
+              let to = m["to"] as? [String],
+              let subject = m["subject"] as? String, let body = m["body"] as? String else {
+            return output(["error": "usage"])
+        }
+        let cc = (m["cc"] as? [String]) ?? []
+        // mail_access.py checked all of this; checked again here so this command alone cannot do more.
+        if to.isEmpty || to.count + cc.count > maxRecipients || body.count > maxBody
+            || subject.contains(where: { $0.isNewline }) || (to + cc).contains(where: { $0.contains(where: { $0.isNewline || $0 == "," }) }) {
+            return output(["error": "bad_message"])
+        }
+        if let refused = allowedByServer(stdin, send: send, account: account) { return output(["error": refused]) }
+        let reply = m["reply"] as? [String: Any]
+        guard let script = NSAppleScript(source: writeScript) else { return output(["error": "script"]) }
+        var compileError: NSDictionary?
+        if !script.compileAndReturnError(&compileError) {
+            return output(["error": "script", "message": (compileError?[NSAppleScript.errorMessage] as? String) ?? ""])
+        }
+        let (built, err) = call(script, "aiface_build", [
+            NSAppleEventDescriptor(string: account), descriptor(to), descriptor(cc),
+            NSAppleEventDescriptor(string: subject), NSAppleEventDescriptor(string: body),
+            NSAppleEventDescriptor(boolean: !send),
+            NSAppleEventDescriptor(string: (reply?["account"] as? String) ?? ""),
+            NSAppleEventDescriptor(string: (reply?["box"] as? String) ?? ""),
+            NSAppleEventDescriptor(int32: Int32((reply?["id"] as? Int) ?? 0)),
+        ])
+        if let err = err {
+            let kind = err.hasPrefix("404") ? "not_found" : err.hasPrefix("501") ? "no_address"
+                : (err.contains("-1728") || err.contains("-1719")) ? "no_account" : "script"
+            return output(["error": kind, "message": err])
+        }
+        guard let b = built, let msg = b.atIndex(1) else { return output(["error": "script"]) }
+        let sender = b.atIndex(2)?.stringValue ?? ""
+        let gotTo = Set(strings(b.atIndex(3)).map(address)), gotCc = Set(strings(b.atIndex(4)).map(address))
+        let bcc = Int(b.atIndex(5)?.int32Value ?? 0)
+        let gotSubject = b.atIndex(6)?.stringValue ?? ""
+        let own = (b.atIndex(7)?.stringValue ?? "").lowercased()
+        let gotBody = b.atIndex(8)?.stringValue ?? ""
+        let attached = Int(b.atIndex(9)?.int32Value ?? 0)
+        // Sending: exactly the checked text (no quoted original or signature added unseen). A compose
+        // window is seen by the user before anything leaves.
+        let same = gotTo == Set(to.map(address)) && gotCc == Set(cc.map(address)) && bcc == 0 && attached == 0
+            && address(sender) == own && gotSubject == subject && (!send || plain(gotBody) == plain(body))
+        if !same {
+            _ = call(script, "aiface_discard", [msg])
+            return output(["error": "mismatch", "message": "Mail did not take the message as asked (sender \(sender), "
+                           + "to \(gotTo.sorted()), cc \(gotCc.sorted()), bcc \(bcc)); nothing was sent."])
+        }
+        let (done, finishErr) = call(script, "aiface_finish", [msg, NSAppleEventDescriptor(boolean: send)])
+        if let finishErr = finishErr { return output(["error": "script", "message": finishErr]) }
+        if send && done?.booleanValue != true { return output(["error": "not_sent"]) }
+        return output(["ok": true, "sender": sender])
     }
 
     static func prepare() -> String? {
@@ -176,8 +543,10 @@ enum MailCLI {
 
     static let maxMessages = 5000
 
-    /// status | accounts | messages <days> [--no-launch] [hidden accounts as JSON on stdin] | read <account> <id>
-    /// --no-launch: answer not_running instead of opening Mail (the server's read-ahead).
+    /// status | accounts | mailboxes | messages <days> [--others] [--no-launch] [hidden accounts as JSON on stdin]
+    /// | read <account> <id> [mailbox path] | compose | send (the message as JSON on stdin, see write).
+    /// --others: every mailbox but the inboxes. --no-launch: answer not_running instead of opening Mail
+    /// (the server's read-ahead).
     static func run(_ args: [String]) -> Int32 {
         let command = args.first ?? ""
         if command == "status" {
@@ -198,44 +567,70 @@ enum MailCLI {
             guard args.count >= 2, let days = Int(args[1]), (1...93).contains(days) else {
                 return output(["error": "bad_range"])
             }
+            let others = args.contains("--others")   // every mailbox but the inboxes
             let stdin = FileHandle.standardInput.readDataToEndOfFile()
             let hidden = ((try? JSONSerialization.jsonObject(with: stdin)) as? [String]) ?? []
             // Each property is a separate query: if mail arrived in between, ask once more.
             let cutoff = Date().timeIntervalSince1970 - Double(days) * 86400
+            let width = others ? 11 : 7
             var boxes: [NSAppleEventDescriptor] = []
             for _ in 0..<2 {
-                let (r, err) = run(script: messagesScript(hidden: hidden))
+                let (r, err) = run(script: others ? othersScript(hidden: hidden) : messagesScript(hidden: hidden))
                 if let err = err { return output(["error": "script", "message": err]) }
                 boxes = list(r)
-                if !boxes.contains(where: { $0.numberOfItems > 7 }) { break }
+                if !boxes.contains(where: { $0.numberOfItems > width }) { break }
             }
             var out: [[String: Any]] = []
+            var seen = Set<Int>()
             for box in boxes {
                 let acct = box.atIndex(1)?.stringValue ?? ""
                 let ids = list(box.atIndex(2)), subs = list(box.atIndex(3)), froms = list(box.atIndex(4))
-                let dates = list(box.atIndex(5)), seen = list(box.atIndex(6)), flags = list(box.atIndex(7))
-                if [subs, froms, dates, seen, flags].contains(where: { $0.count != ids.count }) { continue }
+                let dates = list(box.atIndex(5)), read = list(box.atIndex(6)), flags = list(box.atIndex(7))
+                if [subs, froms, dates, read, flags].contains(where: { $0.count != ids.count }) { continue }
+                let path = others ? (box.atIndex(8)?.stringValue ?? "") : ""
+                let kind = others ? (box.atIndex(9)?.stringValue ?? "other") : "inbox"
+                let sentDates = others ? list(box.atIndex(10)) : [], tos = others ? list(box.atIndex(11)) : []
                 for i in 0..<ids.count {
-                    let date = dates[i].dateValue?.timeIntervalSince1970 ?? 0
+                    var date = dates[i].dateValue?.timeIntervalSince1970 ?? 0
+                    if date == 0 && sentDates.count == ids.count { date = sentDates[i].dateValue?.timeIntervalSince1970 ?? 0 }
                     if date < cutoff { continue }
-                    out.append([
+                    let id = Int(ids[i].int32Value)
+                    if !seen.insert(id).inserted { continue }   // ids are Mail's own, one per message
+                    var item: [String: Any] = [
                         "account": acct,
-                        "id": Int(ids[i].int32Value),
-                        "subject": i < subs.count ? (subs[i].stringValue ?? "") : "",
-                        "from": i < froms.count ? (froms[i].stringValue ?? "") : "",
+                        "id": id,
+                        "subject": subs[i].stringValue ?? "",
+                        "from": froms[i].stringValue ?? "",
                         "date": date,
-                        "read": i < seen.count ? seen[i].booleanValue : true,
-                        "flagged": i < flags.count ? flags[i].booleanValue : false,
-                    ])
+                        "read": read[i].booleanValue,
+                        "flagged": flags[i].booleanValue,
+                    ]
+                    if others {
+                        item["box"] = path
+                        item["kind"] = kind
+                        if tos.count == ids.count { item["to"] = strings(tos[i]) }
+                    }
+                    out.append(item)
                 }
             }
             out.sort { (($0["date"] as? Double) ?? 0) > (($1["date"] as? Double) ?? 0) }
             let kept = Array(out.prefix(maxMessages))
             return output(["messages": kept, "truncated": out.count > kept.count,
                            "oldest": (kept.last?["date"] as? Double) ?? 0] as [String: Any])
+        case "mailboxes":
+            let stdin = FileHandle.standardInput.readDataToEndOfFile()
+            let hidden = ((try? JSONSerialization.jsonObject(with: stdin)) as? [String]) ?? []
+            let (r, err) = run(script: mailboxesScript(hidden: hidden))
+            if let err = err { return output(["error": "script", "message": err]) }
+            return output(list(r).map { b in
+                ["account": b.atIndex(1)?.stringValue ?? "", "box": b.atIndex(2)?.stringValue ?? "",
+                 "count": Int(b.atIndex(3)?.int32Value ?? 0)] as [String: Any]
+            })
+        case "compose", "send":
+            return write(send: command == "send")
         case "read":
             guard args.count >= 3, let id = Int(args[2]) else { return output(["error": "usage"]) }
-            let (r, err) = run(script: readScript(account: args[1], id: id))
+            let (r, err) = run(script: readScript(account: args[1], id: id, box: args.count >= 4 ? args[3] : ""))
             if let err = err {
                 return output(["error": err.hasPrefix("404") || err.contains("-1719") || err.contains("-1728")
                                ? "not_found" : "script", "message": err])
@@ -252,7 +647,36 @@ enum MailCLI {
                 "text_missing": m.atIndex(8)?.stringValue == "missing",
             ])
         default:
-            return output(["error": "usage: --mail status | accounts | messages DAYS [--no-launch] (hidden JSON on stdin) | read ACCOUNT ID"])
+            return output(["error": "usage: --mail status | accounts | mailboxes | messages DAYS [--others] [--no-launch] (hidden JSON on stdin) | read ACCOUNT ID [MAILBOX] | compose | send (JSON on stdin)"])
+        }
+    }
+}
+
+/// "<app> sent an email" as a macOS notification, once per message an AI sent (mail_access.py keeps
+/// the log; the menu bar app shows each new entry). Asks for notifications the first time.
+final class MailNotifier {
+    static let shared = MailNotifier()
+    private var asked = false
+    private var allowed = false
+
+    func post(title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        let send = {
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.threadIdentifier = "mail.sent"
+            center.add(UNNotificationRequest(identifier: "mail." + UUID().uuidString, content: content, trigger: nil))
+        }
+        if allowed { send(); return }
+        if asked { return }
+        asked = true
+        center.requestAuthorization(options: [.alert]) { ok, _ in
+            DispatchQueue.main.async {
+                self.allowed = ok
+                if ok { send() }
+            }
         }
     }
 }

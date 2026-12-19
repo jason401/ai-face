@@ -49,7 +49,7 @@ FEATURES = tuple(TOOLS)
 # Tools that change only the face: the app-side rule is "always allow".
 FACE_TOOLS = ('set_expression', 'get_expression', 'start_timer', 'cancel_timer', 'show_photo', 'show_clock')
 # Tools the app should ask about every time (AI Face itself does not ask).
-ASK_TOOLS = ('update_firmware', 'keep_awake')
+ASK_TOOLS = ('update_firmware', 'keep_awake', 'mail_send')
 TOUCH_EVERY = 60          # seconds between 'used' updates of one connection
 _lock = threading.Lock()
 _touched = {}
@@ -272,7 +272,7 @@ def caller(key, agent=None):
     if not old_path_open():
         raise Refused(NO_KEY)
     who = agent_of(agent)
-    return Caller(agent=who, blocked=old_limits(who) | {'whatsapp'})   # new features only with a key
+    return Caller(agent=who, blocked=old_limits(who) | {'whatsapp', 'mail_compose', 'mail_send'})   # new features only with a key
 
 
 def public(record):

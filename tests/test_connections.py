@@ -174,6 +174,14 @@ class ServerTests(unittest.TestCase):
             # Cursor has not used its key, but it was made for pasting: no old path for it.
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy', 'agent': 'gpt'})[0], 403)
             self.assertEqual(req('/whatsapp/chats', key=other_key)[0], 403)      # WhatsApp is off by default
+            mail = {'op': 'send', 'to': ['p@example.org'], 'subject': 's', 'body': 'b'}
+            code, body = req('/mail/write', mail, key=other_key)
+            self.assertEqual(code, 403)                                         # mail writing is off by default
+            self.assertIn('not allowed AIs to send', body['message'])
+            self.assertEqual(req('/mail/write', dict(mail, op='compose'))[0], 403)   # never without a key
+            self.assertIn('mail_pending', req('/view')[1])                      # the app (token) sees waiting mail
+            with urllib.request.urlopen(base + '/view', timeout=5) as resp:
+                self.assertNotIn('mail_pending', json.loads(resp.read()))       # anyone else does not
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy'}, key=other_key)[0], 200)
             self.assertEqual(req('/view')[1]['app_color_key'], apps['Cursor'])
             self.assertEqual(req('/api', {'action': 'emotion', 'id': 'happy'})[0], 200)   # the app's own buttons

@@ -436,13 +436,45 @@ class KeyTests(Base):
     def test_feature_tools_match_connections_table(self):
         from aiface import connections
         mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': True}, 'kakao': {'on': True},
-                                            'whatsapp': {'on': True}}))
+                                            'whatsapp': {'on': True},
+                                            'mail': {'send': 'send', 'send_connections': ['ka']}}))
         self.connect()
         listed = set(self.names())
         for feature, names in connections.TOOLS.items():
             self.assertTrue(set(names) <= listed, feature)
         self.assertTrue(set(connections.FACE_TOOLS) <= listed)
         self.assertTrue(set(connections.ASK_TOOLS) <= listed)
+
+
+    def test_mail_writing_tools_follow_the_level_and_the_picked_apps(self):
+        self.connect()
+        self.assertFalse({'mail_compose', 'mail_send'} & set(self.names()))          # off by default
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'compose', 'send_connections': ['ka']}}))
+        self.assertIn('mail_compose', self.names())
+        self.assertNotIn('mail_send', self.names())                                  # drafts only
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['kb']}}))
+        self.assertIn('mail_compose', self.names())
+        self.assertNotIn('mail_send', self.names())                                  # another app was picked
+        self.assertIn('Unknown tool', call('tools/call', {'name': 'mail_send', 'arguments': {}})['error']['message'])
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['ka']}}))
+        tools = {t['name']: t for t in call('tools/list')['result']['tools']}
+        self.assertTrue(tools['mail_send']['annotations']['destructiveHint'])
+        self.assertTrue(tools['mail_send']['annotations']['openWorldHint'])
+        self.assertFalse(tools['mail_compose']['annotations']['destructiveHint'])
+        for name in ('mail_send', 'mail_compose'):
+            props = tools[name]['inputSchema']['properties']
+            self.assertFalse({'bcc', 'attachments', 'html'} & set(props))
+            self.assertFalse(tools[name]['inputSchema']['additionalProperties'])
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'on': False, 'send': 'send', 'send_connections': ['ka']}}))
+        self.assertFalse({'mail_compose', 'mail_send', 'mail_read'} & set(self.names()))   # mail off: all gone
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['ka']}}))
+        self.connect(key='key-b', limits=['mail'], limits_kept=True)                # an old "no mail" limit
+        self.assertFalse({'mail_compose', 'mail_send'} & set(self.names()))
+
+    def test_mail_send_never_for_servers_without_a_key(self):
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['claude', 'gpt']}}))
+        with patch.object(mcp, 'connection', return_value=(None, 'old')):
+            self.assertFalse(mcp.mail_composer() or mcp.mail_sender())
 
 
 class AgentTests(unittest.TestCase):

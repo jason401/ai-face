@@ -785,3 +785,25 @@
 "WhatsApp is closed. Recent messages may be missing." = "WhatsApp이 닫혀 있습니다. 최근 메시지가 누락될 수 있습니다.";
 "The WhatsApp history format changed. Check for an AI Face update." = "WhatsApp 기록 형식이 바뀌었습니다. AI Face 업데이트를 확인해 주세요.";
 "Could not load WhatsApp chats." = "WhatsApp 대화 목록을 불러오지 못했습니다.";
+
+/* Mail: all mailboxes, writing (2026-12-18) */
+"Mailboxes" = "메일함";
+"Read all mailboxes" = "모든 메일함 읽기";
+"Off: only the inboxes. On: also Sent, Drafts, Archive, Junk, Trash and your folders. AIs still read the inbox unless they ask for another mailbox; the other mailboxes take longer to read." = "끄면 받은편지함만 읽어요. 켜면 보낸편지함, 임시보관함, 보관함, 정크, 휴지통, 직접 만든 폴더까지 읽어요. AI가 다른 메일함을 따로 요청하지 않으면 받은편지함만 봐요. 다른 메일함은 읽는 데 시간이 더 걸려요.";
+"Never moves, deletes or marks mail as read." = "메일을 옮기거나 지우거나 읽음 표시하지 않아요.";
+"AI Face reads the Mail app's inboxes, and the other mailboxes when you turn that on. It never moves or deletes mail and does not mark it as read. Writing has its own switch below." = "AI Face는 메일 앱의 받은편지함을 읽고, 켜 두면 다른 메일함도 읽어요. 메일을 옮기거나 지우지 않고 읽음 표시도 하지 않아요. 메일 쓰기는 아래에 따로 스위치가 있어요.";
+"Writing mail" = "메일 쓰기";
+"AI may write" = "AI가 메일 쓰기";
+"Drafts only" = "초안만";
+"Send" = "보내기";
+"Ask in AI Face" = "AI Face에서도 묻기";
+"Also asks you in AI Face before each send (45 s to answer). Your AI app should ask you first anyway; an app with a short tool time limit may give up while this waits." = "보낼 때마다 AI Face에서도 한 번 더 물어봐요(45초 안에 답해야 해요). AI 앱이 먼저 물어보는 게 기본이에요. 도구 시간 제한이 짧은 앱은 기다리다 실패할 수 있어요.";
+"Apps that may send" = "보낼 수 있는 앱";
+"No connected apps yet." = "아직 연결된 앱이 없어요.";
+"Pick the accounts below. Your AI app asks before each send; AI Face allows 10 recipients, no bcc or attachments, 10 an hour." = "보낼 계정은 아래에서 골라요. 보낼 때마다 AI 앱이 물어봐요. AI Face는 받는 사람 10명까지, 숨은 참조·첨부 없이, 한 시간에 10통까지만 허용해요.";
+"Mail opens the email in a window; you press Send yourself." = "메일 앱에 작성 창만 열어요. 보내기는 직접 눌러요.";
+"Off: AIs cannot write mail." = "꺼짐: AI가 메일을 쓸 수 없어요.";
+"Drafts only: Mail opens the email in a compose window and nothing leaves until you press Send. Send: Mail sends at once, only from the accounts you tick under Send and only for the apps you tick here. Whether to ask you before each send is your AI app's rule; AI Face always keeps these limits: at most 10 recipients (to and cc), no bcc, no attachments, plain text, 10 emails an hour and 50 a day, and it checks what Mail is about to send. Every send shows a notification and is listed here." = "초안만: 메일 앱에 작성 창을 열고, 보내기를 직접 누르기 전에는 아무것도 나가지 않아요. 보내기: 메일 앱이 바로 보내요. '보내기'에 체크한 계정과 여기서 체크한 앱만 돼요. 보내기 전에 물어볼지는 AI 앱의 규칙이에요. AI Face는 항상 이 한도를 지켜요: 받는 사람(참조 포함) 10명까지, 숨은 참조·첨부 없음, 일반 텍스트, 한 시간에 10통·하루 50통, 그리고 메일 앱이 보내려는 내용을 한 번 더 확인해요. 보낼 때마다 알림이 뜨고 여기에 기록돼요.";
+"Send this email?" = "이 메일을 보낼까요?";
+"Don't send" = "보내지 않기";
+"%@ sent an email" = "%@에서 메일을 보냈어요";
