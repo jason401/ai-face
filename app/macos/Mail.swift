@@ -217,12 +217,12 @@ enum MailCLI {
                 set mb to item 2 of t
                 set mName to name of mb
                 set mPath to my boxPath(mb)
-                set kind to "other"
+                set boxKind to "other"
                 set k to acct & tab & mName
                 repeat with i from 1 to count of specialKeys
-                    if item i of specialKeys is k then set kind to item i of specialKinds
+                    if item i of specialKeys is k then set boxKind to item i of specialKinds
                 end repeat
-                if kind is not "inbox" and not (skipNames contains mName and mPath starts with "[G") then
+                if boxKind is not "inbox" and not (skipNames contains mName and mPath starts with "[G") then
                     set mIds to id of every message of mb
                     set mSubs to subject of every message of mb
                     set mFroms to sender of every message of mb
@@ -231,7 +231,7 @@ enum MailCLI {
                     set mFlags to flagged status of every message of mb
                     set mSent to {}
                     set mTos to {}
-                    if kind is "sent" or kind is "drafts" then
+                    if boxKind is "sent" or boxKind is "drafts" then
                         try
                             with timeout of 30 seconds
                                 set mSent to date sent of every message of mb
@@ -241,9 +241,9 @@ enum MailCLI {
                     end if
                     set c to count of mIds
                     if (count of mSubs) = c and (count of mFroms) = c and (count of mDates) = c and (count of mSeen) = c and (count of mFlags) = c then
-                        set end of out to {acct, mIds, mSubs, mFroms, mDates, mSeen, mFlags, mPath, kind, mSent, mTos}
+                        set end of out to {acct, mIds, mSubs, mFroms, mDates, mSeen, mFlags, mPath, boxKind, mSent, mTos}
                     else
-                        set end of out to {acct, {}, {}, {}, {}, {}, {}, mPath, kind, {}, {}, "shifted"}
+                        set end of out to {acct, {}, {}, {}, {}, {}, {}, mPath, boxKind, {}, {}, "shifted"}
                     end if
                 end if
             end repeat

@@ -1,7 +1,9 @@
 """Mail reading with a fake app binary (the real one needs the Mail app)."""
 import json
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -494,6 +496,40 @@ class MailScriptShapeTest(unittest.TestCase):
         code = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith(('--', '//')))
         bad = re.findall(r'repeat with \w+ in \(+\w+ of every\b[^\n]*', code)
         self.assertEqual(bad, [])
+
+    @staticmethod
+    def script_names():
+        source = (ROOT / 'app' / 'macos' / 'Mail.swift').read_text()
+        names = set(re.findall(r'\bset (\w+) to\b', source))
+        names |= set(re.findall(r'\brepeat with (\w+) (?:in|from)\b', source))
+        for args in re.findall(r'^\s*on \w+\(([^)]*)\)', source, re.M):
+            names |= {a.strip() for a in args.split(',') if a.strip()}
+        return sorted(names)
+
+    @unittest.skipUnless(shutil.which('osascript'), 'needs macOS osascript')
+    def test_variable_names_are_not_applescript_terms(self):
+        # "set kind to ..." is read as AppleScript's own "kind" property, not a variable (error -10006).
+        # Plain osascript only: no Apple event reaches Mail, so no permission prompt.
+        names = self.script_names()
+        check = ('set bad to {}\nrepeat with n in {%s}\n  try\n    run script ("set " & n & " to 1")\n'
+                 '  on error\n    set end of bad to (contents of n)\n  end try\nend repeat\n'
+                 'set AppleScript\'s text item delimiters to ","\nreturn bad as text'
+                 % ', '.join('"%s"' % n for n in names + ['kind']))
+        out = subprocess.run(['osascript', '-e', check], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        bad = [n for n in out.stdout.strip().split(',') if n]
+        self.assertEqual(bad[-1:], ['kind'])  # the known-bad control at the end: proves the check works
+        self.assertEqual(bad[:-1], [])
+
+    def test_variable_names_are_not_mail_terms(self):
+        sdefs = [Path('/System/Applications/Mail.app/Contents/Resources/Mail.sdef'),
+                 Path('/System/Library/ScriptingDefinitions/CocoaStandard.sdef')]
+        if not all(p.exists() for p in sdefs):
+            self.skipTest('needs the macOS Mail dictionary')
+        terms = set()
+        for p in sdefs:
+            terms |= {t.lower() for t in re.findall(r'\bname="([^" ]+)"', p.read_text(errors='replace'))}
+        self.assertEqual([n for n in self.script_names() if n.lower() in terms], [])
 
 
 if __name__ == '__main__':
