@@ -124,7 +124,8 @@ enum MailCLI {
         """
     }
 
-    // A mailbox's path inside its account ("Projects/2026"), the same in every script here.
+    // A mailbox's path inside its account ("Projects/2026"), the same in every script here. Gmail's own
+    // mailboxes sit in "[Gmail]", which Mail calls a container, not a mailbox ("[Gmail]/All Mail").
     static let boxPathHandler = """
     on boxPath(mb)
         tell application "Mail"
@@ -133,7 +134,7 @@ enum MailCLI {
             repeat 12 times
                 try
                     set c to container of c
-                    if class of c is not mailbox then exit repeat
+                    if class of c is not mailbox and class of c is not container then exit repeat
                     set p to (name of c) & "/" & p
                 on error
                     exit repeat
@@ -189,7 +190,7 @@ enum MailCLI {
                         try
                             set acct to name of account of mb
                         end try
-                        set end of specialKeys to acct & tab & (name of mb)
+                        set end of specialKeys to acct & tab & my boxPath(mb)
                         set end of specialKinds to item 1 of pair
                     end repeat
                 end try
@@ -218,17 +219,25 @@ enum MailCLI {
                 set mName to name of mb
                 set mPath to my boxPath(mb)
                 set boxKind to "other"
-                set k to acct & tab & mName
+                set k to acct & tab & mPath   -- the path: a folder "Old/INBOX" is not the inbox
                 repeat with i from 1 to count of specialKeys
                     if item i of specialKeys is k then set boxKind to item i of specialKinds
                 end repeat
+                set mOk to false
                 if boxKind is not "inbox" and not (skipNames contains mName and mPath starts with "[G") then
-                    set mIds to id of every message of mb
-                    set mSubs to subject of every message of mb
-                    set mFroms to sender of every message of mb
-                    set mDates to date received of every message of mb
-                    set mSeen to read status of every message of mb
-                    set mFlags to flagged status of every message of mb
+                    -- Some folders are not mail and refuse "every message" (Exchange and Gmail "Notes",
+                    -- error -1728): skip just that one, never the whole list.
+                    try
+                        set mIds to id of every message of mb
+                        set mSubs to subject of every message of mb
+                        set mFroms to sender of every message of mb
+                        set mDates to date received of every message of mb
+                        set mSeen to read status of every message of mb
+                        set mFlags to flagged status of every message of mb
+                        set mOk to true
+                    end try
+                end if
+                if mOk then
                     set mSent to {}
                     set mTos to {}
                     if boxKind is "sent" or boxKind is "drafts" then
@@ -264,7 +273,11 @@ enum MailCLI {
                 set acctName to contents of acctRef
                 if hiddenNames does not contain acctName then
                     repeat with mb in my boxesOf(acctName)
-                        set end of out to {acctName, my boxPath(mb), count of messages of mb}
+                        set n to -1   -- a folder that refuses its messages (see othersScript)
+                        try
+                            set n to count of messages of mb
+                        end try
+                        set end of out to {acctName, my boxPath(mb), n}
                     end repeat
                 end if
             end repeat
@@ -345,13 +358,19 @@ enum MailCLI {
 
     // Writing. Two handler calls on one script object: build the message (a new one, or Mail's reply to
     // one message, with its recipients replaced by the checked ones), read back what Mail now holds,
-    // then send it / show it, or close it unsent when it differs from what was asked.
+    // then send it / show it, or close it unsent when it differs from what was asked. Between the calls
+    // the message travels as its number: a reference handed back to Swift loses "of application Mail"
+    // and cannot be used again (error -1728, checked with the real Mail).
     static let writeScript = boxPathHandler + "\n" + findHandler + """
 
     on aiface_build(mAccount, mTo, mCc, mSubject, mBody, mVisible, rAccount, rBox, rId)
         tell application "Mail"
-            set acc to account mAccount
-            set addrs to email addresses of acc
+            try
+                set acc to account mAccount
+                set addrs to email addresses of acc
+            on error
+                error "no_account" number 502
+            end try
             if (count of addrs) = 0 then error "no_address" number 501
             set mSender to item 1 of addrs
             try
@@ -360,38 +379,54 @@ enum MailCLI {
             end try
             if rId > 0 then
                 set orig to my findMessage(rAccount, rBox, rId)
-                set msg to reply orig opening window mVisible
-                delete every to recipient of msg
-                delete every cc recipient of msg
-                delete every bcc recipient of msg
-                set subject of msg to mSubject
-                set content of msg to mBody
-            else
-                set msg to make new outgoing message with properties {subject:mSubject, content:mBody, visible:mVisible}
             end if
-            set sender of msg to mSender
-            tell msg
-                repeat with a in mTo
-                    make new to recipient at end of to recipients with properties {address:(contents of a)}
-                end repeat
-                repeat with a in mCc
-                    make new cc recipient at end of cc recipients with properties {address:(contents of a)}
-                end repeat
-            end tell
-            set mContent to ""
-            try
-                set mContent to content of msg as text
-            end try
-            set mAttached to 0
-            try
-                set mAttached to count of mail attachments of msg
-            end try
-            return {msg, sender of msg, address of every to recipient of msg, address of every cc recipient of msg, count of bcc recipients of msg, subject of msg, item 1 of addrs, mContent, mAttached}
         end tell
+        -- From here on a compose window is open: a step that fails closes it again.
+        set msg to missing value
+        try
+            tell application "Mail"
+                if rId > 0 then
+                    set msg to reply orig opening window mVisible
+                    delete every to recipient of msg
+                    delete every cc recipient of msg
+                    delete every bcc recipient of msg
+                    set subject of msg to mSubject
+                    set content of msg to mBody
+                else
+                    set msg to make new outgoing message with properties {subject:mSubject, content:mBody, visible:mVisible}
+                end if
+                set sender of msg to mSender
+                tell msg
+                    repeat with a in mTo
+                        make new to recipient at end of to recipients with properties {address:(contents of a)}
+                    end repeat
+                    repeat with a in mCc
+                        make new cc recipient at end of cc recipients with properties {address:(contents of a)}
+                    end repeat
+                end tell
+                set mContent to ""   -- unreadable text stays "": a send then stops as "the text differs"
+                try
+                    set mContent to content of msg as text
+                end try
+                set mAttached to 0
+                try
+                    set mAttached to count of mail attachments of msg
+                end try
+                return {id of msg, sender of msg, address of every to recipient of msg, address of every cc recipient of msg, count of bcc recipients of msg, subject of msg, item 1 of addrs, mContent, mAttached}
+            end tell
+        on error e number n
+            if msg is not missing value then
+                try
+                    tell application "Mail" to close msg saving no
+                end try
+            end if
+            error e number n
+        end try
     end aiface_build
 
-    on aiface_finish(msg, mSend)
+    on aiface_finish(mId, mSend)
         tell application "Mail"
+            set msg to outgoing message id mId
             if mSend then
                 return send msg
             end if
@@ -401,8 +436,9 @@ enum MailCLI {
         end tell
     end aiface_finish
 
-    on aiface_discard(msg)
+    on aiface_discard(mId)
         tell application "Mail"
+            set msg to outgoing message id mId
             try
                 close msg saving no
             on error
@@ -508,17 +544,19 @@ enum MailCLI {
         let (built, err) = call(script, "aiface_build", [
             NSAppleEventDescriptor(string: account), descriptor(to), descriptor(cc),
             NSAppleEventDescriptor(string: subject), NSAppleEventDescriptor(string: body),
-            NSAppleEventDescriptor(boolean: !send),
+            // Always with a window, also when sending: a new message made hidden can be neither closed
+            // nor deleted by script (checked with the real Mail), so a mismatch could not be discarded.
+            NSAppleEventDescriptor(boolean: true),
             NSAppleEventDescriptor(string: (reply?["account"] as? String) ?? ""),
             NSAppleEventDescriptor(string: (reply?["box"] as? String) ?? ""),
             NSAppleEventDescriptor(int32: Int32((reply?["id"] as? Int) ?? 0)),
         ])
         if let err = err {
             let kind = err.hasPrefix("404") ? "not_found" : err.hasPrefix("501") ? "no_address"
-                : (err.contains("-1728") || err.contains("-1719")) ? "no_account" : "script"
+                : err.hasPrefix("502") ? "no_account" : "script"
             return output(["error": kind, "message": err])
         }
-        guard let b = built, let msg = b.atIndex(1) else { return output(["error": "script"]) }
+        guard let b = built, let msg = b.atIndex(1), msg.descriptorType == typeSInt32 else { return output(["error": "script"]) }
         let sender = b.atIndex(2)?.stringValue ?? ""
         let gotTo = Set(strings(b.atIndex(3)).map(address)), gotCc = Set(strings(b.atIndex(4)).map(address))
         let bcc = Int(b.atIndex(5)?.int32Value ?? 0)
@@ -532,8 +570,11 @@ enum MailCLI {
             && address(sender) == own && gotSubject == subject && (!send || plain(gotBody) == plain(body))
         if !same {
             _ = call(script, "aiface_discard", [msg])
+            let textDiffers = send && plain(gotBody) != plain(body)
             return output(["error": "mismatch", "message": "Mail did not take the message as asked (sender \(sender), "
-                           + "to \(gotTo.sorted()), cc \(gotCc.sorted()), bcc \(bcc)); nothing was sent."])
+                           + "to \(gotTo.sorted()), cc \(gotCc.sorted()), bcc \(bcc), attachments \(attached)"
+                           + (gotSubject == subject ? "" : ", subject \"\(gotSubject)\"")
+                           + (textDiffers ? ", the text differs (a signature or quoted text added?)" : "") + "); nothing was sent."])
         }
         let (done, finishErr) = call(script, "aiface_finish", [msg, NSAppleEventDescriptor(boolean: send)])
         if let finishErr = finishErr { return output(["error": "script", "message": finishErr]) }

@@ -498,6 +498,45 @@ class MailScriptShapeTest(unittest.TestCase):
         self.assertEqual(bad, [])
 
     @staticmethod
+    def swift():
+        return (ROOT / 'app' / 'macos' / 'Mail.swift').read_text()
+
+    def test_write_handlers_pass_the_message_number(self):
+        # A reference Mail hands back to Swift comes back without "of application Mail" ('from': null)
+        # and fails in the next handler call: "Can't get outgoing message id 0" (-1728, real Mail).
+        source = self.swift()
+        self.assertIn('return {id of msg,', source)
+        for handler in ('aiface_finish', 'aiface_discard'):
+            body = source.split('on %s(' % handler)[1].split('end %s' % handler)[0]
+            self.assertTrue(body.startswith('mId'), handler)
+            self.assertIn('set msg to outgoing message id mId', body)
+        self.assertIn('msg.descriptorType == typeSInt32', source)
+        # Only the missing account is "no_account"; any other -1728 shows Mail's own message.
+        self.assertIn('error "no_account" number 502', source)
+        self.assertIn('err.hasPrefix("502") ? "no_account"', source)
+
+    def test_outgoing_mail_always_gets_a_window(self):
+        # A new message made hidden can be neither closed nor deleted by script (real Mail).
+        source = self.swift()
+        self.assertNotIn('NSAppleEventDescriptor(boolean: !send)', source)
+        build = source.split('call(script, "aiface_build", [')[1].split('])')[0]
+        self.assertIn('NSAppleEventDescriptor(boolean: true)', build)
+
+    def test_one_unreadable_mailbox_does_not_stop_the_others(self):
+        # Exchange and Gmail "Notes" refuse "every message" (-1728): only inside a try.
+        others = self.swift().split('static func othersScript')[1].split('static func mailboxesScript')[0]
+        reads = others.split('set mIds to id of every message of mb')
+        self.assertEqual(len(reads), 2)
+        before = reads[0].rsplit('\n', 3)
+        self.assertEqual(before[-2].strip(), 'try')
+        self.assertIn('set mOk to true\n', reads[1].split('end try')[0])
+
+    def test_gmail_paths_go_through_its_container(self):
+        # "[Gmail]" is a container, not a mailbox: without it All Mail lost its "[Gmail]/" prefix and
+        # was read as a plain folder (15,000 copies of inbox mail).
+        self.assertIn('if class of c is not mailbox and class of c is not container then exit repeat', self.swift())
+
+    @staticmethod
     def script_names():
         source = (ROOT / 'app' / 'macos' / 'Mail.swift').read_text()
         names = set(re.findall(r'\bset (\w+) to\b', source))
