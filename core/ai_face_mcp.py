@@ -46,6 +46,7 @@ import hashlib
 import hmac
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -675,6 +676,10 @@ class Failed(Exception):
     pass
 
 
+class TimedOut(Failed):
+    """The app took longer than the call may wait: not the same as "not running" (it may still be at work)."""
+
+
 def _app():
     try:
         info = json.loads(DISCOVERY.read_text())
@@ -705,8 +710,15 @@ def _request(method, path, data=None, timeout=20):
             raise Failed(body.get('message') or body.get('error') or f'HTTP {e.code}')
         except ValueError:
             raise Failed(f'HTTP {e.code}')
-    except (urllib.error.URLError, ConnectionError, OSError):
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (socket.timeout, TimeoutError)):
+            raise TimedOut(f'AI Face did not answer in time ({timeout} s)')
         raise NotRunning()   # stale discovery file: the app is not actually running
+    except (socket.timeout, TimeoutError):
+        # an OSError too, but the app is running: never "app_not_running" (an AI would retry a send)
+        raise TimedOut(f'AI Face did not answer in time ({timeout} s)')
+    except (ConnectionError, OSError):
+        raise NotRunning()
 
 
 def _api(payload, timeout=20):
@@ -811,8 +823,15 @@ def call_tool(name, args):
         if not (mail_composer() if name == 'mail_compose' else mail_sender()):
             raise KeyError(name)
         body = {k: args[k] for k in MAIL_FIELDS if k in args}
-        # one try only: a send that timed out may still have gone out, so it is never repeated here
-        return _request('POST', '/mail/write', dict(body, agent=agent(), op=name[5:]), timeout=150).get('text', '')
+        # One try only: a send that timed out may still have gone out, so it is never repeated here. The
+        # server finishes every write within its own budget (mail_access.WRITE_BUDGET, 110 s) before this.
+        try:
+            return _request('POST', '/mail/write', dict(body, agent=agent(), op=name[5:]), timeout=125).get('text', '')
+        except TimedOut as exc:
+            if name == 'mail_send':
+                raise TimedOut(f'{exc}: the email may have been sent. Check Sent first (mail_messages mailbox=sent '
+                               'fresh=true) and do not send it again unchecked.')
+            raise TimedOut(f'{exc}: a compose window may be open in Mail.')
     if name in ('folders_list', 'folder_files', 'folder_search', 'folder_read'):
         if not folders_allowed():
             raise KeyError(name)

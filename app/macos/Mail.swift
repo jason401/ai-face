@@ -166,35 +166,10 @@ enum MailCLI {
             return every mailbox of account acctName
         end tell
     end boxesOf
-    """
 
-    static let localAccount = "On My Mac"
-    // Gmail shows labels as folders: these hold copies of mail found elsewhere (and All Mail is huge).
-    static let gmailCopies = ["All Mail", "Important", "Starred", "전체보관함", "중요", "별표편지함"]
-
-    // Every mailbox but the inboxes ("Read all mailboxes"): the same lists as messagesScript plus the
-    // mailbox path, its kind (Mail's own Sent / Drafts / Junk / Trash mailboxes) and, for sent mail and
-    // drafts, the recipients (the sender is the user there).
-    static func othersScript(hidden: [String]) -> String {
-        return boxPathHandler + """
-
+    -- Every mailbox of the accounts not hidden: {account name, mailbox}.
+    on targetsOf(hiddenNames)
         tell application "Mail"
-            set hiddenNames to {\(hidden.map(quote).joined(separator: ", "))}
-            set skipNames to {\(gmailCopies.map(quote).joined(separator: ", "))}
-            set specialKeys to {}
-            set specialKinds to {}
-            repeat with pair in {{"inbox", inbox}, {"sent", sent mailbox}, {"drafts", drafts mailbox}, {"junk", junk mailbox}, {"trash", trash mailbox}}
-                try
-                    repeat with mb in (mailboxes of (item 2 of pair))
-                        set acct to "\(localAccount)"
-                        try
-                            set acct to name of account of mb
-                        end try
-                        set end of specialKeys to acct & tab & my boxPath(mb)
-                        set end of specialKinds to item 1 of pair
-                    end repeat
-                end try
-            end repeat
             set targets to {}
             -- Fetch the names first: "repeat with x in (name of every account)" inside this tell block
             -- leaves x as a reference Mail cannot turn into text (error -1700).
@@ -212,21 +187,91 @@ enum MailCLI {
                     set end of targets to {"\(localAccount)", contents of mb}
                 end repeat
             end if
+            return targets
+        end tell
+    end targetsOf
+
+    -- Mail's own inbox / Sent / Drafts / Junk / Trash mailboxes as {keys "account<tab>path", kinds}.
+    on specialBoxes()
+        tell application "Mail"
+            set sKeys to {}
+            set sKinds to {}
+            repeat with pair in {{"inbox", inbox}, {"sent", sent mailbox}, {"drafts", drafts mailbox}, {"junk", junk mailbox}, {"trash", trash mailbox}}
+                try
+                    repeat with mb in (mailboxes of (item 2 of pair))
+                        set acct to "\(localAccount)"
+                        try
+                            set acct to name of account of mb
+                        end try
+                        set end of sKeys to acct & tab & my boxPath(mb)
+                        set end of sKinds to item 1 of pair
+                    end repeat
+                end try
+            end repeat
+            return {sKeys, sKinds}
+        end tell
+    end specialBoxes
+
+    -- The path, not the name, decides: a folder "Old/INBOX" is not the inbox.
+    on kindOf(k, sList)
+        set sKeys to item 1 of sList
+        repeat with i from 1 to count of sKeys
+            if item i of sKeys is k then return item i of (item 2 of sList)
+        end repeat
+        return "other"
+    end kindOf
+    """
+
+    static let localAccount = "On My Mac"
+
+    // Every mailbox ("Read all mailboxes"), step 1: only the ids of its messages (cheap: 1.6 s for every
+    // Google folder, real Mail 2026-12-19). Gmail shows a label as a folder holding the same message under
+    // the same id, so these lists tell mail_access.py every mailbox of a message and which mailboxes to read
+    // in full. A mailbox that refuses its messages (Exchange and Gmail "Notes", error -1728) comes back
+    // with its error number instead, never stopping the others.
+    static func idsScript(hidden: [String]) -> String {
+        return boxPathHandler + """
+
+        tell application "Mail"
+            set sList to my specialBoxes()
             set out to {}
-            repeat with t in targets
+            repeat with t in my targetsOf({\(hidden.map(quote).joined(separator: ", "))})
                 set acct to item 1 of t
                 set mb to item 2 of t
-                set mName to name of mb
                 set mPath to my boxPath(mb)
-                set boxKind to "other"
-                set k to acct & tab & mPath   -- the path: a folder "Old/INBOX" is not the inbox
-                repeat with i from 1 to count of specialKeys
-                    if item i of specialKeys is k then set boxKind to item i of specialKinds
-                end repeat
-                set mOk to false
-                if boxKind is not "inbox" and not (skipNames contains mName and mPath starts with "[G") then
-                    -- Some folders are not mail and refuse "every message" (Exchange and Gmail "Notes",
-                    -- error -1728): skip just that one, never the whole list.
+                set boxKind to my kindOf(acct & tab & mPath, sList)
+                set mErr to ""
+                set mIds to {}
+                try
+                    set mIds to id of every message of mb
+                on error number errNum
+                    set mErr to errNum as text
+                end try
+                set end of out to {acct, mPath, boxKind, mIds, mErr}
+            end repeat
+            return out
+        end tell
+        """
+    }
+
+    // Step 2: the mailboxes mail_access.py picked ("account<tab>path"), read in full: the same lists as
+    // messagesScript plus the path, its kind and, for sent mail and drafts, the send dates and recipients
+    // (the sender is the user there). A mailbox that fails is marked "failed", never dropped quietly.
+    static func othersScript(hidden: [String], wanted: [String]) -> String {
+        return boxPathHandler + """
+
+        tell application "Mail"
+            set wantedKeys to {\(wanted.map(quote).joined(separator: ", "))}
+            set sList to my specialBoxes()
+            set out to {}
+            repeat with t in my targetsOf({\(hidden.map(quote).joined(separator: ", "))})
+                set acct to item 1 of t
+                set mb to item 2 of t
+                set mPath to my boxPath(mb)
+                set k to acct & tab & mPath
+                if wantedKeys contains k then
+                    set boxKind to my kindOf(k, sList)
+                    set mOk to false
                     try
                         set mIds to id of every message of mb
                         set mSubs to subject of every message of mb
@@ -236,23 +281,26 @@ enum MailCLI {
                         set mFlags to flagged status of every message of mb
                         set mOk to true
                     end try
-                end if
-                if mOk then
-                    set mSent to {}
-                    set mTos to {}
-                    if boxKind is "sent" or boxKind is "drafts" then
-                        try
-                            with timeout of 30 seconds
-                                set mSent to date sent of every message of mb
-                                set mTos to address of to recipients of every message of mb
-                            end timeout
-                        end try
-                    end if
-                    set c to count of mIds
-                    if (count of mSubs) = c and (count of mFroms) = c and (count of mDates) = c and (count of mSeen) = c and (count of mFlags) = c then
-                        set end of out to {acct, mIds, mSubs, mFroms, mDates, mSeen, mFlags, mPath, boxKind, mSent, mTos}
+                    if mOk then
+                        set mSent to {}
+                        set mTos to {}
+                        if boxKind is "sent" or boxKind is "drafts" then
+                            try
+                                with timeout of 30 seconds
+                                    set mSent to date sent of every message of mb
+                                    set mTos to address of to recipients of every message of mb
+                                end timeout
+                            end try
+                        end if
+                        set c to count of mIds
+                        if (count of mSubs) = c and (count of mFroms) = c and (count of mDates) = c and (count of mSeen) = c and (count of mFlags) = c then
+                            set end of out to {acct, mIds, mSubs, mFroms, mDates, mSeen, mFlags, mPath, boxKind, mSent, mTos}
+                        else
+                            -- mail arrived in between: the lists do not line up
+                            set end of out to {acct, {}, {}, {}, {}, {}, {}, mPath, boxKind, {}, {}, "shifted"}
+                        end if
                     else
-                        set end of out to {acct, {}, {}, {}, {}, {}, {}, mPath, boxKind, {}, {}, "shifted"}
+                        set end of out to {acct, {}, {}, {}, {}, {}, {}, mPath, boxKind, {}, {}, "failed"}
                     end if
                 end if
             end repeat
@@ -299,6 +347,8 @@ enum MailCLI {
                     end try
                     if acct is rAccount then set end of boxes to contents of mb
                 end repeat
+            else if rBox is "*" then
+                set boxes to my boxesOf(rAccount)   -- moved since the list: any mailbox of the account
             else
                 set boxes to {}
                 repeat with mb in my boxesOf(rAccount)
@@ -311,10 +361,13 @@ enum MailCLI {
                     get subject of m
                     return m
                 on error
-                    try
-                        set m to (first message of mb whose id is rId)
-                        return m
-                    end try
+                    -- no "whose" search over every mailbox: 26 s for Gmail's All Mail alone
+                    if rBox is not "*" then
+                        try
+                            set m to (first message of mb whose id is rId)
+                            return m
+                        end try
+                    end if
                 end try
             end repeat
             error "not_found" number 404
@@ -351,7 +404,11 @@ enum MailCLI {
                     end timeout
                 end try
             end if
-            return mHead & {mText, attNames, mState}
+            set mBox to ""
+            try
+                set mBox to my boxPath(mailbox of m)
+            end try
+            return mHead & {mText, attNames, mState, mBox}
         end tell
         """
     }
@@ -496,13 +553,13 @@ enum MailCLI {
     /// The server allowed this write: its one-time ticket (mail-tickets/<sha256 of the message JSON>, made
     /// just before) and the user's switches in settings.json. So running `AIFace --mail send` by hand, or
     /// from another program, does nothing. nil = allowed, else the error to print.
-    static func allowedByServer(_ data: Data, send: Bool, account: String) -> String? {
+    static func allowedByServer(_ data: Data, send: Bool, account: String, check: Bool = false) -> String? {
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let ticket = Deployment.support.appendingPathComponent("mail-tickets/" + hash)
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: ticket.path),
               let made = attrs[.modificationDate] as? Date, abs(made.timeIntervalSinceNow) < 120,
-              (try? String(contentsOf: ticket, encoding: .utf8)) == (send ? "send" : "compose") else { return "not_allowed" }
+              (try? String(contentsOf: ticket, encoding: .utf8)) == (check ? "check" : send ? "send" : "compose") else { return "not_allowed" }
         try? fm.removeItem(at: ticket)   // one use
         guard let settings = (try? JSONSerialization.jsonObject(with: Data(contentsOf: MirrorConfig.settingsURL))) as? [String: Any],
               let mail = settings["mail"] as? [String: Any], mail["on"] as? Bool != false else { return "not_allowed" }
@@ -520,7 +577,9 @@ enum MailCLI {
 
     /// compose | send, the message as JSON on stdin:
     /// {account, to: [..], cc: [..], subject, body, reply: {account, box, id}?}.
-    static func write(send: Bool) -> Int32 {
+    /// check: a dry run for tools/tests/mail_live.py (its own ticket, the compose level): builds the
+    /// message, reads it back and always closes it unsaved; nothing is shown for long, kept or sent.
+    static func write(send: Bool, check: Bool = false) -> Int32 {
         let stdin = FileHandle.standardInput.readDataToEndOfFile()
         guard let m = (try? JSONSerialization.jsonObject(with: stdin)) as? [String: Any],
               let account = m["account"] as? String, !account.isEmpty,
@@ -534,7 +593,7 @@ enum MailCLI {
             || subject.contains(where: { $0.isNewline }) || (to + cc).contains(where: { $0.contains(where: { $0.isNewline || $0 == "," }) }) {
             return output(["error": "bad_message"])
         }
-        if let refused = allowedByServer(stdin, send: send, account: account) { return output(["error": refused]) }
+        if let refused = allowedByServer(stdin, send: send && !check, account: account, check: check) { return output(["error": refused]) }
         let reply = m["reply"] as? [String: Any]
         guard let script = NSAppleScript(source: writeScript) else { return output(["error": "script"]) }
         var compileError: NSDictionary?
@@ -568,6 +627,12 @@ enum MailCLI {
         // window is seen by the user before anything leaves.
         let same = gotTo == Set(to.map(address)) && gotCc == Set(cc.map(address)) && bcc == 0 && attached == 0
             && address(sender) == own && gotSubject == subject && (!send || plain(gotBody) == plain(body))
+        if check {
+            let (_, discardErr) = call(script, "aiface_discard", [msg])
+            return output(["ok": discardErr == nil, "same": same, "body_same": plain(gotBody) == plain(body),
+                           "sender": sender, "to": gotTo.sorted(), "subject": gotSubject, "bcc": bcc,
+                           "attachments": attached, "discard_error": discardErr ?? ""] as [String: Any])
+        }
         if !same {
             _ = call(script, "aiface_discard", [msg])
             let textDiffers = send && plain(gotBody) != plain(body)
@@ -590,10 +655,11 @@ enum MailCLI {
 
     static let maxMessages = 5000
 
-    /// status | accounts | mailboxes | messages <days> [--others] [--no-launch] [hidden accounts as JSON on stdin]
-    /// | read <account> <id> [mailbox path] | compose | send (the message as JSON on stdin, see write).
-    /// --others: every mailbox but the inboxes. --no-launch: answer not_running instead of opening Mail
-    /// (the server's read-ahead).
+    /// status | accounts | mailboxes | boxids [hidden accounts as JSON on stdin]
+    /// | messages <days> [--no-launch] [hidden accounts as JSON on stdin]
+    /// | messages <days> --others [--no-launch] ({"hidden": [...], "boxes": [{account, box}]} on stdin)
+    /// | read <account> <id> [mailbox path, or * for any mailbox] | compose | send (the message as JSON on
+    /// stdin, see write). --no-launch: answer not_running instead of opening Mail (the server's read-ahead).
     static func run(_ args: [String]) -> Int32 {
         let command = args.first ?? ""
         if command == "status" {
@@ -614,27 +680,44 @@ enum MailCLI {
             guard args.count >= 2, let days = Int(args[1]), (1...93).contains(days) else {
                 return output(["error": "bad_range"])
             }
-            let others = args.contains("--others")   // every mailbox but the inboxes
+            let others = args.contains("--others")   // the mailboxes mail_access.py picked (see othersScript)
             let stdin = FileHandle.standardInput.readDataToEndOfFile()
-            let hidden = ((try? JSONSerialization.jsonObject(with: stdin)) as? [String]) ?? []
+            let given = try? JSONSerialization.jsonObject(with: stdin)
+            var hidden = (given as? [String]) ?? []
+            var wanted: [String] = []
+            if others {
+                guard let o = given as? [String: Any], let picked = o["boxes"] as? [[String: Any]] else {
+                    return output(["error": "usage"])
+                }
+                hidden = (o["hidden"] as? [String]) ?? []
+                wanted = picked.compactMap { b in
+                    guard let a = b["account"] as? String, let p = b["box"] as? String else { return nil }
+                    return a + "\t" + p
+                }
+            }
             // Each property is a separate query: if mail arrived in between, ask once more.
             let cutoff = Date().timeIntervalSince1970 - Double(days) * 86400
             let width = others ? 11 : 7
             var boxes: [NSAppleEventDescriptor] = []
             for _ in 0..<2 {
-                let (r, err) = run(script: others ? othersScript(hidden: hidden) : messagesScript(hidden: hidden))
+                let (r, err) = run(script: others ? othersScript(hidden: hidden, wanted: wanted) : messagesScript(hidden: hidden))
                 if let err = err { return output(["error": "script", "message": err]) }
                 boxes = list(r)
-                if !boxes.contains(where: { $0.numberOfItems > width }) { break }
+                if !boxes.contains(where: { $0.atIndex(width + 1)?.stringValue == "shifted" }) { break }
             }
             var out: [[String: Any]] = []
-            var seen = Set<Int>()
+            var failed: [String] = []
+            var seen = Set<String>()   // account + id: Mail's ids, one per message (mail_access.py merges mailboxes)
             for box in boxes {
                 let acct = box.atIndex(1)?.stringValue ?? ""
+                let path = others ? (box.atIndex(8)?.stringValue ?? "") : "inbox"
+                if box.numberOfItems > width {
+                    failed.append(acct + "/" + path)   // failed, or still shifting after the second read
+                    continue
+                }
                 let ids = list(box.atIndex(2)), subs = list(box.atIndex(3)), froms = list(box.atIndex(4))
                 let dates = list(box.atIndex(5)), read = list(box.atIndex(6)), flags = list(box.atIndex(7))
                 if [subs, froms, dates, read, flags].contains(where: { $0.count != ids.count }) { continue }
-                let path = others ? (box.atIndex(8)?.stringValue ?? "") : ""
                 let kind = others ? (box.atIndex(9)?.stringValue ?? "other") : "inbox"
                 let sentDates = others ? list(box.atIndex(10)) : [], tos = others ? list(box.atIndex(11)) : []
                 for i in 0..<ids.count {
@@ -642,7 +725,7 @@ enum MailCLI {
                     if date == 0 && sentDates.count == ids.count { date = sentDates[i].dateValue?.timeIntervalSince1970 ?? 0 }
                     if date < cutoff { continue }
                     let id = Int(ids[i].int32Value)
-                    if !seen.insert(id).inserted { continue }   // ids are Mail's own, one per message
+                    if !seen.insert(acct + "\t" + path + "\t\(id)").inserted { continue }   // one mailbox: once
                     var item: [String: Any] = [
                         "account": acct,
                         "id": id,
@@ -661,9 +744,21 @@ enum MailCLI {
                 }
             }
             out.sort { (($0["date"] as? Double) ?? 0) > (($1["date"] as? Double) ?? 0) }
-            let kept = Array(out.prefix(maxMessages))
-            return output(["messages": kept, "truncated": out.count > kept.count,
+            // the other mailboxes hold the same message once per mailbox read (Gmail Sent and All Mail) until
+            // mail_access.py merges them: a higher cap there
+            let kept = Array(out.prefix(others ? maxMessages * 4 : maxMessages))
+            return output(["messages": kept, "truncated": out.count > kept.count, "failed": failed,
                            "oldest": (kept.last?["date"] as? Double) ?? 0] as [String: Any])
+        case "boxids":
+            let stdin = FileHandle.standardInput.readDataToEndOfFile()
+            let hidden = ((try? JSONSerialization.jsonObject(with: stdin)) as? [String]) ?? []
+            let (r, err) = run(script: idsScript(hidden: hidden))
+            if let err = err { return output(["error": "script", "message": err]) }
+            return output(["boxes": list(r).map { b in
+                ["account": b.atIndex(1)?.stringValue ?? "", "box": b.atIndex(2)?.stringValue ?? "",
+                 "kind": b.atIndex(3)?.stringValue ?? "other", "ids": list(b.atIndex(4)).map { Int($0.int32Value) },
+                 "error": b.atIndex(5)?.stringValue ?? ""] as [String: Any]
+            }])
         case "mailboxes":
             let stdin = FileHandle.standardInput.readDataToEndOfFile()
             let hidden = ((try? JSONSerialization.jsonObject(with: stdin)) as? [String]) ?? []
@@ -675,6 +770,8 @@ enum MailCLI {
             })
         case "compose", "send":
             return write(send: command == "send")
+        case "check":
+            return write(send: false, check: true)
         case "read":
             guard args.count >= 3, let id = Int(args[2]) else { return output(["error": "usage"]) }
             let (r, err) = run(script: readScript(account: args[1], id: id, box: args.count >= 4 ? args[3] : ""))
@@ -692,9 +789,10 @@ enum MailCLI {
                 "text": String((m.atIndex(6)?.stringValue ?? "").prefix(40000)),
                 "attachments": strings(m.atIndex(7)),
                 "text_missing": m.atIndex(8)?.stringValue == "missing",
+                "box": m.atIndex(9)?.stringValue ?? "",
             ])
         default:
-            return output(["error": "usage: --mail status | accounts | mailboxes | messages DAYS [--others] [--no-launch] (hidden JSON on stdin) | read ACCOUNT ID [MAILBOX] | compose | send (JSON on stdin)"])
+            return output(["error": "usage: --mail status | accounts | mailboxes | boxids | messages DAYS [--others] [--no-launch] (JSON on stdin) | read ACCOUNT ID [MAILBOX|*] | compose | send (JSON on stdin)"])
         }
     }
 }

@@ -471,6 +471,33 @@ class KeyTests(Base):
         self.connect(key='key-b', limits=['mail'], limits_kept=True)                # an old "no mail" limit
         self.assertFalse({'mail_compose', 'mail_send'} & set(self.names()))
 
+    def test_a_slow_app_is_a_timeout_not_a_closed_app(self):
+        # A socket timeout is an OSError too: it must not read as "AI Face is not running" (an AI would
+        # then retry a send that may already have gone out).
+        import socket
+        self.connect()
+        self.run_app()
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['ka'],
+                                                     'all_mailboxes': True}}))
+        for exc in (socket.timeout('timed out'), mcp.urllib.error.URLError(socket.timeout('timed out'))):
+            with patch.object(mcp.urllib.request, 'urlopen', side_effect=exc):
+                r = tool('mail_messages', mailbox='sent')
+                self.assertTrue(r['isError'])
+                self.assertIn('did not answer in time', r['content'][0]['text'])
+                r = tool('mail_send', to=['p@example.org'], subject='s', body='b')
+                self.assertTrue(r['isError'])
+                self.assertIn('may have been sent', r['content'][0]['text'])
+                self.assertIn('mailbox=sent', r['content'][0]['text'])
+        with patch.object(mcp.urllib.request, 'urlopen', side_effect=ConnectionRefusedError()):
+            self.assertEqual(tool('mail_messages')['content'][0]['text'], 'app_not_running')
+        spy = []
+        def record(req, timeout):
+            spy.append(timeout)
+            raise ConnectionRefusedError()
+        with patch.object(mcp.urllib.request, 'urlopen', side_effect=record):
+            tool('mail_send', to=['p@example.org'], subject='s', body='b')
+        self.assertEqual(spy, [125])                         # longer than the server's one write budget
+
     def test_mail_send_never_for_servers_without_a_key(self):
         mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['claude', 'gpt']}}))
         with patch.object(mcp, 'connection', return_value=(None, 'old')):

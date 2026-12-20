@@ -13,6 +13,7 @@
     "test-history": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_history*.py"]},
     "test-app-colors": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=tests", "python3", "-m", "unittest", "test_connections", "test_face_modes", "test_history", "test_history_sync", "test_view"]},
     "mail-live": {"executable": "/usr/bin/python3", "args": ["-B", "tools/tests/mail_live.py"]},
+    "mail-live-compose": {"executable": "/usr/bin/python3", "args": ["-B", "tools/tests/mail_live.py", "--compose"]},
     "listener-e2e": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "AIFACE_LISTENER_E2E=1", "python3", "-m", "unittest", "tests.test_listener", "-v"]}
   }
 }
