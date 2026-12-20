@@ -376,7 +376,8 @@ def main():
                 return self.reply(200, data, kind)
             if self.path == '/view':   # for the menu bar face; no lock (a flash can hold it for minutes)
                 # Waiting emails (their whole text) and recent sends only with the app's token.
-                mail = (dict(mail_pending=mail_access.pending(), mail_sent=mail_access.notices())
+                mail = (dict(mail_pending=mail_access.pending(), mail_sent=mail_access.notices(),
+                             mail_organized=mail_access.organize_notices())
                         if self.headers.get('X-ESP-Token') == token else {})
                 return self.reply(200, dict(device.view(), awake=awake.status(),
                                             calendar_pending=calendar_access.pending(), weather=weather.scene(),
@@ -577,6 +578,22 @@ def main():
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})
                 return self.reply(200, {c['id']: c.get('used', 0) for c in connections.load()})
+            if self.path == '/mail/organize':
+                # An AI marks, moves or trashes mail it saw. Not under the device lock (Mail takes seconds).
+                try:
+                    length = int(self.headers.get('Content-Length', 0))
+                    if not 0 < length <= 65536:
+                        raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+                    data = json.loads(self.rfile.read(length))
+                    if not isinstance(data, dict) or data.get('op') not in mail_access.ORGANIZE_OPS:
+                        raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+                    who = ai_caller(self.headers, data.get('agent'), 'mail_organize')
+                    who.require('mail')
+                    return self.reply(200, {'text': mail_access.organize(who, data['op'], data, still=who.still)})
+                except PermissionError as exc:
+                    return self.reply(403, {'message': str(exc)})
+                except (ValueError, OSError) as exc:
+                    return self.reply(400, {'message': str(exc)})
             if self.path == '/weather':
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})
@@ -713,7 +730,7 @@ def main():
                     # A board that was plugged in after the app started is picked up here.
                     if action not in ('connect', 'disconnect', 'quit', 'firmware', 'mcp_install', 'mcp_remove', 'mcp_forget',
                                       'awake_acquire', 'awake_release', 'awake_resume', 'awake_settings', 'calendar_settings',
-                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'mail_decide', 'messages_settings', 'whatsapp_settings', 'mcp_other', 'mcp_lift', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
+                                      'calendar_decide', 'calendar_undo', 'mail_settings', 'mail_decide', 'mail_undo', 'messages_settings', 'whatsapp_settings', 'mcp_other', 'mcp_lift', 'kakao_settings', 'mirror_settings', 'transcript_settings', 'update_settings',
                                       'update_channel', 'update_check', 'update_install') \
                             and device.fd is None and not device.paused and ports():
                         try:
@@ -811,6 +828,9 @@ def main():
                         calendar_access.decide(data.get('id'), data.get('allow'))
                     elif action == 'mail_decide':
                         mail_access.decide(data.get('id'), data.get('allow'))
+                    elif action == 'mail_undo':   # the settings window's Undo (the app's token; never an AI action)
+                        mail_access.undo_organized(data.get('id'))
+                        device.message = T('메일 정리를 되돌렸습니다.', 'Mail change undone.')
                     elif action == 'calendar_undo':
                         calendar_access.undo(data.get('n'))
                         device.message = T('변경을 되돌렸습니다.', 'Undone.')

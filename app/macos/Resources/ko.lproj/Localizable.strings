@@ -699,7 +699,7 @@
 "Lets AI Face Listener hear the sound this Mac plays. Only text is kept, never audio. macOS does not tell apps whether this is on, so its state shows only in System Settings." = "AI Face Listener가 이 Mac에서 나는 소리를 들을 수 있어요. 남는 건 글자뿐이고 소리는 저장하지 않아요. macOS가 이 권한의 상태를 앱에 알려주지 않아서 시스템 설정에서만 확인할 수 있어요.";
 "Lets AI Face Listener capture microphone audio for transcription. It saves only text. macOS asks the first time you start Transcribe." = "AI Face Listener가 마이크 소리를 받아쓰기해서 텍스트로만 저장해요. 받아쓰기를 처음 시작할 때 macOS가 권한을 물어봐요.";
 "Lets AI Face read your calendars, and add or change events in the calendars you let the AIs write to." = "AI Face가 캘린더를 읽고, AI에게 쓰기를 허락한 캘린더에서만 일정을 추가하거나 바꿀 수 있어요.";
-"Lets AI Face send commands to the Mail app (Apple Events). It only reads: it never sends, moves or deletes mail." = "AI Face가 Mail 앱에 명령(Apple Events)을 보낼 수 있어요. 읽기만 하고, 메일을 보내거나 옮기거나 지우지 않아요.";
+"Lets AI Face send commands to the Mail app (Apple Events). Reading changes nothing; writing and organizing only happen when you turn them on." = "AI Face가 Mail 앱에 명령(Apple Events)을 보낼 수 있어요. 읽기는 아무것도 바꾸지 않고, 쓰기와 정리는 켜 둔 때만 해요.";
 "Lets AI Face access protected locations such as Documents, Desktop, Downloads and iCloud Drive. Check each location separately in System Settings." = "문서, 데스크탑, 다운로드, iCloud Drive처럼 macOS가 보호하는 위치에 접근할 수 있어요. 위치별 상태는 시스템 설정에서 확인해요.";
 "Allows access to protected data from other apps. AI Face uses it to read Messages history and checks whether that history can be opened. Add AI Face in System Settings to grant access." = "다른 앱의 보호된 데이터에 접근할 수 있는 권한이에요. AI Face는 메시지 기록을 읽는 데 쓰고, 그 기록을 열 수 있는지로 상태를 확인해요. 허용하려면 시스템 설정에서 AI Face를 추가하세요.";
 "Lets AI Face read contact names. Phone numbers and email addresses never reach the AIs." = "AI Face가 연락처 이름을 읽을 수 있어요. 전화번호와 이메일 주소는 AI에 전달되지 않아요.";
@@ -790,7 +790,7 @@
 "Mailboxes" = "메일함";
 "Read all mailboxes" = "모든 메일함 읽기";
 "Off: only the inboxes. On: also Sent, Drafts, Archive, Junk, Trash and your folders. AIs still read the inbox unless they ask for another mailbox; the other mailboxes take longer to read." = "끄면 받은편지함만 읽어요. 켜면 보낸편지함, 임시보관함, 보관함, 정크, 휴지통, 직접 만든 폴더까지 읽어요. AI가 다른 메일함을 따로 요청하지 않으면 받은편지함만 봐요. 다른 메일함은 읽는 데 시간이 더 걸려요.";
-"Never moves, deletes or marks mail as read." = "메일을 옮기거나 지우거나 읽음 표시하지 않아요.";
+"Reading never moves, deletes or marks mail as read." = "읽을 때는 메일을 옮기거나 지우거나 읽음 표시하지 않아요.";
 "AI Face reads the Mail app's inboxes, and the other mailboxes when you turn that on. It never moves or deletes mail and does not mark it as read. Writing has its own switch below." = "AI Face는 메일 앱의 받은편지함을 읽고, 켜 두면 다른 메일함도 읽어요. 메일을 옮기거나 지우지 않고 읽음 표시도 하지 않아요. 메일 쓰기는 아래에 따로 스위치가 있어요.";
 "Writing mail" = "메일 쓰기";
 "AI may write" = "AI가 메일 쓰기";
@@ -807,3 +807,17 @@
 "Send this email?" = "이 메일을 보낼까요?";
 "Don't send" = "보내지 않기";
 "%@ sent an email" = "%@에서 메일을 보냈어요";
+"AI Face reads the Mail app's inboxes, and the other mailboxes when you turn that on. Reading never moves or deletes mail and does not mark it as read. Writing and organizing have their own switches below." = "AI Face는 Mail 앱의 받은편지함을 읽고, 켜 두면 다른 메일함도 읽어요. 읽을 때는 메일을 옮기거나 지우지 않고 읽음 표시도 하지 않아요. 쓰기와 정리는 아래에 따로 스위치가 있어요.";
+"Organizing mail" = "메일 정리";
+"AI may organize" = "AI가 메일 정리";
+"Lets the apps and accounts you tick mark mail read or flagged, move it to another mailbox or label, archive it, or move it to Trash. Never deletes for good." = "체크한 앱과 계정만 메일을 읽음·깃발로 표시하고, 다른 메일함·라벨로 옮기고, 보관하고, 휴지통으로 옮길 수 있어요. 완전히 지우지는 않아요.";
+"Apps that may organize" = "정리할 수 있는 앱";
+"Organize" = "정리";
+"Pick the accounts below. Your AI app asks before each change; at most 20 emails at a time, 100 an hour. Undo below." = "아래에서 계정을 고르세요. AI 앱이 바꾸기 전에 물어봐요. 한 번에 20통, 한 시간에 100통까지예요. 아래에서 되돌릴 수 있어요.";
+"Off: AIs cannot mark, move or trash mail." = "끔: AI가 메일을 표시하거나 옮기거나 휴지통에 넣을 수 없어요.";
+"AI Face always keeps these limits: only mail the AI listed, at most 20 emails a call, 100 an hour and 300 a day, Trash instead of deleting, every change logged with a notification and undoable here. Gmail: a label is added and the email leaves the inbox; archiving passes through Trash for a moment. Exchange keeps a copy of every email AI Face writes in Drafts; AI Face moves that copy to Deleted Items and lists it here too." = "AI Face는 항상 이 한도를 지켜요: AI가 목록에서 본 메일만, 한 번에 20통, 한 시간에 100통, 하루 300통, 지우지 않고 휴지통으로만, 바꿀 때마다 기록과 알림, 여기서 되돌리기. Gmail은 라벨을 붙이고 받은편지함에서 빼요. 보관할 때는 잠깐 휴지통을 거쳐요. Exchange는 AI Face가 쓴 메일의 사본을 임시보관함에 남겨서, AI Face가 그 사본을 지운 편지함으로 옮기고 여기에도 적어요.";
+"Undoing…" = "되돌리는 중…";
+"%@ marked %d email(s)" = "%1$@이(가) 메일 %2$d통을 표시함";
+"%@ moved %d email(s) to Trash" = "%1$@이(가) 메일 %2$d통을 휴지통으로 옮김";
+"Leftover draft copy moved to %@" = "남은 임시보관 사본을 %@(으)로 옮김";
+"%@ moved %d email(s) to %@" = "%1$@이(가) 메일 %2$d통을 %3$@(으)로 옮김";

@@ -437,7 +437,8 @@ class KeyTests(Base):
         from aiface import connections
         mcp.SETTINGS.write_text(json.dumps({'calendar': {'write': True}, 'kakao': {'on': True},
                                             'whatsapp': {'on': True},
-                                            'mail': {'send': 'send', 'send_connections': ['ka']}}))
+                                            'mail': {'send': 'send', 'send_connections': ['ka'],
+                                                     'organize': True, 'organize_connections': ['ka']}}))
         self.connect()
         listed = set(self.names())
         for feature, names in connections.TOOLS.items():
@@ -497,6 +498,29 @@ class KeyTests(Base):
         with patch.object(mcp.urllib.request, 'urlopen', side_effect=record):
             tool('mail_send', to=['p@example.org'], subject='s', body='b')
         self.assertEqual(spy, [125])                         # longer than the server's one write budget
+
+    def test_mail_organizing_tools_follow_their_switch_and_the_picked_apps(self):
+        self.connect()
+        names = {'mail_mark', 'mail_move', 'mail_trash'}
+        self.assertFalse(names & set(self.names()))                                   # off by default
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'organize': True, 'organize_connections': ['kb']}}))
+        self.assertFalse(names & set(self.names()))                                   # another app was picked
+        self.assertIn('Unknown tool', call('tools/call', {'name': 'mail_trash', 'arguments': {}})['error']['message'])
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'organize': True, 'organize_connections': ['ka']}}))
+        tools = {t['name']: t for t in call('tools/list')['result']['tools']}
+        self.assertTrue(names <= set(tools))
+        self.assertTrue(tools['mail_trash']['annotations']['destructiveHint'])
+        self.assertTrue(tools['mail_move']['annotations']['destructiveHint'])
+        self.assertFalse(tools['mail_mark']['annotations']['destructiveHint'])
+        for name in names:
+            self.assertFalse(tools[name]['annotations']['readOnlyHint'], name)
+            self.assertEqual(tools[name]['inputSchema']['properties']['ids']['maxItems'], 20)
+            self.assertFalse(tools[name]['inputSchema']['additionalProperties'])
+        mcp.SETTINGS.write_text(json.dumps({'mail': {'on': False, 'organize': True, 'organize_connections': ['ka']}}))
+        self.assertFalse(names & set(self.names()))                                   # mail off: all gone
+        with patch.object(mcp, 'connection', return_value=(None, 'old')):
+            mcp.SETTINGS.write_text(json.dumps({'mail': {'organize': True, 'organize_connections': ['claude']}}))
+            self.assertFalse(mcp.mail_organizer())                                    # never without a key
 
     def test_mail_send_never_for_servers_without_a_key(self):
         mcp.SETTINGS.write_text(json.dumps({'mail': {'send': 'send', 'send_connections': ['claude', 'gpt']}}))

@@ -245,6 +245,12 @@ final class StatusController: NSObject, FacePanelActions {
             MailNotifier.shared.post(title: String(format: L("%@ sent an email"), app),
                                      body: to + " · " + ((sent["subject"] as? String) ?? ""))
         }
+        for done in (v["mail_organized"] as? [[String: Any]]) ?? [] {
+            guard let id = done["id"] as? String, !mailNoticed.contains(id) else { continue }
+            mailNoticed.insert(id)
+            if mailNoticeStart == 0 { continue }   // before this app started: already told
+            MailNotifier.shared.post(title: (done["title"] as? String) ?? "AI Face", body: (done["body"] as? String) ?? "")
+        }
         mailNoticeStart = 1
         if let a = v["awake"] as? [String: Any] {
             awakeSupported = (a["supported"] as? Bool) ?? false

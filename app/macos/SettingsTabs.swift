@@ -1093,8 +1093,8 @@ struct MailDetailView: View {
                             .help(L("Off: only the inboxes. On: also Sent, Drafts, Archive, Junk, Trash and your folders. AIs still read the inbox unless they ask for another mailbox; the other mailboxes take longer to read."))
                     }
                 }
-                SettingsNote(text: L("Never moves, deletes or marks mail as read."), lines: 2)
-                    .help(L("AI Face reads the Mail app's inboxes, and the other mailboxes when you turn that on. It never moves or deletes mail and does not mark it as read. Writing has its own switch below.")
+                SettingsNote(text: L("Reading never moves, deletes or marks mail as read."), lines: 2)
+                    .help(L("AI Face reads the Mail app's inboxes, and the other mailboxes when you turn that on. Reading never moves or deletes mail and does not mark it as read. Writing and organizing have their own switches below.")
                           + "\n\n" + L("Connected AI apps can read the accounts you leave on. With links and codes hidden, a link shows only its site and sign-in codes and passwords are left out. After a change, quit that AI app (⌘Q) and open it again."))
             }
 
@@ -1152,6 +1152,56 @@ struct MailDetailView: View {
             }
 
             if store.mailOn {
+                SettingsCard(title: L("Organizing mail")) {
+                    SettingsRow(title: L("AI may organize")) {
+                        SettingsSwitch(title: L("AI may organize"), isOn: Binding(get: { store.mailOrganize }, set: { store.setMail(["organize": $0]) }))
+                            .help(L("Lets the apps and accounts you tick mark mail read or flagged, move it to another mailbox or label, archive it, or move it to Trash. Never deletes for good."))
+                    }
+                    if store.mailOrganize {
+                        Divider()
+                        HStack(spacing: 0) {
+                            Text(L("Apps that may organize")).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(L("Organize")).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 48)
+                        }
+                        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 2)
+                        if store.connections.isEmpty {
+                            SettingsNote(text: L("No connected apps yet."), lines: 1).padding(.bottom, 6)
+                        }
+                        ForEach(store.connections) { c in
+                            HStack(spacing: 0) {
+                                nameLabel(c.name, "")
+                                Toggle(L("Organize"), isOn: Binding(get: { store.mailOrganizeConnections.contains(c.id) },
+                                                                    set: { store.setMailOrganizeConnection(c.id, $0) }))
+                                    .labelsHidden().toggleStyle(.checkbox).frame(width: 48)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 28)
+                        }
+                    }
+                    SettingsNote(text: store.mailOrganize
+                                 ? L("Pick the accounts below. Your AI app asks before each change; at most 20 emails at a time, 100 an hour. Undo below.")
+                                 : L("Off: AIs cannot mark, move or trash mail."), lines: 3)
+                        .help(L("AI Face always keeps these limits: only mail the AI listed, at most 20 emails a call, 100 an hour and 300 a day, Trash instead of deleting, every change logged with a notification and undoable here. Gmail: a label is added and the email leaves the inbox; archiving passes through Trash for a moment. Exchange keeps a copy of every email AI Face writes in Drafts; AI Face moves that copy to Deleted Items and lists it here too."))
+                    if !store.mailOrganized.isEmpty {
+                        Divider()
+                        ForEach(store.mailOrganized) { e in
+                            HStack(spacing: 6) {
+                                nameLabel(mailOrganizedTitle(e),
+                                          e.subjects.joined(separator: ", ") + " · "
+                                          + DateFormatter.localizedString(from: Date(timeIntervalSince1970: e.at), dateStyle: .short, timeStyle: .short))
+                                if e.undone {
+                                    Text(L("Undone")).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 64)
+                                } else if e.canUndo {
+                                    SettingsAction(title: L("Undo")) { store.undoMailChange(e.id) }.frame(width: 64)
+                                }
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 3)
+                        }
+                    }
+                }
+            }
+
+            if store.mailOn {
                 SettingsCard(title: L("Mail accounts")) {
                     if store.mailAccounts.isEmpty {
                         SettingsNote(text: L("Open Mail to see your accounts."), lines: 2).padding(.top, 8)
@@ -1160,6 +1210,7 @@ struct MailDetailView: View {
                             Spacer()
                             Text(L("Read")).frame(width: 48)
                             if store.mailSend == "send" { Text(L("Send")).frame(width: 48) }
+                            if store.mailOrganize { Text(L("Organize")).frame(width: 48) }
                         }
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                         .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
@@ -1173,6 +1224,10 @@ struct MailDetailView: View {
                                     Toggle(L("Send"), isOn: Binding(get: { acct.send && acct.shown }, set: { store.setMailSendAccount(acct.name, $0) }))
                                         .labelsHidden().toggleStyle(.checkbox).frame(width: 48).disabled(!acct.shown)
                                 }
+                                if store.mailOrganize {
+                                    Toggle(L("Organize"), isOn: Binding(get: { acct.organize && acct.shown }, set: { store.setMailOrganizeAccount(acct.name, $0) }))
+                                        .labelsHidden().toggleStyle(.checkbox).frame(width: 48).disabled(!acct.shown)
+                                }
                             }
                             .padding(.horizontal, 10)
                             .frame(minHeight: 32)
@@ -1182,6 +1237,16 @@ struct MailDetailView: View {
                 }
             }
         }
+    }
+}
+
+/// "Codex moved 3 emails to Trash" for a line of the organize log.
+func mailOrganizedTitle(_ e: MailOrganized) -> String {
+    switch e.op {
+    case "mark": return String(format: L("%@ marked %d email(s)"), e.app, e.count)
+    case "trash": return String(format: L("%@ moved %d email(s) to Trash"), e.app, e.count)
+    case "cleanup": return String(format: L("Leftover draft copy moved to %@"), e.target)
+    default: return String(format: L("%@ moved %d email(s) to %@"), e.app, e.count, e.target)
     }
 }
 

@@ -42,10 +42,33 @@ elif args[0] in ('compose', 'send'):
     ticket = os.path.join(open(here + '.tickets').read(), hashlib.sha256(stdin.encode()).hexdigest())
     if not os.path.exists(ticket) or open(ticket).read() != args[0]:
         print(json.dumps({'error': 'not_allowed'})); sys.exit()
+    # Exchange keeps a copy of every scripted message in Drafts; the app moves it to Deleted Items.
+    left = [dict(account=json.loads(stdin)['account'], box='Drafts', id=91, to_box='Deleted Items', new_id=92,
+                 msgid='<d91@x>', subject=json.loads(stdin)['subject'])] if flag('leftover') else []
     if flag('mismatch'):
-        print(json.dumps({'error': 'mismatch', 'message': 'Mail did not take the message as asked; nothing was sent.'}))
+        print(json.dumps({'error': 'mismatch', 'message': 'Mail did not take the message as asked; nothing was sent.',
+                          'cleaned': left}))
     else:
-        print(json.dumps({'ok': True, 'sender': 'Me <me@example.org>'}))
+        print(json.dumps({'ok': True, 'sender': 'Me <me@example.org>', 'cleaned': left}))
+elif args[0] == 'organize':
+    import hashlib
+    ticket = os.path.join(open(here + '.tickets').read(), hashlib.sha256(stdin.encode()).hexdigest())
+    asked = json.loads(stdin)
+    if not os.path.exists(ticket) or open(ticket).read() != asked.get('why'):
+        print(json.dumps({'error': 'not_allowed'})); sys.exit()
+    out = []
+    for item in asked['items']:
+        if flag('orgfail') or (flag('orgfail_' + asked['account'])):
+            out.append(dict(ok=False, error='-1728 not found')); continue
+        if flag('orghalf') and len(item['steps']) > 1:          # the first move done, the next one failed
+            out.append(dict(ok=False, error='-1728 step 2', box=item['steps'][0][1], id=item['id'] + 500,
+                            msgid='<%d@x>' % item['id'], subject='Subject %d' % item['id'], read=False, flagged=True))
+            continue
+        moves = [s[1] for s in item['steps'] if s[0] == 'move']
+        out.append(dict(ok=True, box=moves[-1] if moves else item['box'], id=item['id'] + 1000 if moves else item['id'],
+                        msgid=item.get('msgid') or '<%d@x>' % item['id'], subject='Subject %d' % item['id'],
+                        read=False, flagged=True))
+    print(json.dumps({'results': out}))
 elif args[0] == 'boxids':
     # Mail's mailboxes with only the ids of their messages. Gmail shows labels as folders: the same
     # message (same id) sits in INBOX, its labels and All Mail. Example is Exchange-like (one folder each).
@@ -55,13 +78,15 @@ elif args[0] == 'boxids':
              dict(account='Example', box='Archive', kind='other', name='Archive', ids=[23]),
              dict(account='Example', box='Projects/Lab', kind='other', name='Lab', ids=[7]),
              dict(account='Example', box='Notes', kind='other', name='Notes', ids=[], error='-1728'),
+             dict(account='Example', box='Deleted Items', kind='trash', name='Deleted Items', ids=[]),
              dict(account='Gmail', box='[Gmail]/Sent Mail', kind='sent', name='Sent Mail', ids=[27]),
              dict(account='Gmail', box='INBOX', kind='inbox', name='INBOX', ids=[7]),
              dict(account='Gmail', box='[Gmail]/Important', kind='other', name='Important', ids=[7, 24]),
              dict(account='Gmail', box='보안', kind='other', name='보안', ids=[7]),
              dict(account='Gmail', box='Robinhood', kind='other', name='Robinhood', ids=[24]),
              dict(account='Gmail', box='[Gmail]/All Mail', kind='other', name='All Mail', ids=[7, 24, 25, 27]),
-             dict(account='Gmail', box='[Gmail]/Spam', kind='junk', name='Spam', ids=[22])]
+             dict(account='Gmail', box='[Gmail]/Spam', kind='junk', name='Spam', ids=[22]),
+             dict(account='Gmail', box='[Gmail]/Trash', kind='trash', name='Trash', ids=[])]
     if flag('failedbox'):
         boxes.append(dict(account='Example', box='Broken', kind='other', name='Broken', ids=[], error='-1712'))
     for b in boxes:
@@ -138,6 +163,8 @@ class MailTests(unittest.TestCase):
         mail._composed.clear()
         p = patch.object(mail, 'SENT_LOG', Path(tmp.name) / 'mail_sent.json'); p.start(); self.addCleanup(p.stop)
         p = patch.object(mail, 'TICKETS', Path(tmp.name) / 'tickets'); p.start(); self.addCleanup(p.stop)
+        p = patch.object(mail, 'ORGANIZE_LOG', Path(tmp.name) / 'mail_organized.json'); p.start(); self.addCleanup(p.stop)
+        mail._ids.clear()
         Path(str(self.exe) + '.tickets').write_text(str(Path(tmp.name) / 'tickets'))
 
     def flag(self, name, on=True):
@@ -190,8 +217,8 @@ class MailTests(unittest.TestCase):
             mail.messages('claude', days=61)
         status = mail.status()
         self.assertEqual(status['access'], 'allowed')
-        self.assertEqual(status['accounts'], [{'name': 'Example', 'shown': True, 'send': False},
-                                             {'name': 'Gmail', 'shown': False, 'send': False}])
+        self.assertEqual(status['accounts'], [{'name': 'Example', 'shown': True, 'send': False, 'organize': False},
+                                             {'name': 'Gmail', 'shown': False, 'send': False, 'organize': False}])
         moods.save_settings(mono=True)                             # kept by other saves
         self.assertEqual(mail.settings()['hidden'], ['Gmail'])
 
@@ -214,12 +241,12 @@ class MailTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             mail.read('gpt', short)
 
-    def test_no_permission_and_no_moving_deleting_or_marking(self):
+    def test_no_permission_and_never_deleting_for_good(self):
         Path(str(self.exe) + '.access').write_text('notDetermined')
         with self.assertRaises(PermissionError):
             mail.messages('claude')
         self.assertEqual(mail.status()['accounts'], [])
-        self.assertFalse([n for n in dir(mail) if n.startswith(('delete', 'move', 'mark', 'archive', 'flag'))])
+        self.assertFalse([n for n in dir(mail) if n.startswith(('delete', 'erase', 'expunge'))])   # never deletes for good
 
 
     def test_kept_list_answers_at_once_and_says_its_time(self):
@@ -717,6 +744,214 @@ class MailTests(unittest.TestCase):
         self.assertRegex(str(e.exception), 'nothing was sent|보내지 않았습니다')
         self.assertEqual(len(self.writes()), 1)
 
+    # ----- organizing (mark / move / trash, off by default) -----
+    def organizes(self):
+        return [json.loads(c[1]) for c in self.calls() if c[0][0] == 'organize'] \
+            if Path(f'{self.exe}.log').exists() else []
+
+    def allow_organize(self, **extra):
+        mail.save(dict({'organize': True, 'organize_accounts': ['Example', 'Gmail'], 'organize_connections': ['ka'],
+                        'all_mailboxes': True}, **extra))
+
+    def ids(self, mailbox='inbox'):
+        text = mail.messages('claude', mailbox=mailbox)
+        return {line.split(': ', 1)[1].rsplit(' [', 1)[0]: line.split()[1].lstrip('#')
+                for line in text.splitlines()[1:] if line.startswith('- #')}
+
+    def test_organizing_is_off_until_the_user_turns_it_on(self):
+        conf = mail.settings()
+        self.assertEqual((conf['organize'], conf['organize_accounts'], conf['organize_connections']), (False, [], []))
+        mid = self.ids()['Lab meeting moved']
+        for op, extra in (('mark', {'read': True}), ('move', {'mailbox': 'Archive'}), ('trash', {})):
+            with self.assertRaises(PermissionError):
+                mail.organize(self.Who(), op, dict(ids=[mid], **extra))
+        mail.save({'organize': True})
+        with self.assertRaises(PermissionError):                                   # no app picked yet
+            mail.organize(self.Who(), 'trash', {'ids': [mid]})
+        mail.save({'organize_connections': ['ka']})
+        with self.assertRaises(PermissionError):                                   # no account picked yet
+            mail.organize(self.Who(), 'trash', {'ids': [mid]})
+        self.allow_organize()
+        with self.assertRaises(PermissionError):
+            mail.organize(self.Who('kb'), 'trash', {'ids': [mid]})                 # another app
+        with self.assertRaises(PermissionError):
+            mail.organize(self.Who('ka', record=False), 'trash', {'ids': [mid]})   # a server without a key
+        mail.save({'organize_accounts': ['Gmail']})
+        with self.assertRaises(PermissionError):
+            mail.organize(self.Who(), 'trash', {'ids': [mid]})                     # account not picked
+        self.assertEqual(self.organizes(), [])
+        moods.save_settings(mail={'organize': 'yes', 'organize_accounts': 'Example'})   # odd values stay off
+        self.assertEqual((mail.settings()['organize'], mail.settings()['organize_accounts']), (False, []))
+
+    def test_only_messages_the_ai_saw_and_at_most_twenty(self):
+        self.allow_organize()
+        for bad in (['m999-abcd'], ['nonsense'], [], 'm11', [f'm{i}-0000' for i in range(21)]):
+            with self.assertRaises(ValueError, msg=bad):
+                mail.organize(self.Who(), 'trash', {'ids': bad})
+        mid = self.ids()['Lab meeting moved']
+        mail._ids.clear()                                                         # a restart: seen ids are forgotten
+        mail._lists.update(inbox=None, others=None)
+        with self.assertRaises(ValueError):
+            mail.organize(self.Who(), 'trash', {'ids': [mid]})
+        self.assertEqual(self.organizes(), [])
+
+    def test_exchange_mail_is_moved_and_trashed_and_said_with_its_new_id(self):
+        self.allow_organize()
+        mid = self.ids()['Lab meeting moved']
+        text = mail.organize(self.Who(), 'move', {'ids': [mid], 'mailbox': 'archive'})
+        asked = self.organizes()[-1]
+        self.assertEqual(asked['why'], 'organize')
+        self.assertEqual(asked['account'], 'Example')
+        self.assertEqual(asked['items'], [dict(box='', id=11, msgid='', steps=[['move', 'Archive']])])
+        self.assertIn('Archive', text)
+        new = re.search(r'now #(m\d+-[0-9a-f]{4})', text).group(1)
+        self.assertEqual(new, mail._short('Example', 1011, 'Archive'))
+        mail.organize(self.Who(), 'trash', {'ids': [new]})                         # the new id works at once
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], [['move', 'Deleted Items']])
+        self.assertEqual(self.organizes()[-1]['items'][0]['box'], 'Archive')
+        for bad in ('trash', 'drafts', 'Sent Items', 'no such box'):
+            with self.assertRaises(ValueError, msg=bad) as e:
+                mail.organize(self.Who(), 'move', {'ids': [new], 'mailbox': bad})
+        self.assertIn('Projects/Lab', str(e.exception))                            # says which mailboxes exist
+        mail.organize(self.Who(), 'move', {'ids': [new], 'mailbox': 'lab'})        # last part of the path
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], [['move', 'Projects/Lab']])
+
+    def test_gmail_labels_archive_and_trash_take_steps_that_reach_gmail(self):
+        # Checked with the real Mail and Gmail (2026-12-20): moving Gmail mail by script only adds the label
+        # (the inbox stays) and a move to All Mail is undone by Gmail; Trash works. So archiving goes through
+        # Trash and back to All Mail (Gmail keeps the labels, stars and Important), a label is a copy.
+        self.allow_organize()
+        mid = self.ids()['Your [code hidden]']
+        mail.organize(self.Who(), 'move', {'ids': [mid], 'mailbox': 'archive'})
+        archive = [['move', '[Gmail]/Trash'], ['move', '[Gmail]/All Mail']]
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], archive)
+        self.assertEqual(self.organizes()[-1]['items'][0]['box'], 'INBOX')        # from the inbox copy
+        mid = self.ids()['Your [code hidden]']
+        mail.organize(self.Who(), 'move', {'ids': [mid], 'mailbox': 'Robinhood'})
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], [['copy', 'Robinhood']] + archive)
+        mail.organize(self.Who(), 'trash', {'ids': [mid]})
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], [['move', '[Gmail]/Trash']])
+        statement = self.ids('all')['Statement ready']                             # archived, label Robinhood
+        mail.organize(self.Who(), 'move', {'ids': [statement], 'mailbox': 'inbox'})
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], [['copy', 'INBOX']])
+        with self.assertRaises(ValueError):
+            mail.organize(self.Who(), 'move', {'ids': [statement], 'mailbox': 'archive'})   # not in the inbox
+        with self.assertRaises(ValueError):
+            mail.organize(self.Who(), 'move', {'ids': [statement], 'mailbox': 'junk'})      # not checked on Gmail
+
+    def test_mark_read_and_flag(self):
+        self.allow_organize()
+        mid = self.ids()['Lab meeting moved']
+        with self.assertRaises(ValueError):
+            mail.organize(self.Who(), 'mark', {'ids': [mid]})                      # nothing to change
+        text = mail.organize(self.Who(), 'mark', {'ids': [mid], 'read': True, 'flagged': False})
+        item = self.organizes()[-1]['items'][0]
+        self.assertEqual((item['steps'], item['read'], item['flagged']), ([['mark', '']], True, False))
+        self.assertIn('read', text)
+
+    def test_limits_log_notices_and_undo(self):
+        self.allow_organize()
+        mid = self.ids()['Lab meeting moved']
+        gid = self.ids()['Your [code hidden]']
+        with patch.object(mail, 'ORGANIZE_PER_HOUR', 2):
+            mail.organize(self.Who(), 'trash', {'ids': [mid, gid]})
+            with self.assertRaises(PermissionError):
+                mail.organize(self.Who(), 'mark', {'ids': [mid], 'read': True})
+        self.assertEqual(len(self.organizes()), 2)                                 # one call per account
+        log = mail.organized()
+        self.assertEqual(len(log), 1)
+        entry = log[0]
+        self.assertEqual((entry['op'], entry['app'], entry['count']), ('trash', 'Codex', 2))
+        self.assertNotIn('text', json.dumps(entry))
+        self.assertEqual(mail.status()['organized'][0]['id'], entry['id'])
+        self.assertEqual(len(mail.organize_notices()), 1)
+        mail.undo_organized(entry['id'])
+        undo = {u['account']: u for u in self.organizes()[-2:]}
+        self.assertEqual(undo['Example']['why'], 'undo')
+        self.assertEqual(undo['Example']['items'], [dict(box='Deleted Items', id=1011, msgid='<11@x>',
+                                                         steps=[['move', 'INBOX']])])
+        self.assertEqual(undo['Gmail']['items'][0]['steps'], [['move', '[Gmail]/All Mail'], ['copy', 'INBOX']])
+        self.assertTrue(mail.organized()[0]['undone'])
+        with self.assertRaises(ValueError):
+            mail.undo_organized(entry['id'])                                       # once
+        mail.save({'organize': False})                                             # undo is the user's: no switch needed
+        mail.organize  # noqa: B018
+
+    def test_undo_of_a_mark_puts_back_what_was_there(self):
+        self.allow_organize()
+        mid = self.ids()['Lab meeting moved']
+        mail.organize(self.Who(), 'mark', {'ids': [mid], 'read': True})
+        mail.save({'organize': False})
+        mail.undo_organized(mail.organized()[0]['id'])
+        item = self.organizes()[-1]['items'][0]
+        self.assertEqual((item['box'], item['id'], item['read']), ('', 11, False))
+        self.assertNotIn('flagged', item)                                          # only what was changed
+
+    def test_a_gmail_archive_stopped_half_way_is_logged_and_can_be_put_back(self):
+        self.allow_organize()
+        gid = self.ids()['Your [code hidden]']
+        self.flag('orghalf')
+        text = mail.organize(self.Who(), 'move', {'ids': [gid], 'mailbox': 'archive'})
+        self.assertIn('[Gmail]/Trash', text)
+        entry = mail.organized()[0]
+        self.assertTrue(entry['items'][0]['partial'])
+        self.flag('orghalf', False)
+        mail.undo_organized(entry['id'])
+        self.assertEqual(self.organizes()[-1]['items'][0]['steps'], [['move', '[Gmail]/All Mail'], ['copy', 'INBOX']])
+
+    def test_a_failed_undo_can_be_tried_again(self):
+        self.allow_organize()
+        mail.organize(self.Who(), 'trash', {'ids': [self.ids()['Lab meeting moved'], self.ids()['Your [code hidden]']]})
+        entry = mail.organized()[0]
+        self.flag('orgfail_Gmail')
+        with self.assertRaises(ValueError):
+            mail.undo_organized(entry['id'])
+        self.assertFalse(mail.organized()[0]['undone'])
+        self.assertTrue(mail.status()['organized'][0]['can_undo'])
+        self.flag('orgfail_Gmail', False)
+        mail.undo_organized(entry['id'])                                           # only Gmail's is tried again
+        self.assertEqual(self.organizes()[-1]['account'], 'Gmail')
+        self.assertTrue(mail.organized()[0]['undone'])
+
+    def test_what_one_account_did_is_logged_when_the_next_one_fails(self):
+        self.allow_organize()
+        ids = [self.ids()['Lab meeting moved'], self.ids()['Your [code hidden]']]
+        real = mail._run_organize
+        def second_times_out(payload, timeout):
+            if payload['account'] == 'Gmail':
+                raise mail.TimedOut('late')
+            return real(payload, timeout)
+        with patch.object(mail, '_run_organize', side_effect=second_times_out):
+            with self.assertRaises(mail.TimedOut):
+                mail.organize(self.Who(), 'trash', {'ids': ids})
+        self.assertEqual([i['account'] for i in mail.organized()[0]['items']], ['Example'])
+
+    def test_a_failed_message_is_said_and_not_logged(self):
+        self.allow_organize()
+        mid = self.ids()['Lab meeting moved']
+        self.flag('orgfail')
+        text = mail.organize(self.Who(), 'trash', {'ids': [mid]})
+        self.assertIn('could not', text.lower())
+        self.assertEqual(mail.organized(), [])
+        self.assertEqual(list(mail.TICKETS.iterdir()), [])
+
+    def test_leftover_draft_copies_are_logged_and_can_be_undone(self):
+        self.allow_send()
+        self.flag('leftover')
+        mail.write(self.Who(), 'send', self.message())
+        entry = mail.organized()[0]
+        self.assertEqual((entry['op'], entry['app'], entry['account']), ('cleanup', 'AI Face', 'Example'))
+        self.assertEqual(entry['items'][0]['to_box'], 'Deleted Items')
+        self.assertEqual(len(mail.organize_notices()), 1)
+        mail.undo_organized(entry['id'])
+        self.assertEqual(self.organizes()[-1]['items'], [dict(box='Deleted Items', id=92, msgid='<d91@x>',
+                                                              steps=[['move', 'Drafts']])])
+        self.flag('mismatch')                                                      # a stopped send cleans up too
+        with self.assertRaises(ValueError):
+            mail.write(self.Who(), 'send', self.message())
+        self.assertEqual(mail.organized()[0]['op'], 'cleanup')
+        self.assertEqual(len(mail.organized()), 2)
+
 
 class MailScriptShapeTest(unittest.TestCase):
     """The AppleScript only runs against the real Mail app, so check the shape that broke there."""
@@ -784,6 +1019,27 @@ class MailScriptShapeTest(unittest.TestCase):
         # "[Gmail]" is a container, not a mailbox: without it All Mail lost its "[Gmail]/" prefix and
         # was read as a plain folder (15,000 copies of inbox mail).
         self.assertIn('if class of c is not mailbox and class of c is not container then exit repeat', self.swift())
+
+    def test_organizing_never_deletes_for_good(self):
+        source = self.swift()
+        org = source.split('static let organizeHandlers')[1].split('"""\n')[1]
+        self.assertNotRegex(org, r'\bdelete\b')                         # Mail's delete may erase: moves only
+        self.assertIn('move m to', org)
+        self.assertIn('duplicate m to', org)
+        self.assertIn('== (check ? "check" : send ? "send" : "compose")', source)
+        self.assertIn('why == "organize" || why == "undo"', source)
+
+    def test_leftover_draft_copies_are_matched_by_new_id_subject_and_recipients(self):
+        source = self.swift()
+        clean = source.split('static func cleanDrafts(')[1].split('\n    }\n')[0]
+        for part in ('subtracting(before)', 'subject', 'to'):
+            self.assertIn(part, clean)
+        write = source.split('static func write(')[1].split('static func prepare')[0]
+        self.assertIn('cleanDrafts(script, account: account', write.split('let clean = {')[1])
+        self.assertIn('"cleaned": clean(', write.split('if check {')[1])               # dry run
+        self.assertIn('"cleaned": clean(', write.split('if !same {')[1].split('let (done')[0])   # a stopped send
+        after = write.split('aiface_finish')[1]
+        self.assertIn('if send {\n            cleaned = clean(', after)              # after a send, never after compose
 
     @staticmethod
     def script_names():

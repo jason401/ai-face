@@ -121,7 +121,21 @@ struct MailAccount: Identifiable, Hashable {
     let name: String
     var shown: Bool
     var send: Bool = false
+    var organize: Bool = false
     var id: String { return name }
+}
+
+/// One organize call of an AI, or a draft copy AI Face moved to Trash (mail_organized.json, no text).
+struct MailOrganized: Identifiable, Hashable {
+    let id: String
+    let at: Double
+    let op: String       // mark / move / trash / cleanup
+    let app: String
+    let count: Int
+    let target: String
+    let subjects: [String]
+    let undone: Bool
+    let canUndo: Bool
 }
 
 /// One email an AI sent or opened as a draft (mail_sent.json, without the text).
@@ -345,6 +359,9 @@ final class SettingsStore: NSObject, ObservableObject {
     @Published var mailSendConnections: [String] = []
     @Published var mailSendConfirm = false
     @Published var mailWritten: [MailWritten] = []
+    @Published var mailOrganize = false           // "AI may organize mail" (mark, move, trash)
+    @Published var mailOrganizeConnections: [String] = []
+    @Published var mailOrganized: [MailOrganized] = []
     @Published var mailAsking = false
     private var mailPermissionGeneration = 0
     // Messages (read only): Full Disk Access and Contacts, which AIs may read, which chats, codes and groups
@@ -1013,7 +1030,8 @@ final class SettingsStore: NSObject, ObservableObject {
             self.mailHideLinks = (s["hide_links"] as? Bool) ?? true
             self.mailAccounts = ((s["accounts"] as? [[String: Any]]) ?? []).compactMap { a in
                 guard let name = a["name"] as? String else { return nil }
-                return MailAccount(name: name, shown: (a["shown"] as? Bool) ?? true, send: (a["send"] as? Bool) ?? false)
+                return MailAccount(name: name, shown: (a["shown"] as? Bool) ?? true, send: (a["send"] as? Bool) ?? false,
+                                   organize: (a["organize"] as? Bool) ?? false)
             }
             self.mailAll = (s["all_mailboxes"] as? Bool) ?? false
             self.mailSend = (s["send"] as? String) ?? "off"
@@ -1024,6 +1042,15 @@ final class SettingsStore: NSObject, ObservableObject {
                 return MailWritten(id: id, at: (e["at"] as? NSNumber)?.doubleValue ?? 0, mode: (e["mode"] as? String) ?? "",
                                    app: (e["app"] as? String) ?? "", to: (e["to"] as? [String]) ?? [],
                                    subject: (e["subject"] as? String) ?? "")
+            }
+            self.mailOrganize = (s["organize"] as? Bool) ?? false
+            self.mailOrganizeConnections = (s["organize_connections"] as? [String]) ?? []
+            self.mailOrganized = ((s["organized"] as? [[String: Any]]) ?? []).compactMap { e in
+                guard let id = e["id"] as? String else { return nil }
+                return MailOrganized(id: id, at: (e["at"] as? NSNumber)?.doubleValue ?? 0, op: (e["op"] as? String) ?? "",
+                                     app: (e["app"] as? String) ?? "", count: (e["count"] as? NSNumber)?.intValue ?? 0,
+                                     target: (e["target"] as? String) ?? "", subjects: (e["subjects"] as? [String]) ?? [],
+                                     undone: (e["undone"] as? Bool) ?? false, canUndo: (e["can_undo"] as? Bool) ?? false)
             }
         }
     }
@@ -1043,6 +1070,25 @@ final class SettingsStore: NSObject, ObservableObject {
 
     func setMailSendAccount(_ name: String, _ on: Bool) {
         setMail(["send_accounts": mailAccounts.filter { $0.name == name ? on : $0.send }.map { $0.name }])
+    }
+
+    func setMailOrganizeAccount(_ name: String, _ on: Bool) {
+        setMail(["organize_accounts": mailAccounts.filter { $0.name == name ? on : $0.organize }.map { $0.name }])
+    }
+
+    func setMailOrganizeConnection(_ id: String, _ on: Bool) {
+        let known = Set(connections.map { $0.id })
+        var ids = mailOrganizeConnections.filter { $0 != id && known.contains($0) }
+        if on { ids.append(id) }
+        setMail(["organize_connections": ids])
+    }
+
+    func undoMailChange(_ id: String) {
+        aiNotice = L("Undoing…")
+        API.shared.call("mail_undo", ["id": id]) { [weak self] ok, reply in
+            self?.aiNotice = ok ? L("Undone.") : ((reply["message"] as? String) ?? "")
+            self?.loadMail()
+        }
     }
 
     func setMailSendConnection(_ id: String, _ on: Bool) {

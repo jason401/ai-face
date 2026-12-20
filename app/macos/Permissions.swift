@@ -139,7 +139,7 @@ enum Permission: CaseIterable {
         case .systemAudio: return L("Lets AI Face Listener hear the sound this Mac plays. Only text is kept, never audio. macOS does not tell apps whether this is on, so its state shows only in System Settings.")
         case .microphone: return L("Lets AI Face Listener capture microphone audio for transcription. It saves only text. macOS asks the first time you start Transcribe.")
         case .calendar: return L("Lets AI Face read your calendars, and add or change events in the calendars you let the AIs write to.")
-        case .mail: return L("Lets AI Face send commands to the Mail app (Apple Events). It only reads: it never sends, moves or deletes mail.")
+        case .mail: return L("Lets AI Face send commands to the Mail app (Apple Events). Reading changes nothing; writing and organizing only happen when you turn them on.")
         case .files: return L("Lets AI Face access protected locations such as Documents, Desktop, Downloads and iCloud Drive. Check each location separately in System Settings.")
         case .fullDisk: return L("Allows access to protected data from other apps. AI Face uses it to read Messages history and checks whether that history can be opened. Add AI Face in System Settings to grant access.")
         case .contacts: return L("Lets AI Face read contact names. Phone numbers and email addresses never reach the AIs.")

@@ -1,5 +1,5 @@
-"""The Mac's Mail app for the AIs: reading, and writing when the user allows it. Nothing here moves,
-deletes or marks mail as read.
+"""The Mac's Mail app for the AIs: reading, and writing and organizing when the user allows it. Reading
+never moves, deletes or marks mail as read; nothing here deletes mail for good.
 
 Mail is read through Apple events from the app binary in a command mode
 (`AI Face.app/Contents/MacOS/AIFace --mail ...`, see app/macos/Mail.swift); being the app itself,
@@ -28,6 +28,20 @@ PER_DAY sends; the app reads back what Mail is about to send and sends only when
 send is logged (mail_sent.json, without the text) and shown as a notification. send_confirm (off by
 default) also asks in AI Face before each send (CONFIRM_SECONDS).
 
+Organizing (agreed 2026-12-19): "AI may organize mail" (organize, off by default) lets the apps and accounts
+the user picked (organize_connections / organize_accounts, none by default, never a server without a key)
+mark mail read / flagged, move it to another mailbox or label, archive it, or move it to Trash; never delete
+it for good. Limits no switch turns off: only ids the AI saw in a list (this run), MAX_ORGANIZE messages a
+call, ORGANIZE_PER_HOUR / ORGANIZE_PER_DAY messages, each call logged (mail_organized.json: where each
+message was and now is, no text) and shown as a notification, and the user can undo it in the settings
+window. Checked with the real Mail and Gmail (2026-12-20): Exchange mail moves like folders and gets a new
+id; Gmail mail moved by script only gains the label (the inbox stays) and a move to All Mail is undone by
+Gmail, while Trash works both ways and a copy adds a label. So Gmail archiving goes to Trash and back to
+All Mail (Gmail keeps the labels, stars and Important), moving to a label is a copy plus archiving, and the
+inbox is added back by a copy. Exchange keeps a copy of every message a script builds in Drafts (also after
+a send): Mail.swift moves that copy (new since the build, same subject and recipients) to the account's
+Trash and it is logged here like the rest ('cleanup', undoable).
+
 Reading the inbox list takes Mail about 15-20 s whatever the period (it reads every message), so the
 server keeps the last list of the past MAX_DAYS in memory only (never on disk) and filters it per
 request: up to FRESH old it answers at once; up to STALE it answers at once and reads again in the
@@ -50,7 +64,8 @@ from .calendar_access import SECRET, URL
 from .i18n import T
 
 DEFAULTS = dict(on=True, apps=dict(claude=True, gpt=False), hidden=[], hide_links=True, all_mailboxes=False,
-                send='off', send_accounts=[], send_connections=[], send_confirm=False)
+                send='off', send_accounts=[], send_connections=[], send_confirm=False,
+                organize=False, organize_accounts=[], organize_connections=[])
 SEND_LEVELS = ('off', 'compose', 'send')
 MAX_DAYS = 60
 MAX_TEXT = 8000
@@ -77,6 +92,13 @@ WRITE_MIN = 20          # time Mail gets at least to build and send; with less l
 SENT_LOG = paths.DATA / 'mail_sent.json'
 LOG_KEEP = 200          # entries kept beyond the last day (the last day is always kept: the daily limit)
 TICKETS = paths.DATA / 'mail-tickets'   # one file per write the server allowed (Mail.swift checks it)
+MAX_ORGANIZE = 20       # messages in one mark / move / trash call
+ORGANIZE_PER_HOUR = 100 # messages (the log counts, so a restart does not reset it)
+ORGANIZE_PER_DAY = 300
+ORGANIZE_BUDGET = 110   # one organize call, all its steps (the shim waits 125 s)
+ORGANIZE_LOG = paths.DATA / 'mail_organized.json'
+ORGANIZE_OPS = ('mark', 'move', 'trash')
+TRASH_NAMES = ('trash', 'deleted items', 'deleted messages', '휴지통', '지운 편지함')
 ADDRESS = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
                      r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$")
 # Mailbox kinds from Mail (sent / drafts / junk / trash), names that mean an archive (Exchange, iCloud).
@@ -130,6 +152,8 @@ def _run(*args, timeout=60, data=None):
         raise TimedOut(T('메일 앱이 응답하지 않습니다.', 'The Mail app did not answer in time.'))
     except (OSError, ValueError):
         raise ValueError(T('메일을 읽지 못했습니다.', 'Could not read mail.'))
+    if isinstance(result, dict) and isinstance(result.get('cleaned'), list) and result['cleaned']:
+        _note_cleanup(result['cleaned'])   # draft copies Mail kept (see Mail.swift cleanDrafts)
     if isinstance(result, dict) and result.get('error') == 'no_access':
         raise PermissionError(T('AI Face에 메일 권한이 없습니다 (AI Face 설정 → 메일 → 허용).',
                                 'AI Face may not read Mail yet (AI Face settings → Mail → Allow).'))
@@ -148,6 +172,7 @@ def _run(*args, timeout=60, data=None):
         'no_address': T('그 계정에 메일 주소가 없습니다.', 'That account has no email address.'),
         'not_sent': T('메일 앱이 보내기를 거절했습니다.', 'Mail refused to send it.'),
         'bad_message': T('잘못된 메일입니다.', 'Bad message.'),
+        'bad_request': T('잘못된 요청입니다.', 'Bad request.'),
     }
     if isinstance(result, dict) and result.get('error') in written:
         raise ValueError(written[result['error']])
@@ -176,12 +201,16 @@ def settings():
         out['send_accounts'] = _names(data.get('send_accounts'))
         out['send_connections'] = _names(data.get('send_connections'))
         out['send_confirm'] = data.get('send_confirm') is True
+        out['organize'] = data.get('organize') is True
+        out['organize_accounts'] = _names(data.get('organize_accounts'))
+        out['organize_connections'] = _names(data.get('organize_connections'))
     return out
 
 
 def save(changes):
     """changes: any of on bool, apps {claude, gpt: bool}, hidden [account names], hide_links bool,
-    all_mailboxes bool, send off|compose|send, send_accounts [names], send_connections [ids], send_confirm bool."""
+    all_mailboxes bool, send off|compose|send, send_accounts [names], send_connections [ids], send_confirm bool,
+    organize bool, organize_accounts [names], organize_connections [ids]."""
     global _generation
     current = settings()
     if not isinstance(changes, dict):
@@ -200,11 +229,13 @@ def save(changes):
         if changes['send'] not in SEND_LEVELS:
             raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
         current['send'] = changes['send']
-    for key in ('send_accounts', 'send_connections'):
+    for key in ('send_accounts', 'send_connections', 'organize_accounts', 'organize_connections'):
         if isinstance(changes.get(key), list):
             current[key] = _names(changes[key])
     if 'send_confirm' in changes:
         current['send_confirm'] = changes['send_confirm'] is True
+    if 'organize' in changes:
+        current['organize'] = changes['organize'] is True
     settings_store.save_settings(mail=current)
     with _lock:
         _bodies.clear()
@@ -229,11 +260,11 @@ def status():
     if access == 'allowed':
         try:
             accounts = [dict(name=a['name'], shown=a['name'] not in conf['hidden'],
-                             send=a['name'] in conf['send_accounts'])
+                             send=a['name'] in conf['send_accounts'], organize=a['name'] in conf['organize_accounts'])
                         for a in _run('accounts', timeout=20) if isinstance(a, dict) and isinstance(a.get('name'), str)]
         except (ValueError, PermissionError, TypeError):
             accounts = []
-    return dict(access=access, accounts=accounts, sent=recent_writes(5), **conf)
+    return dict(access=access, accounts=accounts, sent=recent_writes(5), organized=recent_organized(5), **conf)
 
 
 def _any_allowed(conf):
@@ -1058,3 +1089,447 @@ def write(who, mode, args, still=None):
     return (f"Handed to Mail to send from {account} to {', '.join(to)}" + (f" (cc {', '.join(cc)})" if cc else '')
             + f', subject "{subject}". Mail sends it from its Outbox; it shows in Sent once it went out.'
             + (f" First email from AI Face to: {', '.join(new)}." if new else ''))
+
+
+# ----- organizing ------------------------------------------------------------
+_organize_lock = threading.Lock()   # one organize call (or undo) at a time: the counts stay true
+_log_lock = threading.Lock()        # every change of mail_organized.json (also the cleanup after a write)
+
+
+def _load_organized():
+    try:
+        data = json.loads(ORGANIZE_LOG.read_text())
+        return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_organized(entries):
+    ORGANIZE_LOG.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    entries = [e for i, e in enumerate(entries)
+               if i >= len(entries) - LOG_KEEP or 0 <= now - (e.get('at') or 0) <= 86400]
+    temp = ORGANIZE_LOG.with_suffix('.tmp')
+    temp.write_text(json.dumps(entries, ensure_ascii=False))
+    temp.chmod(0o600)
+    temp.replace(ORGANIZE_LOG)
+
+
+def _update_organized(change):
+    """Reads the log, lets change(entries) edit the list in place, writes it back, all under one lock."""
+    with _log_lock:
+        entries = _load_organized()
+        change(entries)
+        _save_organized(entries)
+
+
+def organized():
+    """Every logged organize call (and draft copy cleanup), newest first."""
+    return list(reversed(_load_organized()))
+
+
+def _subjects(entry, limit=3):
+    return [str(i.get('subject') or '') for i in entry.get('items') or []][:limit]
+
+
+def recent_organized(limit=5):
+    """For the settings window: the newest calls, with what Undo would do."""
+    return [dict(id=e.get('id'), at=e.get('at'), op=e.get('op'), app=e.get('app'), account=e.get('account'),
+                 count=e.get('count'), target=e.get('target') or '', subjects=_subjects(e),
+                 undone=e.get('undone') is True, can_undo=not e.get('undone') and bool(_undo_items(e)))
+            for e in organized()[:limit]]
+
+
+def _notice_text(e):
+    n, app, target = e.get('count') or 0, e.get('app') or 'AI', e.get('target') or ''
+    if e.get('op') == 'cleanup':
+        return T(f'AI Face가 임시보관함에 남은 사본 {n}통을 {target}(으)로 옮겼습니다',
+                 f'AI Face moved {n} leftover draft copy(ies) to {target}')
+    if e.get('op') == 'mark':
+        return T(f'{app}이(가) 메일 {n}통을 표시했습니다', f'{app} marked {n} email(s)')
+    if e.get('op') == 'trash':
+        return T(f'{app}이(가) 메일 {n}통을 휴지통으로 옮겼습니다', f'{app} moved {n} email(s) to Trash')
+    return T(f'{app}이(가) 메일 {n}통을 {target}(으)로 옮겼습니다', f'{app} moved {n} email(s) to {target}')
+
+
+def organize_notices(within=120):
+    """Organize calls of the last minutes, for the menu bar notification (the app shows each id once)."""
+    now = time.time()
+    return [dict(id=e.get('id'), title=_notice_text(e), body=' · '.join(_subjects(e)))
+            for e in _load_organized()[-10:] if 0 <= now - (e.get('at') or 0) <= within]
+
+
+def _note_cleanup(cleaned):
+    """Logs the draft copies Mail.swift moved to Trash after a scripted message (Exchange keeps them)."""
+    items = [dict(account=str(c.get('account') or ''), subject=str(c.get('subject') or '')[:200],
+                  from_box=str(c.get('box') or ''), to_box=str(c.get('to_box') or ''),
+                  new_id=c.get('new_id') if isinstance(c.get('new_id'), int) else 0, msgid=str(c.get('msgid') or ''),
+                  steps=[['move', str(c.get('to_box') or '')]], gmail=False, was_inbox=False, op='cleanup')
+             for c in cleaned if isinstance(c, dict)][:MAX_ORGANIZE]
+    if not items:
+        return
+    try:
+        _update_organized(lambda entries: entries.append(dict(
+            id=uuid.uuid4().hex[:10], at=time.time(), op='cleanup', app='AI Face', connection='',
+            account=items[0]['account'], target=items[0]['to_box'], count=len(items), items=items, undone=False)))
+    except OSError:
+        pass
+
+
+def _require_organizer(who, conf):
+    if not conf['on'] or not conf['organize']:
+        raise PermissionError(T('사용자가 AI의 메일 정리를 꺼 두었습니다 (AI Face 설정 → 메일 → AI가 메일 정리).',
+                                'The user has not allowed AIs to organize mail (AI Face settings → Mail → AI may organize mail).'))
+    if getattr(who, 'record', None) is None or who.id not in conf['organize_connections']:
+        raise PermissionError(T('사용자가 이 앱에는 메일 정리를 허용하지 않았습니다 (AI Face 설정 → 메일 → 정리할 수 있는 앱).',
+                                'The user has not allowed this app to organize mail (AI Face settings → Mail → Apps that may organize).'))
+
+
+def _seen(short, conf):
+    """(account, mailbox path, id) of an id the AI saw in a list since AI Face started; nothing else."""
+    if not isinstance(short, str):
+        raise ValueError(T('메일 번호는 글자여야 합니다.', 'Message ids must be text.'))
+    short = short.strip().lstrip('#')
+    with _lock:
+        key = _ids.get(short)
+    if key is None:
+        raise ValueError(T(f'모르는 메일 번호입니다: {short[:40]}. 먼저 mail_messages로 목록을 다시 읽고 그 번호를 쓰세요.',
+                           f'Unknown message id: {short[:40]}. List the mail again (mail_messages) and use its ids.'))
+    if key[0] in conf['hidden']:
+        raise PermissionError(T('사용자가 이 계정을 숨겼습니다.', 'The user hid this account.'))
+    if key[1]:
+        _require_all(conf)
+    return key
+
+
+def _box_of(boxes, kind):
+    return next((b['box'] for b in boxes if b['kind'] == kind), None)
+
+
+def _all_mail(boxes):
+    """Gmail's All Mail (only Gmail accounts have one)."""
+    return next((b['box'] for b in boxes if _is_copy(b['box']) and _leaf(b['box']) in ALL_MAIL_NAMES
+                 and not b.get('error')), None)
+
+
+def _trash_of(boxes):
+    return _box_of(boxes, 'trash') or next((b['box'] for b in boxes if _leaf(b['box']) in TRASH_NAMES), None)
+
+
+def _choices(boxes):
+    """Mailboxes a message may be moved to: not Sent, Drafts, Trash, Gmail's other copies or non-mail folders."""
+    return [b['box'] for b in boxes if b['kind'] not in ('sent', 'drafts', 'trash') and not b.get('error')
+            and (not _is_copy(b['box']) or _leaf(b['box']) in ALL_MAIL_NAMES) and _leaf(b['box']) not in TRASH_NAMES]
+
+
+def _target(boxes, wanted):
+    """The mailbox path an AI's mailbox name means in this account (keywords inbox / archive / junk)."""
+    wanted = _mailbox_choice(wanted)
+    gmail = _all_mail(boxes)
+    path = None
+    if wanted == 'trash':
+        raise ValueError(T('휴지통으로는 mail_trash를 쓰세요.', 'Use mail_trash to move mail to Trash.'))
+    if wanted == 'inbox':
+        path = _box_of(boxes, 'inbox')
+    elif wanted == 'archive':
+        path = gmail or next((b['box'] for b in boxes if b['kind'] == 'other' and _leaf(b['box']) in ARCHIVE_NAMES), None)
+    elif wanted == 'junk':
+        if gmail:
+            raise ValueError(T('Gmail 메일은 스팸으로 옮기지 않습니다 (확인되지 않음).', 'Gmail mail is not moved to Spam here (not checked).'))
+        path = _box_of(boxes, 'junk')
+    else:
+        exact = [b for b in _choices(boxes) if b.lower() == wanted]
+        leaf = [b for b in _choices(boxes) if _leaf(b) == wanted]
+        path = exact[0] if exact else leaf[0] if len(leaf) == 1 else None
+    if path is None or path not in _choices(boxes):
+        raise ValueError(T(f'이 계정에는 "{wanted}"(으)로 옮길 수 있는 메일함이 없습니다. 옮길 수 있는 곳: ',
+                           f'No mailbox "{wanted}" to move to in this account. Possible: ')
+                         + ', '.join(['inbox', 'archive'] + _choices(boxes)[:80]))
+    return path
+
+
+def _plan_item(op, boxes, key, args):
+    """What Mail.swift does to one message: (the mailbox to find it in, steps, where it ends up for the
+    log). Raises ValueError when there is nothing sensible to do (nothing is done for any message then)."""
+    account, box, mid = key
+    inbox = _box_of(boxes, 'inbox')
+    gmail = _all_mail(boxes)
+    where = [b['box'] for b in boxes if mid in b['ids']] or [box or inbox]
+    in_inbox = (box == '' or inbox in where) and inbox is not None
+    trash = _trash_of(boxes)
+    if op == 'mark':
+        return box, [['mark', '']], None
+    if (box and _box_of([b for b in boxes if b['box'] == box], 'trash')) or (box and _leaf(box) in TRASH_NAMES):
+        raise ValueError(T('이미 휴지통에 있는 메일입니다.', 'That message is already in Trash.'))
+    source = inbox if gmail and in_inbox else box
+    if op == 'trash':
+        if trash is None:
+            raise ValueError(T('이 계정의 휴지통을 찾지 못했습니다.', 'Could not find this account\'s Trash.'))
+        return source, [['move', trash]], trash
+    target = _target(boxes, args.get('mailbox'))
+    if not gmail:
+        if target == (box or inbox):
+            raise ValueError(T(f'이미 {target}에 있습니다.', f'Already in {target}.'))
+        return box, [['move', target]], target
+    archive = [['move', trash], ['move', gmail]] if trash else None
+    if target == gmail:
+        if not in_inbox:
+            raise ValueError(T('받은편지함에 없는 메일이라 이미 보관된 상태입니다.', 'Not in the inbox: already archived.'))
+        if archive is None:
+            raise ValueError(T('이 계정의 휴지통을 찾지 못했습니다.', 'Could not find this account\'s Trash.'))
+        return source, archive, target
+    if target == inbox:
+        if in_inbox:
+            raise ValueError(T('이미 받은편지함에 있습니다.', 'Already in the inbox.'))
+        return box, [['copy', inbox]], inbox
+    if target in where and not in_inbox:
+        raise ValueError(T(f'이미 {target}에 있습니다.', f'Already in {target}.'))
+    if in_inbox and archive is None:
+        raise ValueError(T('이 계정의 휴지통을 찾지 못했습니다.', 'Could not find this account\'s Trash.'))
+    return source, [['copy', target]] + (archive if in_inbox else []), target
+
+
+def _log_item(op, key, source, steps, boxes, result):
+    """What the log keeps of one message done (Mail.swift's result): where it was and now is, how to put it
+    back (_undo_items), no text."""
+    account, box, mid = key
+    inbox = _box_of(boxes, 'inbox')
+    return dict(account=account, subject=str(result.get('subject') or '')[:200], from_box=source or inbox or '',
+                box=box, to_box=result.get('box') if isinstance(result.get('box'), str) else source,
+                new_id=result.get('id') if isinstance(result.get('id'), int) else mid,
+                msgid=str(result.get('msgid') or ''), steps=steps, op=op, gmail=bool(_all_mail(boxes)),
+                inbox=inbox or '', all_mail=_all_mail(boxes) or '', trash=_trash_of(boxes) or '',
+                was_inbox=box == '' or any(mid in b['ids'] for b in boxes if b['kind'] == 'inbox'),
+                before=dict(read=result.get('read') is True, flagged=result.get('flagged') is True))
+
+
+def _forget_lists():
+    global _generation
+    with _list_lock:
+        _generation += 1
+        _lists['inbox'] = None
+        _lists['others'] = None
+    with _lock:
+        _bodies.clear()
+
+
+def _run_organize(payload, timeout):
+    """One organize / undo call of Mail.swift with its one-time ticket ('organize' or 'undo')."""
+    ticket = TICKETS / hashlib.sha256(json.dumps(payload).encode()).hexdigest()   # the bytes _run sends
+    try:
+        TICKETS.mkdir(parents=True, exist_ok=True)
+        TICKETS.chmod(0o700)
+        ticket.write_text(payload['why'])
+        result = _run('organize', data=payload, timeout=timeout)
+    finally:
+        try:
+            ticket.unlink()
+        except OSError:
+            pass
+    results = result.get('results') if isinstance(result, dict) else None
+    if not isinstance(results, list) or len(results) != len(payload['items']):
+        raise ValueError(T('메일 앱의 답을 읽지 못했습니다.', 'Could not read the Mail app\'s answer.'))
+    return [r if isinstance(r, dict) else {} for r in results]
+
+
+def organize(who, op, args, still=None):
+    """An AI marks (read / flagged), moves (another mailbox, a label, archive) or trashes messages it saw.
+    who: connections.Caller. still: raises if the connection went away meanwhile."""
+    if op not in ORGANIZE_OPS or not isinstance(args, dict):
+        raise ValueError(T('잘못된 요청입니다.', 'Bad request.'))
+    deadline = time.time() + ORGANIZE_BUDGET
+    agent = getattr(who, 'agent', None)
+    _require(agent)
+    conf = settings()
+    _require_organizer(who, conf)
+    ids = args.get('ids')
+    if isinstance(ids, str):
+        ids = [ids]
+    if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_ORGANIZE:
+        raise ValueError(T(f'ids에 메일 번호를 1~{MAX_ORGANIZE}개 주세요.', f'Give 1 to {MAX_ORGANIZE} message ids (ids).'))
+    marks = {k: args[k] for k in ('read', 'flagged') if isinstance(args.get(k), bool)}
+    if op == 'mark' and not marks:
+        raise ValueError(T('read나 flagged를 true/false로 주세요.', 'Say read and/or flagged (true / false).'))
+    if op == 'move' and not isinstance(args.get('mailbox'), str):
+        raise ValueError(T('어디로 옮길지 mailbox로 정해 주세요.', 'Say where to move it (mailbox).'))
+    keys = list(dict.fromkeys(_seen(i, conf) for i in ids))
+    shorts = {k: f'm{k[2]}-{_tag(k[0])}' for k in keys}
+    for account in {k[0] for k in keys}:
+        if account not in conf['organize_accounts']:
+            raise PermissionError(T(f'사용자가 {account} 계정의 메일 정리를 허용하지 않았습니다 (AI Face 설정 → 메일 → 계정의 "정리").',
+                                    f'The user has not allowed organizing mail of {account} (AI Face settings → Mail → the accounts\' Organize boxes).'))
+    if not _organize_lock.acquire(timeout=max(1, min(60, deadline - time.time() - 20))):
+        raise ValueError(T('다른 메일 정리가 끝나지 않았습니다. 다시 요청해 주세요.', 'Another organize request is still running. Ask again.'))
+    try:
+        now = time.time()
+        done = [e.get('at') or 0 for e in _load_organized() if e.get('op') in ORGANIZE_OPS for _ in range(e.get('count') or 0)]
+        if sum(1 for t in done if 0 <= now - t <= 3600) + len(keys) > ORGANIZE_PER_HOUR or \
+                sum(1 for t in done if 0 <= now - t <= 86400) + len(keys) > ORGANIZE_PER_DAY:
+            raise PermissionError(T(f'AI가 정리할 수 있는 메일은 한 시간에 {ORGANIZE_PER_HOUR}통, 하루 {ORGANIZE_PER_DAY}통까지입니다.',
+                                    f'AIs may organize at most {ORGANIZE_PER_HOUR} emails an hour and {ORGANIZE_PER_DAY} a day.'))
+        listed = _run('boxids', data=[a for a in conf['hidden']], timeout=_left(deadline, 60))
+        boxes = [b for b in (listed.get('boxes') if isinstance(listed, dict) else None) or []
+                 if isinstance(b, dict) and isinstance(b.get('account'), str) and isinstance(b.get('box'), str)
+                 and isinstance(b.get('ids'), list)]
+        for b in boxes:
+            b['ids'] = [i for i in b['ids'] if isinstance(i, int)]
+            b['kind'] = b.get('kind') if b.get('kind') in KIND_ORDER else 'other'
+        plans = {}
+        for key in keys:
+            mine = [b for b in boxes if b['account'] == key[0]]
+            if not mine:
+                raise ValueError(T(f'메일 앱에서 {key[0]} 계정을 찾지 못했습니다.', f'Mail does not have the account {key[0]}.'))
+            plans[key] = _plan_item(op, mine, key, args) + (mine,)
+        # The user may have changed the switches, or removed the app, while Mail was asked.
+        conf = settings()
+        _require(agent)
+        _require_organizer(who, conf)
+        if still:
+            still()
+        items, lines, failed = [], [], []
+        entry = dict(id=uuid.uuid4().hex[:10], at=time.time(), op=op, app=getattr(who, 'name', ''),
+                     connection=getattr(who, 'id', ''), account='', count=0, items=items, undone=False,
+                     target='' if op == 'mark' else plans[keys[0]][2] or '')
+
+        def log_now():
+            # After every account: what was done is kept (and counted) even if a later account fails.
+            if not items:
+                return
+            entry.update(account=', '.join(dict.fromkeys(i['account'] for i in items)), count=len(items),
+                         target='' if op == 'mark' else (items[0]['to_box'] if op == 'trash' else entry['target']))
+
+            def put(entries):
+                entries[:] = [e for e in entries if e.get('id') != entry['id']] + [json.loads(json.dumps(entry))]
+            try:
+                _update_organized(put)
+            except OSError:
+                lines.append('(AI Face could not write its log: the user cannot undo this in AI Face.)')
+
+        for account in dict.fromkeys(k[0] for k in keys):
+            if account not in conf['organize_accounts'] or account in conf['hidden']:
+                raise PermissionError(T('그 사이 사용자가 이 계정의 정리를 껐습니다.', 'The user turned organizing this account off meanwhile.'))
+            mine = [k for k in keys if k[0] == account]
+            payload = dict(why='organize', account=account, items=[])
+            for key in mine:
+                source, steps, _, _ = plans[key]
+                item = dict(box=source, id=key[2], msgid='', steps=steps)
+                if op == 'mark':
+                    item.update(marks)
+                payload['items'].append(item)
+            try:
+                results = _run_organize(payload, _left(deadline, ORGANIZE_BUDGET))
+            except TimedOut:
+                log_now()
+                _forget_lists()
+                raise TimedOut(T('메일 앱이 제때 답하지 않았습니다. 일부 메일은 이미 옮겨졌을 수 있습니다. 목록을 다시 읽어 확인하세요 '
+                                 '(mail_messages fresh=true).',
+                                 'Mail did not answer in time: some messages may have been moved already. List the mail '
+                                 'again (mail_messages fresh=true) before trying again.'))
+            except Exception:
+                log_now()
+                raise
+            for key, item, r in zip(mine, payload['items'], results):
+                source, steps, target, mine_boxes = plans[key]
+                if r.get('ok') is not True:
+                    failed.append(f"#{shorts[key]}: {str(r.get('error') or 'failed')[:120]}")
+                    moved = r.get('box') if isinstance(r.get('box'), str) else source
+                    if op != 'mark' and moved != source:
+                        # Stopped half way (Gmail archive: in Trash, not back in All Mail): logged where it is,
+                        # so the user is told and can put it back.
+                        logged = _log_item(op, key, source, [['move', moved]], mine_boxes, r)
+                        logged['partial'] = True
+                        items.append(logged)
+                        failed[-1] += f' (it is now in {moved}; the user can undo this in AI Face settings → Mail)'
+                    continue
+                logged = _log_item(op, key, source, steps, mine_boxes, r)
+                if op == 'mark':
+                    logged['marked'] = sorted(marks)
+                items.append(logged)
+                new_short = _short(account, logged['new_id'], logged['to_box'])
+                subject = clean(_one_line(r.get('subject'), 80), conf['hide_links']) or '(no subject)'
+                if op == 'mark':
+                    what = ', '.join(('read' if marks['read'] else 'unread') if k == 'read' else
+                                     ('flagged' if marks['flagged'] else 'not flagged') for k in marks)
+                    lines.append(f'- #{shorts[key]} "{subject}": marked {what}')
+                else:
+                    lines.append(f'- #{shorts[key]} "{subject}" → {target}'
+                                 + (f' (now #{new_short})' if new_short != shorts[key] else ''))
+            log_now()
+    finally:
+        _organize_lock.release()
+    _forget_lists()                       # the lists changed: read them again when asked
+    verb = {'mark': 'Marked', 'move': 'Moved', 'trash': 'Moved to Trash'}[op]
+    done = [i for i in items if not i.get('partial')]
+    text = [f'{verb} {len(done)} of {len(keys)} message(s):'] + lines
+    if failed:
+        text.append('Could not do it for: ' + '; '.join(failed))
+    if items:
+        text.append('The user can undo this in AI Face settings → Mail.')
+    return '\n'.join(text)
+
+
+def _undo_items(entry):
+    """The steps that put each message of a logged call back (per account), or [] when nothing can be."""
+    out = []
+    for n, i in enumerate(entry.get('items') or []):
+        if not isinstance(i, dict) or not i.get('account') or i.get('undone'):
+            continue
+        steps, here = i.get('steps') or [], dict(box=i.get('to_box') or '', id=i.get('new_id') or 0, msgid=i.get('msgid') or '')
+        if i.get('op') == 'mark':
+            before = i.get('before') or {}
+            item = dict(box=i.get('box') or '', id=i.get('new_id') or 0, msgid=here['msgid'], steps=[['mark', '']])
+            for k in i.get('marked') or ('read', 'flagged'):   # only what this call changed
+                if k in ('read', 'flagged'):
+                    item[k] = before.get(k) is True
+            out.append((i['account'], item))
+        elif not i.get('gmail'):
+            out.append((i['account'], dict(here, steps=[['move', i.get('from_box') or '']])))
+        elif steps == [['move', i.get('trash')]]:          # Gmail trash: back to All Mail (labels kept), inbox again
+            out.append((i['account'], dict(here, steps=[['move', i.get('all_mail')]]
+                                           + ([['copy', i.get('inbox')]] if i.get('was_inbox') else []))))
+        elif steps == [['copy', i.get('inbox')]]:          # Gmail "to the inbox": archive it again
+            out.append((i['account'], dict(here, box=i.get('inbox'), steps=[['move', i.get('trash')], ['move', i.get('all_mail')]])))
+        elif i.get('was_inbox'):                            # Gmail archive / label: the inbox again (the label stays)
+            out.append((i['account'], dict(here, steps=[['copy', i.get('inbox')]])))
+        else:
+            continue
+        out[-1][1]['n'] = n                                 # which logged item (taken out before Mail gets it)
+    return out
+
+
+def undo_organized(entry_id):
+    """The user's Undo in the settings window (no switch needed: it puts back what an AI did)."""
+    with _organize_lock:
+        entry = next((e for e in _load_organized() if e.get('id') == entry_id), None)
+        if entry is None or entry.get('undone'):
+            raise ValueError(T('되돌릴 수 없는 항목입니다 (이미 되돌렸거나 기록이 없습니다).',
+                               'Nothing to undo (already undone or no longer logged).'))
+        todo = _undo_items(entry)
+        if not todo:
+            raise ValueError(T('이 정리는 되돌릴 수 없습니다.', 'This cannot be undone.'))
+        deadline = time.time() + ORGANIZE_BUDGET
+        failed, put_back = [], []
+        try:
+            for account in dict.fromkeys(a for a, _ in todo):
+                mine = [item for a, item in todo if a == account]
+                payload = dict(why='undo', account=account,
+                               items=[{k: v for k, v in item.items() if k != 'n'} for item in mine])
+                results = _run_organize(payload, _left(deadline, ORGANIZE_BUDGET))
+                for item, r in zip(mine, results):
+                    if r.get('ok') is True:
+                        put_back.append(item['n'])
+                    else:
+                        failed.append(str(r.get('error') or 'failed')[:120])
+        finally:
+            def mark(entries):
+                # Only what was put back counts as undone; the rest can be tried again.
+                for e in entries:
+                    if e.get('id') == entry_id:
+                        for n in put_back:
+                            e['items'][n]['undone'] = True
+                        e['undone'] = not _undo_items(e)
+            _update_organized(mark)
+    _forget_lists()
+    if failed:
+        raise ValueError(T(f'{len(failed)}통은 되돌리지 못했습니다: ', f'Could not put back {len(failed)} message(s): ')
+                         + '; '.join(failed[:3]))

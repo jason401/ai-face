@@ -13,11 +13,18 @@ as the installed app, so no new permission prompt. Exit 1 when any step fails.
 3. --compose: four dry-run drafts (each account allowed to send x new / reply) to probe@example.invalid:
    Mail builds them, they are read back and closed unsaved (`--mail check`). Needs a one-use ticket in AI
    Face's data folder (mail-tickets), like every write; nothing is sent. On Exchange accounts Mail keeps a
-   copy in Drafts anyway (said at the end, to be deleted by hand).
+   copy in Drafts; the app moves that copy to the account's Trash (checked: "cleaned").
+4. --organize: organizing, only on the test email the user agreed to (subject TEST_SUBJECT, sent to
+   themselves), in every account that has it: the "organize" ticket is refused while the user's switch is
+   off; then the steps mail_access plans (mark, move / archive, trash) and their Undo, run through the
+   user's Undo ticket (which needs no switch), each checked by where Mail then has the message. Mail shows
+   Gmail's labels only after it syncs (and may show an old inbox state for a while), so for Gmail only the
+   inbox / Trash are checked here: check the labels in Gmail itself. Leftover draft copies of the test email
+   are moved to Trash. Ends with the test email in Trash.
 
-Reading never writes, moves, deletes or marks anything.
+Steps 1-2 never write, move, delete or mark anything.
 
-    python3 tools/tests/mail_live.py [--compose] [path/to/AI Face.app]
+    python3 tools/tests/mail_live.py [--compose] [--organize] [path/to/AI Face.app]
 """
 import hashlib
 import json
@@ -36,6 +43,8 @@ from aiface import mail_access, moods  # noqa: E402
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
 COMPOSE = '--compose' in sys.argv
+ORGANIZE = '--organize' in sys.argv
+TEST_SUBJECT = 'AI Face 정리 시험 (지워도 됨)'
 APP = Path(ARGS[0]) if ARGS else ROOT / 'AI Face.update.app'
 DATA = Path.home() / 'Library/Application Support/AI Face'
 PROBE = 'probe@example.invalid'
@@ -65,6 +74,132 @@ def wrapper(tmp):
                    '--args "$@"\ncat "$d/out"\nrm -rf "$d"\n')
     exe.chmod(0o755)
     return exe
+
+
+def organize_call(why, account, items):
+    payload = dict(why=why, account=account, items=items)
+    tickets = DATA / 'mail-tickets'
+    tickets.mkdir(parents=True, exist_ok=True)
+    ticket = tickets / hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+    ticket.write_text(why)
+    try:
+        result, took = mail('organize', data=payload)
+    finally:
+        if ticket.exists():
+            ticket.unlink()
+    return result, took
+
+
+def organize_test(inbox, merged, hidden, fail):
+    def boxes_now():
+        listed, _ = mail('boxids', data=hidden)
+        found = listed.get('boxes') if isinstance(listed, dict) else None
+        if not found:
+            fail('mailbox ids for organizing', str(listed)[:200])
+            return []
+        for b in found:
+            b['ids'] = [i for i in b['ids'] if isinstance(i, int)]
+            b['kind'] = b['kind'] if b['kind'] in mail_access.KIND_ORDER else 'other'
+        return found
+
+    def run(label, why, account, item, expect_in=(), expect_out=()):
+        result, took = organize_call(why, account, [item])
+        r = (result.get('results') or [{}])[0] if isinstance(result, dict) and not result.get('error') else {}
+        if r.get('ok') is not True:
+            fail(label, str(result)[:300])
+            return None
+        for _ in range(6):                    # Mail may take a while to show a change (Gmail)
+            time.sleep(3)
+            mine = [b for b in boxes_now() if b['account'] == account]
+            where = sorted(b['box'] for b in mine if r.get('id') in b['ids'])
+            bad = [x for x in expect_in if x not in where] + [x for x in expect_out if x in where]
+            if not bad:
+                break
+        print(f"{'FAIL' if bad else 'ok  '} {label} ({took:.1f} s): now id {r.get('id')} in {where}")
+        if bad:
+            fail(label, f'expected in {list(expect_in)}, not in {list(expect_out)}; is in {where}')
+        return r
+
+    found = [dict(m, box='') for m in (inbox or {}).get('messages', []) if m.get('subject') == TEST_SUBJECT]
+    found += [m for m in merged if m.get('subject') == TEST_SUBJECT and m['kind'] not in ('sent', 'drafts')]
+    tests = {}
+    for m in found:
+        tests.setdefault(m['account'], m)
+    if not tests:
+        fail('organizing', f'no test email "{TEST_SUBJECT}" in any inbox or mailbox: send it first')
+        return
+    conf = json.loads((DATA / 'settings.json').read_text()).get('mail', {})
+    for account, m in sorted(tests.items()):
+        boxes = [b for b in boxes_now() if b['account'] == account]
+        inbox_box, trash = mail_access._box_of(boxes, 'inbox'), mail_access._trash_of(boxes)
+        gmail = mail_access._all_mail(boxes)
+        key = (account, m.get('box') or '', m['id'])
+        print(f"     {account}: test email id {m['id']} in {sorted(b['box'] for b in boxes if m['id'] in b['ids'])}")
+        if not (conf.get('organize') is True and account in (conf.get('organize_accounts') or [])):
+            result, _ = organize_call('organize', account, [dict(box=key[1], id=key[2], msgid='', steps=[['mark', '']], read=True)])
+            ok = isinstance(result, dict) and result.get('error') == 'not_allowed'
+            print(f"{'ok  ' if ok else 'FAIL'} the switch is off, so an AI's organize call is refused: {result}")
+            if not ok:
+                fail('organize refused while off', str(result))
+
+        def do(op, args, label, expect_in=(), expect_out=()):
+            nonlocal key, boxes
+            boxes = [b for b in boxes_now() if b['account'] == account]
+            source, steps, _ = mail_access._plan_item(op, boxes, key, args)
+            item = dict(box=source, id=key[2], msgid='', steps=steps)
+            if op == 'mark':
+                item.update({k: args[k] for k in ('read', 'flagged') if k in args})
+            print(f'     {label}: steps {steps}')
+            r = run(label, 'undo', account, item, expect_in, expect_out)
+            if r is None:
+                return None
+            logged = mail_access._log_item(op, key, source, steps, boxes, r)
+            key = (account, logged['to_box'] if op != 'mark' else key[1], logged['new_id'])
+            return logged
+
+        def undo(logged, label, expect_in=(), expect_out=()):
+            nonlocal key
+            for _, item in mail_access._undo_items(dict(items=[logged])):
+                print(f'     {label}: steps {item["steps"]}')
+                r = run(label, 'undo', account, item, expect_in, expect_out)
+                if r is not None:
+                    key = (account, r['box'], r['id'])
+
+        if m['kind'] == 'trash':               # left in Trash by an earlier run: out again first
+            steps = [['move', gmail], ['copy', inbox_box]] if gmail else [['move', inbox_box]]
+            r = run(f'{account}: the test email out of Trash', 'undo', account,
+                    dict(box=m['box'], id=m['id'], msgid='', steps=steps), [inbox_box])
+            if r is None:
+                continue
+            key = (account, r['box'], r['id'])
+        elif gmail and inbox_box and m['id'] not in next(b['ids'] for b in boxes if b['box'] == inbox_box):
+            do('move', {'mailbox': 'inbox'}, 'Gmail: back to the inbox (a copy)', [inbox_box])
+        logged = do('mark', {'read': False, 'flagged': True}, f'{account}: mark unread + flagged')
+        if logged:
+            undo(logged, f'{account}: undo the mark')
+        logged = do('move', {'mailbox': 'archive'}, f'{account}: archive', [gmail] if gmail else [], [inbox_box])
+        if logged:
+            undo(logged, f'{account}: undo the archive', [inbox_box])
+        if gmail:
+            labels = [b for b in m.get('labels') or []]
+            if labels:
+                logged = do('move', {'mailbox': labels[0]}, f'Gmail: move to its label {labels[0]}', [], [inbox_box])
+                if logged:
+                    undo(logged, 'Gmail: undo the move (inbox again)', [inbox_box])
+        logged = do('trash', {}, f'{account}: trash', [trash], [inbox_box])
+        if logged:
+            undo(logged, f'{account}: undo the trash', [] if gmail else [inbox_box], [trash])
+        do('trash', {}, f'{account}: the test email ends in Trash', [trash], [inbox_box])
+    # Copies of the test email Mail kept in Drafts when it was sent (before the cleanup existed): to Trash.
+    for b in boxes_now():
+        if b['kind'] != 'drafts' or b['account'] not in tests:
+            continue
+        for mid in b['ids']:
+            got, _ = mail('read', b['account'], str(mid), b['box'])
+            if isinstance(got, dict) and got.get('subject') == TEST_SUBJECT:
+                trash = mail_access._trash_of([x for x in boxes_now() if x['account'] == b['account']])
+                run(f"{b['account']}: leftover draft copy {mid} to Trash", 'undo', b['account'],
+                    dict(box=b['box'], id=mid, msgid='', steps=[['move', trash]]), [trash], [b['box']])
 
 
 def main():
@@ -229,6 +364,8 @@ def main():
                         ticket.unlink()
                 ok = isinstance(result, dict) and result.get('ok') and result.get('same')
                 print(f"{'ok  ' if ok else 'FAIL'} {label} ({took:.1f} s): {result}")
+                if ok and result.get('cleaned'):
+                    print(f"     the copy Mail kept in Drafts went to Trash: {result['cleaned']}")
                 if not ok:
                     failed.append(label)
                 elif not result.get('body_same'):
@@ -240,8 +377,11 @@ def main():
             if k in drafts_before and set(b['ids']) - drafts_before[k]:
                 # Known (real Mail 2026-12-19): on Exchange, Mail saves a new message to the server's Drafts
                 # at once and keeps that copy however the message is closed or deleted by script.
-                print(f"NOTE Mail kept a copy of the dry-run draft in {k[0]}/{k[1]} (ids "
-                      f"{sorted(set(b['ids']) - drafts_before[k])}, subject \"AI Face check (not sent)\"): delete it in Mail")
+                fail('a draft copy stayed in Drafts', f"{k[0]}/{k[1]} ids {sorted(set(b['ids']) - drafts_before[k])}")
+
+    # ----- 4. organizing, only the test email (--organize) -----
+    if ORGANIZE:
+        organize_test(inbox, merged, hidden, fail)
     print('FAILED: ' + ', '.join(failed) if failed else 'all ok')
     return 1 if failed else 0
 

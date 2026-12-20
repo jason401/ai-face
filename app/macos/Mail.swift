@@ -3,9 +3,11 @@
 // - MailCLI: `AIFace --mail <command>` prints JSON and exits. The Python server runs this for
 //   the AIs (core/aiface/mail_access.py); being the app binary started by the app, the Apple
 //   events count as AI Face's. Reading never moves, deletes or marks mail as read (reading `content`
-//   does not mark a message read). Writing (compose / send) runs only when mail_access.py allowed it
-//   (the user's switch, accounts, connected apps, limits); the texts come as handler arguments, never
-//   pasted into script source, and what Mail is about to send is read back and compared first.
+//   does not mark a message read). Writing (compose / send) and organizing (mark / move / copy) run only
+//   when mail_access.py allowed it (the user's switches, accounts, connected apps, limits; a one-time
+//   ticket per call); the texts come as handler arguments, never pasted into script source, and what Mail
+//   is about to send is read back and compared first. Nothing here deletes mail for good: mail only moves
+//   to its account's Trash.
 import Cocoa
 import CryptoKit
 import UserNotifications
@@ -413,12 +415,112 @@ enum MailCLI {
         """
     }
 
+    // Organizing (and the draft copy cleanup after writing). Plain values go in and out: a message is found
+    // again by its account, mailbox path and id (else its Message-ID header in that mailbox) in every call,
+    // since a reference handed back to Swift cannot be used again (see writeScript). Steps only move or copy
+    // a message to another mailbox of its account, or set its read / flagged status.
+    static let organizeHandlers = """
+    on aiface_box(acctName, wanted)
+        tell application "Mail"
+            repeat with mb in my boxesOf(acctName)
+                if my boxPath(mb) is wanted then return contents of mb
+            end repeat
+        end tell
+        error "no_mailbox" number 405
+    end aiface_box
+
+    on aiface_ids(acctName, mPath)
+        tell application "Mail"
+            return id of every message of (my aiface_box(acctName, mPath))
+        end tell
+    end aiface_ids
+
+    on aiface_find(acctName, mPath, mId, mMsgId)
+        if mId > 0 then
+            try
+                set m to my findMessage(acctName, mPath, mId)
+                if mMsgId is "" then return m
+                tell application "Mail" to set foundMsgId to message id of m
+                if foundMsgId is mMsgId then return m
+            end try
+        end if
+        if mMsgId is not "" and mPath is not "" and mPath is not "*" then
+            tell application "Mail"
+                with timeout of 60 seconds
+                    return first message of (my aiface_box(acctName, mPath)) whose message id is mMsgId
+                end timeout
+            end tell
+        end if
+        error "not_found" number 404
+    end aiface_find
+
+    -- {id, Message-ID, subject, read, flagged, to addresses}
+    on aiface_info(acctName, mPath, mId, mMsgId)
+        set m to my aiface_find(acctName, mPath, mId, mMsgId)
+        tell application "Mail"
+            set mTo to {}
+            try
+                set mTo to address of every to recipient of m
+            end try
+            set foundMsgId to ""
+            try
+                set foundMsgId to message id of m
+            end try
+            return {id of m, foundMsgId, subject of m, read status of m, flagged status of m, mTo}
+        end tell
+    end aiface_info
+
+    on aiface_text(acctName, mPath, mId)
+        set m to my aiface_find(acctName, mPath, mId, "")
+        tell application "Mail"
+            with timeout of 10 seconds
+                return content of m
+            end timeout
+        end tell
+    end aiface_text
+
+    -- mKind: move / copy to the mailbox at destPath, or mark (mRead / mFlag: "keep", "true" or "false")
+    on aiface_step(acctName, mPath, mId, mMsgId, mKind, destPath, mRead, mFlag)
+        set m to my aiface_find(acctName, mPath, mId, mMsgId)
+        tell application "Mail"
+            if mKind is "mark" then
+                if mRead is not "keep" then set read status of m to (mRead is "true")
+                if mFlag is not "keep" then set flagged status of m to (mFlag is "true")
+            else if mKind is "copy" then
+                duplicate m to (my aiface_box(acctName, destPath))
+            else if mKind is "move" then
+                move m to (my aiface_box(acctName, destPath))
+            end if
+        end tell
+        return true
+    end aiface_step
+
+    -- The account's Drafts and Trash paths (from Mail's own drafts / trash mailboxes).
+    on aiface_special(acctName)
+        set sList to my specialBoxes()
+        set sKeys to item 1 of sList
+        set dPath to ""
+        set tPath to ""
+        repeat with i from 1 to count of sKeys
+            set k to item i of sKeys
+            if k starts with (acctName & tab) then
+                set sKind to item i of (item 2 of sList)
+                if sKind is "drafts" and dPath is "" then set dPath to text ((count of acctName) + 2) thru -1 of k
+                if sKind is "trash" and tPath is "" then set tPath to text ((count of acctName) + 2) thru -1 of k
+            end if
+        end repeat
+        return {dPath, tPath}
+    end aiface_special
+    """
+
+    static let organizeScript = boxPathHandler + "\n" + findHandler + "\n" + organizeHandlers
+
     // Writing. Two handler calls on one script object: build the message (a new one, or Mail's reply to
     // one message, with its recipients replaced by the checked ones), read back what Mail now holds,
     // then send it / show it, or close it unsent when it differs from what was asked. Between the calls
     // the message travels as its number: a reference handed back to Swift loses "of application Mail"
     // and cannot be used again (error -1728, checked with the real Mail).
-    static let writeScript = boxPathHandler + "\n" + findHandler + """
+    static let writeScript = boxPathHandler + "\n" + findHandler + "\n" + organizeHandlers + """
 
     on aiface_build(mAccount, mTo, mCc, mSubject, mBody, mVisible, rAccount, rBox, rId)
         tell application "Mail"
@@ -574,6 +676,168 @@ enum MailCLI {
 
     static let maxRecipients = 10
     static let maxBody = 20000
+    static let maxOrganize = 20
+
+    static func str(_ s: String) -> NSAppleEventDescriptor { return NSAppleEventDescriptor(string: s) }
+    static func int(_ n: Int) -> NSAppleEventDescriptor { return NSAppleEventDescriptor(int32: Int32(truncatingIfNeeded: n)) }
+
+    /// The ids of one mailbox; nil when Mail would not list them (never read as "empty": everything would
+    /// then look new).
+    static func ids(_ script: NSAppleScript, _ account: String, _ path: String) -> Set<Int>? {
+        let (r, err) = call(script, "aiface_ids", [str(account), str(path)])
+        if err != nil || r == nil { return nil }
+        return Set(list(r).map { Int($0.int32Value) })
+    }
+
+    /// A message just moved to `dest`: its new id there (Mail gives a moved message a new id; Gmail may keep
+    /// it). Found by the Message-ID header among the ids new since `before` (only one new one when the header
+    /// is missing). nil when it did not show up within `wait` seconds.
+    static func relocate(_ script: NSAppleScript, _ account: String, _ dest: String, before: Set<Int>, msgid: String,
+                         oldId: Int, wait: Double = 8) -> Int? {
+        let end = Date().addingTimeInterval(wait)
+        repeat {
+            guard let now = ids(script, account, dest) else { Thread.sleep(forTimeInterval: 0.3); continue }
+            var fresh = now.subtracting(before).sorted(by: >)
+            if now.contains(oldId) && !fresh.contains(oldId) { fresh.append(oldId) }
+            if msgid.isEmpty {
+                if now.subtracting(before).count == 1 { return fresh[0] }
+            } else {
+                for id in fresh {
+                    let (info, _) = call(script, "aiface_info", [str(account), str(dest), int(id), str("")])
+                    if info?.atIndex(2)?.stringValue == msgid { return id }
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        } while Date() < end
+        return nil
+    }
+
+    /// Exchange keeps a copy of every message a script builds in the account's Drafts, however it is closed and
+    /// also after a send (real Mail 2026-12-19 / 20). Copies new since `before` with the same subject and the
+    /// same recipients, or none and the same text (the copy is saved when the message is made, before its
+    /// recipients are added), go to the account's Trash (never deleted for good); the server logs them and the
+    /// user can undo it. One message builds one copy, so at most one is moved; nothing is moved when the
+    /// Drafts list could not be read before or now. Looks for `wait` seconds at most.
+    static func cleanDrafts(_ script: NSAppleScript, account: String, special: (String, String), before: Set<Int>?,
+                            subject: String, to: [String], body: String, wait: Double) -> [[String: Any]] {
+        let (drafts, trash) = special
+        guard let before = before, !drafts.isEmpty, !trash.isEmpty else { return [] }
+        var cleaned: [[String: Any]] = []
+        var looked = Set<Int>()
+        let end = Date().addingTimeInterval(wait)
+        repeat {
+            guard let now = ids(script, account, drafts) else { break }
+            for id in now.subtracting(before).subtracting(looked).sorted() where cleaned.isEmpty {
+                looked.insert(id)
+                let (info, _) = call(script, "aiface_info", [str(account), str(drafts), int(id), str("")])
+                guard let i = info, i.atIndex(3)?.stringValue == subject else { continue }
+                let gotTo = Set(strings(i.atIndex(6)).map(address))
+                if gotTo != Set(to.map(address)) {
+                    let (text, _) = call(script, "aiface_text", [str(account), str(drafts), int(id)])
+                    guard gotTo.isEmpty, let t = text?.stringValue, plain(t) == plain(body) else { continue }
+                }
+                let msgid = i.atIndex(2)?.stringValue ?? ""
+                guard let inTrash = ids(script, account, trash) else { continue }
+                let (_, err) = call(script, "aiface_step", [str(account), str(drafts), int(id), str(msgid), str("move"),
+                                                            str(trash), str("keep"), str("keep")])
+                if err != nil { continue }
+                let newId = relocate(script, account, trash, before: inTrash, msgid: msgid, oldId: id, wait: 4)
+                cleaned.append(["account": account, "box": drafts, "id": id, "to_box": trash, "new_id": newId ?? 0,
+                                "msgid": msgid, "subject": subject])
+            }
+            if !cleaned.isEmpty { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < end
+        return cleaned
+    }
+
+    static func special(_ script: NSAppleScript, _ account: String) -> (String, String) {
+        let (r, _) = call(script, "aiface_special", [str(account)])
+        return (r?.atIndex(1)?.stringValue ?? "", r?.atIndex(2)?.stringValue ?? "")
+    }
+
+    /// The server allowed this organize call (its ticket says "organize") and the user's switches allow it
+    /// now, or it is the user's Undo from the settings window (ticket "undo"). nil = allowed.
+    static func allowedToOrganize(_ data: Data, why: String, account: String) -> String? {
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let ticket = Deployment.support.appendingPathComponent("mail-tickets/" + hash)
+        let fm = FileManager.default
+        guard why == "organize" || why == "undo",
+              let attrs = try? fm.attributesOfItem(atPath: ticket.path),
+              let made = attrs[.modificationDate] as? Date, abs(made.timeIntervalSinceNow) < 120,
+              (try? String(contentsOf: ticket, encoding: .utf8)) == why else { return "not_allowed" }
+        try? fm.removeItem(at: ticket)   // one use
+        if why == "undo" { return nil }
+        guard let settings = (try? JSONSerialization.jsonObject(with: Data(contentsOf: MirrorConfig.settingsURL))) as? [String: Any],
+              let mail = settings["mail"] as? [String: Any], mail["on"] as? Bool != false,
+              mail["organize"] as? Bool == true,
+              (mail["organize_accounts"] as? [String] ?? []).contains(account),
+              !(mail["hidden"] as? [String] ?? []).contains(account) else { return "not_allowed" }
+        return nil
+    }
+
+    /// organize: {why: organize | undo, account, items: [{box, id, msgid, steps: [[move|copy|mark, path]],
+    /// read?, flagged?}]} on stdin (mail_access.py plans the steps). Prints {results: [{ok, box, id, msgid,
+    /// subject, read, flagged (before), error}]}, one per item; a step that fails stops that item only.
+    static func organize() -> Int32 {
+        let stdin = FileHandle.standardInput.readDataToEndOfFile()
+        guard let o = (try? JSONSerialization.jsonObject(with: stdin)) as? [String: Any],
+              let why = o["why"] as? String, let account = o["account"] as? String, !account.isEmpty,
+              let items = o["items"] as? [[String: Any]], (1...maxOrganize).contains(items.count) else {
+            return output(["error": "bad_request"])
+        }
+        let kinds: Set<String> = ["move", "copy", "mark"]
+        for item in items {
+            guard let steps = item["steps"] as? [[String]], (1...3).contains(steps.count),
+                  steps.allSatisfy({ $0.count == 2 && kinds.contains($0[0]) }) else { return output(["error": "bad_request"]) }
+        }
+        if let refused = allowedToOrganize(stdin, why: why, account: account) { return output(["error": refused]) }
+        guard let script = NSAppleScript(source: organizeScript) else { return output(["error": "script"]) }
+        var compileError: NSDictionary?
+        if !script.compileAndReturnError(&compileError) {
+            return output(["error": "script", "message": (compileError?[NSAppleScript.errorMessage] as? String) ?? ""])
+        }
+        var known: [String: Set<Int>] = [:]   // ids of the mailboxes moved into, kept up to date
+        var results: [[String: Any]] = []
+        for item in items {
+            var box = item["box"] as? String ?? "", id = item["id"] as? Int ?? 0, msgid = item["msgid"] as? String ?? ""
+            let (info, infoErr) = call(script, "aiface_info", [str(account), str(box), int(id), str(msgid)])
+            guard infoErr == nil, let i = info else {
+                results.append(["ok": false, "error": infoErr ?? "not_found"]); continue
+            }
+            id = Int(i.atIndex(1)?.int32Value ?? Int32(id))
+            msgid = i.atIndex(2)?.stringValue ?? msgid
+            var result: [String: Any] = ["subject": i.atIndex(3)?.stringValue ?? "", "read": i.atIndex(4)?.booleanValue ?? false,
+                                         "flagged": i.atIndex(5)?.booleanValue ?? false, "msgid": msgid]
+            var problem: String? = nil
+            for step in item["steps"] as? [[String]] ?? [] {
+                let flag = { (key: String) -> String in
+                    guard let v = item[key] as? Bool else { return "keep" }
+                    return v ? "true" : "false"
+                }
+                let before = step[0] == "move" ? (known[step[1]] ?? ids(script, account, step[1]) ?? []) : []
+                let (_, err) = call(script, "aiface_step", [str(account), str(box), int(id), str(msgid), str(step[0]),
+                                                            str(step[1]), str(flag("read")), str(flag("flagged"))])
+                if let err = err { problem = err; break }
+                if step[0] == "move" {
+                    let newId = relocate(script, account, step[1], before: before, msgid: msgid, oldId: id)
+                    box = step[1]
+                    id = newId ?? 0   // unknown: later steps and Undo find it by its Message-ID in that mailbox
+                    known[step[1]] = before.union(newId.map { [$0] } ?? [])
+                }
+            }
+            result["box"] = box
+            result["id"] = id
+            if let problem = problem {
+                result["ok"] = false
+                result["error"] = problem
+            } else {
+                result["ok"] = true
+            }
+            results.append(result)
+        }
+        return output(["results": results])
+    }
 
     /// compose | send, the message as JSON on stdin:
     /// {account, to: [..], cc: [..], subject, body, reply: {account, box, id}?}.
@@ -600,6 +864,13 @@ enum MailCLI {
         if !script.compileAndReturnError(&compileError) {
             return output(["error": "script", "message": (compileError?[NSAppleScript.errorMessage] as? String) ?? ""])
         }
+        // The account's Drafts before building: a copy Mail keeps there (Exchange) is the one new id afterwards.
+        let boxes = special(script, account)
+        let draftsBefore: Set<Int>? = boxes.0.isEmpty || boxes.1.isEmpty ? nil : ids(script, account, boxes.0)
+        let clean = { (wait: Double) in
+            cleanDrafts(script, account: account, special: boxes, before: draftsBefore, subject: subject, to: to,
+                        body: body, wait: wait)
+        }
         let (built, err) = call(script, "aiface_build", [
             NSAppleEventDescriptor(string: account), descriptor(to), descriptor(cc),
             NSAppleEventDescriptor(string: subject), NSAppleEventDescriptor(string: body),
@@ -613,7 +884,7 @@ enum MailCLI {
         if let err = err {
             let kind = err.hasPrefix("404") ? "not_found" : err.hasPrefix("501") ? "no_address"
                 : err.hasPrefix("502") ? "no_account" : "script"
-            return output(["error": kind, "message": err])
+            return output(["error": kind, "message": err, "cleaned": clean(2)])
         }
         guard let b = built, let msg = b.atIndex(1), msg.descriptorType == typeSInt32 else { return output(["error": "script"]) }
         let sender = b.atIndex(2)?.stringValue ?? ""
@@ -631,7 +902,7 @@ enum MailCLI {
             let (_, discardErr) = call(script, "aiface_discard", [msg])
             return output(["ok": discardErr == nil, "same": same, "body_same": plain(gotBody) == plain(body),
                            "sender": sender, "to": gotTo.sorted(), "subject": gotSubject, "bcc": bcc,
-                           "attachments": attached, "discard_error": discardErr ?? ""] as [String: Any])
+                           "attachments": attached, "discard_error": discardErr ?? "", "cleaned": clean(4)] as [String: Any])
         }
         if !same {
             _ = call(script, "aiface_discard", [msg])
@@ -639,12 +910,18 @@ enum MailCLI {
             return output(["error": "mismatch", "message": "Mail did not take the message as asked (sender \(sender), "
                            + "to \(gotTo.sorted()), cc \(gotCc.sorted()), bcc \(bcc), attachments \(attached)"
                            + (gotSubject == subject ? "" : ", subject \"\(gotSubject)\"")
-                           + (textDiffers ? ", the text differs (a signature or quoted text added?)" : "") + "); nothing was sent."])
+                           + (textDiffers ? ", the text differs (a signature or quoted text added?)" : "") + "); nothing was sent.",
+                           "cleaned": clean(4)])
         }
         let (done, finishErr) = call(script, "aiface_finish", [msg, NSAppleEventDescriptor(boolean: send)])
         if let finishErr = finishErr { return output(["error": "script", "message": finishErr]) }
         if send && done?.booleanValue != true { return output(["error": "not_sent"]) }
-        return output(["ok": true, "sender": sender])
+        // A compose window stays the user's (its draft too); after a send the copy is not needed any more.
+        var cleaned: [[String: Any]] = []
+        if send {
+            cleaned = clean(4)
+        }
+        return output(["ok": true, "sender": sender, "cleaned": cleaned])
     }
 
     static func prepare() -> String? {
@@ -772,6 +1049,8 @@ enum MailCLI {
             return write(send: command == "send")
         case "check":
             return write(send: false, check: true)
+        case "organize":
+            return organize()
         case "read":
             guard args.count >= 3, let id = Int(args[2]) else { return output(["error": "usage"]) }
             let (r, err) = run(script: readScript(account: args[1], id: id, box: args.count >= 4 ? args[3] : ""))
@@ -792,7 +1071,7 @@ enum MailCLI {
                 "box": m.atIndex(9)?.stringValue ?? "",
             ])
         default:
-            return output(["error": "usage: --mail status | accounts | mailboxes | boxids | messages DAYS [--others] [--no-launch] (JSON on stdin) | read ACCOUNT ID [MAILBOX|*] | compose | send (JSON on stdin)"])
+            return output(["error": "usage: --mail status | accounts | mailboxes | boxids | messages DAYS [--others] [--no-launch] (JSON on stdin) | read ACCOUNT ID [MAILBOX|*] | compose | send | organize (JSON on stdin)"])
         }
     }
 }
