@@ -221,6 +221,10 @@ def _stream_reply(device, path, headers, body):
             result = device.stream_start(request.get('app'), request.get('lease'))
         elif path == '/stream/frame':
             result = device.stream_jpeg_frame(body, session) if jpeg else device.stream_frame(body, session)
+            # In-band latest target. No polling of calendar, mail or settings at frame rate.
+            if result.get('streaming') and device.stream_app == stream.AVATAR_APP:
+                result['avatar'] = dict(revision=device.face_revision, emotion=device.emotion,
+                                        owner=device.owner, app_color_key=device.app_color_key)
         elif path == '/stream/keepalive':
             result = device.stream_keepalive(session)
         elif path == '/stream/stats':
@@ -380,6 +384,7 @@ def main():
                              mail_organized=mail_access.organize_notices())
                         if self.headers.get('X-ESP-Token') == token else {})
                 return self.reply(200, dict(device.view(), awake=awake.status(),
+                                            install_pending=bool(updater.load_state().get("want_install")),
                                             calendar_pending=calendar_access.pending(), weather=weather.scene(),
                                             **mail, **updater.offer()))
             if self.path == '/stream/info':   # can an app stream now? No token, no lock

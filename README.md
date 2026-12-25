@@ -14,6 +14,8 @@ The GitHub download is the starting point. Once installed, choose **Settings →
 
 ## What you can do on the Mac
 
+- **Youngil (Beta).** New installations start with a full-body monkey in the panel and on JPEG-streaming round displays. Choose **Settings → Appearance → 2D character** to switch between Youngil and Classic. Existing installations keep their look. [How it works](docs/YOUNGIL.md)
+
 - **Use the face.** Pick from 78 animated expressions, choose a color or monochrome menu bar display, and use the panel to start a timer or manage shared folders. Click the color dot next to an app in **Settings → AI → Connected apps** to choose its menu bar ring color.
 - **See expression history.** Browse day, week, month or year. Optionally combine history across your Macs using iCloud Drive. History records the time, expression and who picked it.
 - **Transcribe a meeting or call.** On macOS 14.2 or later, turn system audio and microphone input into Markdown on your Mac after everyone agrees. See [Transcribe setup](docs/USER_GUIDE.md#transcribe-text-only).

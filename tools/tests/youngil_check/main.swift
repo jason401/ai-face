@@ -1,0 +1,175 @@
+import Cocoa
+
+let args = CommandLine.arguments
+let list = try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[1]))) as! [[String:Any]]
+let moods = Dictionary(uniqueKeysWithValues:list.map { ($0["id"] as! String,framesOf($0)) })
+let art = YoungilArt(folder:URL(fileURLWithPath:args[2]))!
+let rig = YoungilRender(art:art)
+let blue = NSColor(srgbRed:0.13,green:0.41,blue:1,alpha:1)
+let demo = YoungilMotion()
+// The optional LCD probe requests the newest sample only after the last ACK.
+if args.contains("--pipe") {
+    let encoder = StreamEncoder()
+    encoder.reset(jpegAllowed:true,jpegOnly:true)
+    while let line = readLine(), let t = Double(line) {
+        autoreleasepool {
+            let schedule = [(0.0,"calm"),(2.0,"listening"),(3.4,"thinking"),(4.8,"processing"),
+                            (7.3,"happy"),(7.93,"worried"),(9.3,"calm")]
+            let id = schedule.last(where:{ $0.0 <= t })!.1
+            let p = demo.step(id,frames:moods[id]!,now:t)
+            let cap: NSColor = t > 4.8 && t < 6.1 ? .systemCyan : blue
+            let image = rig.frame(p,cap:cap,now:t)!
+            let pixels = StreamEncoder.rgb565(image)!
+            let payload = encoder.next(pixels,image:{ image })
+            precondition(payload == nil || payload?.contentType == "image/jpeg")
+            let output = (demo.fast ? "30 " : "15 ") + (payload?.body.base64EncodedString() ?? "") + "\n"
+            FileHandle.standardOutput.write(Data(output.utf8))
+        }
+    }
+    exit(0)
+}
+var samples = 0
+let sequence = ["calm","listening","thinking","processing","happy","worried","calm"]
+var elapsed = 0.0
+for id in sequence {
+    let count = id == "happy" ? 19 : id == "processing" ? 75 : 42
+    for tick in 0..<count {
+        try autoreleasepool {
+            let p = demo.step(id,frames:moods[id]!,now:elapsed)
+            let cap: NSColor = id == "processing" && tick < 40 ? .systemCyan : blue
+            let image = rig.frame(p,cap:cap,now:elapsed)!
+            if id == "happy" && tick == count-1 { precondition(p.jump > 12) }
+            if id == "worried" && tick == 0 { precondition(p.jump > 12 && p.fx == FX_SWEAT) }
+            if id == "worried" && tick == 25 { precondition(p.jump == 0 && p.keyboard < 0.01) }
+            if id == "processing" && tick == 50 { precondition(p.keyboard > 0.99 && p.gazeY > 3) }
+            if args.count > 3 {
+                let out = URL(fileURLWithPath:args[3])
+                try StreamEncoder.jpeg(image,quality:0.8)!.write(to:out.appendingPathComponent("\(samples).jpg"))
+                if tick == min(18,count-1) {
+                    try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent(id+".png"))
+                }
+            }
+            samples += 1
+            elapsed += 1.0/30
+        }
+    }
+}
+print("Youngil core OK",samples)
+
+let hard = YoungilMotion()
+for (i,id) in ["sleeping","listening","waking","processing","on_it","facepalm","reading","talking"].enumerated() {
+    var p = YoungilPose()
+    for n in 0...30 {
+        p = hard.step(id,frames:moods[id]!,now:Double(i)+Double(n)/30)
+        precondition(p.ry.isFinite && p.ly.isFinite)
+    }
+    switch id {
+    case "on_it": precondition(abs(p.rx-164) < 2 && abs(p.ry-61) < 2 && p.keyboard < 0.01)
+    case "sleeping": precondition(p.left < 0.05 && p.y > 15)
+    case "listening": precondition(p.y < 3 && abs(p.lx-58) < 2)
+    case "facepalm": precondition(abs(p.ry-86) < 2)
+    case "waking": precondition(p.ry < 110)
+    case "reading": precondition(p.gazeY > 3)
+    default: break
+    }
+}
+print("Youngil 12 OK")
+
+// Fresh, upgrade, persisted selection, legacy data and retained 3D. No standard defaults.
+let suite = "local.aiface.test."+UUID().uuidString
+let defaults = UserDefaults(suiteName:suite)!
+let support = URL(fileURLWithPath:args[1]).deletingLastPathComponent().appendingPathComponent("AI Face")
+try FileManager.default.createDirectory(at:support,withIntermediateDirectories:true)
+defer { defaults.removePersistentDomain(forName:suite) }
+func resolve() -> String { YoungilPreference.resolve(defaults,support:support) }
+precondition(resolve() == "youngil")
+try Data().write(to:support.appendingPathComponent("settings.json"))
+precondition(resolve() == "youngil")
+defaults.removeObject(forKey:YoungilPreference.key)
+precondition(resolve() == "classic")
+try FileManager.default.removeItem(at:support.appendingPathComponent("settings.json"))
+precondition(resolve() == "classic")
+defaults.removeObject(forKey:YoungilPreference.key)
+defaults.set(true,forKey:"face3dOn")
+precondition(resolve() == "classic" && defaults.bool(forKey:"face3dOn"))
+defaults.removePersistentDomain(forName:suite)
+try FileManager.default.createDirectory(at:support.deletingLastPathComponent().appendingPathComponent("ESP32Face"),
+                                        withIntermediateDirectories:true)
+precondition(resolve() == "classic")
+print("Youngil migration OK")
+
+// At a retarget instant no joint can teleport, even on a second interruption.
+func checkJoints(_ a: YoungilPose, _ b: YoungilPose, instant: Bool) {
+    for (_,keys) in YoungilPose.channels {
+        for k in keys {
+            let d = abs(a[keyPath:k]-b[keyPath:k])
+            precondition(d.isFinite && d < (instant ? 0.00001 : 42))
+        }
+    }
+    precondition((0...14.001).contains(b.jump))
+    precondition(abs(b.jump-a.jump) < (instant ? 0.00001 : 5))
+}
+var pairs = 0
+let ids = moods.keys.sorted()
+precondition(ids.count == 78)
+for a in ids {
+    for b in ids {
+        let m = YoungilMotion()
+        _ = m.step(a,frames:moods[a]!,now:0)
+        var before = m.step(a,frames:moods[a]!,now:0.44)
+        let changed = m.step(b,frames:moods[b]!,now:0.44)
+        checkJoints(before,changed,instant:true)
+        for i in 1...20 {
+            let time = 0.44+Double(i)/30
+            let current = m.step(b,frames:moods[b]!,now:time)
+            checkJoints(before,current,instant:false)
+            if i == 5 && a == "happy" { precondition(current.jump > 0) }
+            before = current
+        }
+        if a == b {
+            if b == "happy" { precondition(before.jump == 0) }
+        } else { pairs += 1 }
+        let interrupted = m.step("calm",frames:moods["calm"]!,now:0.44+20.0/30)
+        checkJoints(before,interrupted,instant:true)
+    }
+}
+precondition(pairs == 6006)
+print("Youngil pairs", pairs, "repeated", ids.count)
+
+func inspect(_ image: CGImage, _ id: String) {
+    precondition(image.width == 240 && image.height == 240)
+    let bytes = image.dataProvider!.data!
+    let data = CFDataGetBytePtr(bytes)!
+    var lit = 0, outside = 0
+    for y in 0..<240 {
+        for x in 0..<240 {
+            let i = y*image.bytesPerRow+x*4
+            if max(data[i],data[i+1],data[i+2]) < 56 { continue }
+            lit += 1
+            if (x-120)*(x-120)+(y-120)*(y-120) >= 120*120 { outside += 1 }
+        }
+    }
+    precondition(lit > 9000 && outside == 0,"\(id) lit=\(lit) outside=\(outside)")
+}
+let live = YoungilMotion()
+var clock = 0.0
+for id in ids {
+    for n in 0..<92 {
+        let action = n < 72 ? id : "calm"
+        let p = live.step(action,frames:moods[action]!,now:clock)
+        if [4,13,31,66,76,91].contains(n) {
+            autoreleasepool {
+                let image = rig.frame(p,cap:blue,now:clock)!
+                inspect(image,id)
+            }
+        }
+        clock += 1.0/30
+    }
+}
+for i in 0..<108000 {
+    let id = ids[(i/39*17)%ids.count]
+    let p = live.step(id,frames:moods[id]!,now:clock)
+    precondition(p.x.isFinite && p.y.isFinite && abs(p.x) < 12 && abs(p.y) < 25)
+    clock += 1.0/30
+}
+print("Youngil 468 screen checks + 1 virtual hour OK")

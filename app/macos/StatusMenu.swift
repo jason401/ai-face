@@ -189,8 +189,12 @@ final class StatusController: NSObject, FacePanelActions {
     /// A still of the mood for the face picker: its most telling frame, like the preview sheet.
     private func icon(_ mood: [String: Any], side: CGFloat = 40) -> NSImage? {
         guard let id = mood["id"] as? String else { return nil }
-        let key = id + (view.mono ? "|mono" : "") + "|\(side)"
+        let key = id + (Youngil2D.enabled ? "|youngil" : "") + (view.mono ? "|mono" : "") + "|\(side)"
         if let cached = icons[key] { return cached }
+        if Youngil2D.enabled, let image = Youngil2D.preview(side:side,id:id,mood:mood) {
+            icons[key] = image
+            return image
+        }
         let frames = framesOf(mood)
         guard !frames.isEmpty else { return nil }
         func score(_ f: Frame) -> Int {
@@ -279,11 +283,13 @@ final class StatusController: NSObject, FacePanelActions {
         }
         lastChange = change
         name = (v["name"] as? String) ?? ""
+        if Youngil2D.enabled && kind == "face" && v["resting"] as? Bool == true { name = L("Youngil") }
         board = (v["board"] as? Bool) ?? false
         Face3D.view = view
         Face3D.appColorKey = appColorKey
         Face3D.emotion = pendingEmotion
         Face3D.keepUp(board: board, now: now)
+        Youngil2D.update(v, now:now)
         item.button?.toolTip = "AI Face · \(name) · \(ownerName(view.owner))"
     }
 
@@ -344,11 +350,12 @@ final class StatusController: NSObject, FacePanelActions {
         let m = panel.model
         let video = VideoStreamController.shared
         if !video.state.active {
-            m.face.image = renderFace(side: 56, inset: 1, view: menuBarView, pose: animator.pose, fire: fire, now: now,
+            let character = Youngil2D.enabled && view.kind == "face" ? Youngil2D.preview(side:56) : nil
+            m.face.image = character ?? renderFace(side: 56, inset: 1, view: menuBarView, pose: animator.pose, fire: fire, now: now,
                                       offset: bounce(now))
         }
         m.set(\.title, name.isEmpty ? "AI Face" : name)
-        m.set(\.detail, view.kind == "face" ? ownerName(view.owner) : (board ? L("Showing on the board") : L("Showing in the menu bar")))
+        m.set(\.detail, Youngil2D.error ?? (view.kind == "face" ? ownerName(view.owner) : (board ? L("Showing on the board") : L("Showing in the menu bar"))))
         let transcriber = Transcriber.shared
         let rec = transcriber.capturing && transcriber.since > 0 ? Date().timeIntervalSince1970 - transcriber.since : -1
         m.set(\.recText, rec >= 0 ? clockText(Int(rec)) : "")
@@ -507,6 +514,7 @@ final class StatusController: NSObject, FacePanelActions {
     // MARK: - Panel buttons
 
     func panelMode(_ mode: String) {
+        Youngil2D.stream.stop()
         Face3D.wanted = false   // another screen picked: the 3D face stays off
         VideoStreamController.shared.stopForModeChange { [weak self] done in
             API.shared.call("mode", ["mode": mode]) { ok, reply in

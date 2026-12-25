@@ -37,6 +37,7 @@ class Device:
         self.port = ''
         self.mode = ''
         self.emotion = ''
+        self.face_revision = 0
         self.owner = ''  # user / claude / gpt / other: who chose the current face
         self.app_color_key = None  # the connected app's Mac color preference
         self.owner_colors = 3   # owner ring colors the board knows (OWNERS reply), set in prepare()
@@ -78,6 +79,7 @@ class Device:
         self.port = ''
         self.mode = ''
         self.streaming = False
+        self.stream_supported = None
         self.stream_jpeg = None   # the next board may have other firmware
         self.owner_rgb = False
         self.ring_sent = None
@@ -291,7 +293,10 @@ class Device:
         lease = stream.lease_seconds(lease)
         if self.fd is None:
             raise ValueError(T('먼저 보드를 USB로 연결해 주세요.', 'Connect the board over USB first.'))
-        if self.streaming and app not in (self.stream_app, stream.USER_APP) and time.monotonic() < self.stream_until:
+        if app == stream.AVATAR_APP and not self.view()['avatar_allowed']:
+            raise stream.StreamBusy(self.stream_app if self.streaming else 'AI Face')
+        if (self.streaming and self.stream_app != stream.AVATAR_APP
+                and app not in (self.stream_app, stream.USER_APP) and time.monotonic() < self.stream_until):
             raise stream.StreamBusy(self.stream_app)
         try:
             on = False
@@ -314,6 +319,12 @@ class Device:
         if not self.streaming:
             self.stream_missed = False
         self.stream_supported = True
+        if app == stream.AVATAR_APP and self.stream_jpeg is False:
+            # Raw-only firmware still accepts explicit tile streams. Avoid
+            # continuously occupying the link with a full animated character.
+            self.exchange('STREAM:OFF', 'OK STREAM')
+            self.streaming = False
+            raise ValueError(T('영일이는 JPEG 스트리밍이 필요해요.', 'Youngil requires JPEG streaming.'))
         self.streaming, self.stream_last = True, None   # the first picture goes whole
         self.stream_app, self.stream_lease, self.stream_session = app, lease, stream.new_session()
         self.stream_sent = time.monotonic()
@@ -446,6 +457,7 @@ class Device:
         Only the owner stops a stream (or `force`, e.g. when its lease ran out)."""
         if not force and not self._stream_owner(session):
             return
+        avatar = self.stream_app == stream.AVATAR_APP
         was, self.streaming = self.streaming, False
         self.stream_last = None
         if self.fd is None or not was:
@@ -456,6 +468,22 @@ class Device:
             self.face_due = True
         self.stream_missed = False
         self.catch_up()
+        if avatar and self.screen == 'face':
+            self.resume_avatar_saver()
+
+    def resume_avatar_saver(self):
+        """STREAM:ON pauses firmware idle time. Restore a due saver without
+        turning it into a manually selected screen or changing expression history."""
+        if self.screen != 'face' or self.streaming or self.fd is None:
+            return
+        v = self.view()
+        if v['kind'] == 'fire':
+            self.exchange('FIRE', 'OK FIRE')
+        elif v['kind'] == 'clock':
+            self.sync_time()
+            self.exchange('CLOCK', 'OK CLOCK')
+        elif v['kind'] == 'face' and v['emotion'] == 'sleeping' and not v['resting'] and face_modes.load_settings()['light']['off_sleeping']:
+            self.exchange(f'PLAY:{face_modes.SLEEPING_SLOT}', 'OK PLAY')
 
     def stream_left(self):
         """The board left the stream screen by itself (a swipe, or 3 s without data)."""
@@ -681,6 +709,7 @@ class Device:
                 self.close()
         self.owner, self.app_color_key = owner, app_color_key
         self.emotion, self.screen, self.changed = preset['id'], 'face', time.time()
+        self.face_revision += 1
         if record:
             history.record(owner, preset['id'], app=app_color_key, app_name=app_name)
         self.mode = preset['name']
@@ -706,7 +735,9 @@ class Device:
         settings = face_modes.load_settings()
         saver, timer = settings['saver'], settings['timer']
         names = {m['id']: m['name'] for m in face_modes.emotions()}
+        revision = self.face_revision
         kind, emotion = self.screen, self.emotion or 'sleeping'
+        resting = not self.emotion
         photo, clock = -1, False
         if kind == 'photo':
             photo = self.current_photo
@@ -716,6 +747,7 @@ class Device:
                 changed = max(changed, timer['end'])   # the alarm woke the face, as on the board
             idle, after = now - changed, saver['after'] * 60
             if idle >= after:
+                resting = False
                 # Menu bar: the same saver as the board. Photos come from the Mac copies of
                 # the board's pictures; with none, the sleeping face stands in (as on the board).
                 stored = self.photo_ids()
@@ -737,7 +769,17 @@ class Device:
             photo_v = int(face_modes.photo_copy(photo).stat().st_mtime) if kind == 'photo' else 0
         except OSError:
             photo_v = 0
-        return dict(kind=kind, photo=photo if kind == 'photo' else -1, photo_v=photo_v, clock=clock, mono=settings['mono'],
+        # Leave the countdown and its eight-second alarm to the firmware.
+        timer_visible = timer and now < timer['end'] + 8.5
+        dark = kind == 'face' and not resting and emotion == 'sleeping' and settings['light']['off_sleeping']
+        # A timed photo stays on the Mac stream, so slides and their clock do
+        # not write PHOTO:SHOW (which persists the selected photo in flash).
+        supported = self.stream_supported is not False and self.stream_jpeg is not False
+        available = (supported and self.screen == 'face' and kind in ('face', 'photo')
+                     and not timer_visible and not dark and not self.flashing
+                     and (not self.streaming or self.stream_app == stream.AVATAR_APP))
+        return dict(avatar_allowed=available, avatar_supported=supported, resting=resting, revision=revision,
+                    kind=kind, photo=photo if kind == 'photo' else -1, photo_v=photo_v, clock=clock, mono=settings['mono'],
                     emotion=emotion if kind == 'face' else '',
                     name={'clock': T('시계', 'Clock'), 'fire': T('모닥불', 'Campfire'), 'photo': T('사진', 'Photo')}.get(kind)
                     or names.get(emotion, emotion),

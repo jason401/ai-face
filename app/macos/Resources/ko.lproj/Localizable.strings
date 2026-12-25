@@ -821,3 +821,6 @@
 "%@ moved %d email(s) to Trash" = "%1$@이(가) 메일 %2$d통을 휴지통으로 옮김";
 "Leftover draft copy moved to %@" = "남은 임시보관 사본을 %@(으)로 옮김";
 "%@ moved %d email(s) to %@" = "%1$@이(가) 메일 %2$d통을 %3$@(으)로 옮김";
+"2D character" = "2D 캐릭터";
+"Youngil" = "영일이";
+"Youngil artwork unavailable. Choose Classic in Appearance." = "영일이 그림을 불러오지 못했어. 모양에서 클래식을 선택해 줘.";

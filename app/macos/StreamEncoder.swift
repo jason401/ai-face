@@ -165,4 +165,23 @@ final class StreamEncoder {
         CGImageDestinationAddImage(dest, visibleImage, options as CFDictionary)
         return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
+
+    /// The board's pixel format: 240x240 RGB565, little-endian.
+    static func rgb565(_ image: CGImage) -> Data? {
+        let n = 240
+        var bgra = [UInt8](repeating: 0, count: n * n * 4)
+        guard let ctx = CGContext(data: &bgra, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var out = [UInt8](repeating: 0, count: n * n * 2)
+        for i in 0..<(n * n) {
+            let b = UInt16(bgra[i * 4]) >> 3, g = UInt16(bgra[i * 4 + 1]) >> 2, r = UInt16(bgra[i * 4 + 2]) >> 3
+            let v = (r << 11) | (g << 5) | b
+            out[i * 2] = UInt8(v & 255)
+            out[i * 2 + 1] = UInt8(v >> 8)
+        }
+        return Data(out)
+    }
 }

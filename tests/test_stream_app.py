@@ -202,6 +202,43 @@ class VideoSessionServerTests(unittest.TestCase):
         body = b'{}' if app is None else ('{"app": "%s", "lease": 5}' % app).encode()
         return self.request('/stream/start', body)
 
+    def test_youngil_raw_only_board_returns_to_native_and_still_accepts_tiles(self):
+        board = FakeBoard(self.master, jpeg=False)
+        self.assertEqual(self.start(stream.AVATAR_APP)[0], 400)
+        self.assertFalse(board.on)
+        self.assertFalse(self.device.view()['avatar_allowed'])
+        self.assertFalse(self.device.view()['avatar_supported'])
+        self.assertEqual(self.start()[0], 200)
+        self.assertTrue(board.on)
+
+    def test_youngil_old_firmware_is_probed_once_per_connection(self):
+        board = FakeBoard(self.master, old_firmware=True)
+        self.assertEqual(self.start(stream.AVATAR_APP)[0], 400)
+        self.assertFalse(self.device.view()['avatar_allowed'])
+        board.lines.clear()
+        self.assertEqual(self.start(stream.AVATAR_APP)[0], 409)
+        self.assertFalse(board.lines)
+        self.device.close()
+        self.assertIsNone(self.device.stream_supported)
+        self.assertIsNone(self.device.stream_jpeg)
+
+    def test_youngil_yields_to_video_and_receives_only_latest_mood(self):
+        board = FakeBoard(self.master)
+        status, first = self.start(stream.AVATAR_APP)
+        self.assertEqual(status, 200)
+        for mood in ('listening', 'processing'):
+            self.device.show_emotion(next(m for m in face_modes.emotions() if m['id'] == mood),
+                                     'gpt', record=False, app_color_key='codex')
+        status, reply = self.request('/stream/frame', jpeg(), first['session'], 'image/jpeg')
+        self.assertEqual(status, 200)
+        self.assertEqual(reply['avatar'], dict(revision=2, emotion='processing', owner='gpt', app_color_key='codex'))
+        status, video = self.start()
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('/stream/stop', session=first['session'])[0], 409)
+        self.assertEqual(self.start(stream.AVATAR_APP)[0], 409)
+        self.assertTrue(board.on)
+        self.assertEqual(self.device.stream_session, video['session'])
+
     def test_old_session_requests_never_touch_a_newer_stream(self):
         board = FakeBoard(self.master)
         status, first = self.start()

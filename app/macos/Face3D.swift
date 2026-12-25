@@ -175,30 +175,11 @@ final class Face3DSource: VideoFrameSource {
         guard motion.fast || moving || ticks % 2 == 0 || now - started < 1 else { return }
         MainActor.assumeIsolated {
             renderer.render(pose, motion: motion, view: view, now: now, mood: id) { [weak self] image in
-                guard let self, !self.stopped, !self.paused, let image, let rgb565 = Face3DSource.rgb565(image) else { return }
+                guard let self, !self.stopped, !self.paused, let image, let rgb565 = StreamEncoder.rgb565(image) else { return }
                 self.sequence &+= 1
                 self.onFrame?(VideoFrame(image: image, rgb565: rgb565, presentationTime: CMTime(seconds: now, preferredTimescale: 600),
                                          scaleMode: .fit, sequence: self.sequence))
             }
         }
-    }
-
-    /// The board's pixel format: 240x240 RGB565, little-endian.
-    static func rgb565(_ image: CGImage) -> Data? {
-        let n = 240
-        var bgra = [UInt8](repeating: 0, count: n * n * 4)
-        guard let ctx = CGContext(data: &bgra, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
-        var out = [UInt8](repeating: 0, count: n * n * 2)
-        for i in 0..<(n * n) {
-            let b = UInt16(bgra[i * 4]) >> 3, g = UInt16(bgra[i * 4 + 1]) >> 2, r = UInt16(bgra[i * 4 + 2]) >> 3
-            let v = (r << 11) | (g << 5) | b
-            out[i * 2] = UInt8(v & 255)
-            out[i * 2 + 1] = UInt8(v >> 8)
-        }
-        return Data(out)
     }
 }

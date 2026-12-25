@@ -153,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Youngil2D.stream.shutdown()
         VideoStreamController.shared.shutdown()   // the board back before the server goes
         MirrorController.shared.shutdown()
         if let task = server, task.isRunning {
@@ -224,6 +225,7 @@ if !NSRunningApplication.runningApplications(withBundleIdentifier: "local.aiface
     exit(1)
 }
 let app = NSApplication.shared
+Youngil2D.install()
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

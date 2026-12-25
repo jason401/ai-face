@@ -111,6 +111,8 @@ final class VideoStreamController {
     /// Sources for links that are neither files nor YouTube; set once at launch.
     static var customSource: ((URL) -> VideoFrameSource?)?
 
+    private let appName: String
+    var onFrameReply: (([String:Any]) -> Void)?
     var onStateChange: ((VideoStreamState) -> Void)?
     private(set) var state: VideoStreamState = .idle
     var isYouTube: Bool { state.url.map { !$0.isFileURL && $0 != VideoStreamController.face3dURL } ?? false }
@@ -178,7 +180,9 @@ final class VideoStreamController {
              return VideoStreamController.customSource?(url) ?? YouTubeVideoPlayer()
          },
          keepaliveAfter: TimeInterval = 1.5, tick: TimeInterval = 0.5,
+         appName: String = VideoStreamController.app,
          logStats: Bool = ProcessInfo.processInfo.environment["AIFACE_VIDEO_STATS"] == "1") {
+        self.appName = appName
         self.transport = transport
         self.makeSource = makeSource
         self.keepaliveAfter = keepaliveAfter
@@ -225,7 +229,7 @@ final class VideoStreamController {
             self.whenControlIdle { [weak self] in
                 guard let self, self.generation == gen else { return }
                 self.controlInFlight += 1
-                self.transport.start(app: VideoStreamController.app, lease: VideoStreamController.lease) { [weak self] ok, reply in
+                self.transport.start(app: self.appName, lease: VideoStreamController.lease) { [weak self] ok, reply in
                     self?.started(gen, url: url, ok: ok, reply: reply)
                 }
             }
@@ -459,6 +463,7 @@ final class VideoStreamController {
         if let app = reply["busy_by"] as? String {
             finish(.takenOver(app), message: reply["message"] as? String)
         } else if ok && streaming != false {
+            onFrameReply?(reply)
             let lost = (reply["lost"] as? Bool) == true
             if !lost && (reply["bytes"] as? Int ?? 0) > 0 {
                 previewImage = held?.image

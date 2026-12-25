@@ -18,6 +18,12 @@ The installed app is `/Applications/AI Face.app`. Python runtime files and firmw
 
 The interface follows the Mac's preferred language: Korean on Korean systems and English otherwise. Use **System Settings → General → Language & Region → Applications** to override it for AI Face. Tool descriptions use concise English; localized UI messages and mood names remain available in both languages.
 
+## Youngil (Beta)
+
+On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The small menu bar glyph stays compact. Upgrades keep Classic and the existing 3D switch. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch. The cube button still controls 3D.
+
+The cap uses the connected app's ring color and defaults to blue for manual choices. All 78 expression IDs work as before. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
+
 ## Menu bar panel
 
 Everything is in one panel under the menu bar face.

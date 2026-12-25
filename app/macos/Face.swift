@@ -95,13 +95,13 @@ final class FaceAnimator {
     private(set) var pose = poseOf(SLEEPING_FRAME)
     private var started = Date.timeIntervalSinceReferenceDate
 
-    func show(_ id: String, frames list: [Frame]) {
+    func show(_ id: String, frames list: [Frame], now: Double = Date.timeIntervalSinceReferenceDate) {
         guard id != emotion, !list.isEmpty else { return }
         emotion = id
         frames = list
         index = 0
         from = pose
-        started = Date.timeIntervalSinceReferenceDate
+        started = now
     }
 
     func step(_ now: Double) {

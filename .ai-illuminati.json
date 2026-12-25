@@ -1,6 +1,10 @@
 {
   "version": 1,
   "commands": {
+    "test-character": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=tests", "python3", "-m", "unittest", "test_youngil", "test_view", "test_stream", "test_stream_app.VideoSessionServerTests", "test_stream_app.VideoStreamChecks.test_swift_video_stream_controller"]},
+    "test-youngil": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_youngil.py", "-v"]},
+    "youngil-preview": {"executable": "/bin/zsh", "args": ["-ec", "out=$(mktemp -d /tmp/youngil.XXXXXX); echo $out; AIFACE_YOUNGIL_OUT=$out python3 -B -m unittest discover -s tests -p test_youngil.py"]},
+    "youngil-live": {"executable": "/usr/bin/python3", "args": ["-B", "tools/tests/youngil_live.py"]},
     "test": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "python3", "-m", "unittest", "discover", "-s", "tests"]},
     "youtube-smoke": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "AIFACE_YOUTUBE_SMOKE=https://www.youtube.com/watch?v=jNQXAC9IVRw https://www.youtube.com/watch?v=dQw4w9WgXcQ", "python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_stream_app.py", "-k", "test_swift_video_stream_controller"]},
     "test-connections": {"executable": "/usr/bin/env", "args": ["PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=tests", "python3", "-m", "unittest", "test_connections", "test_integrations", "test_mcp", "test_transcripts"]},

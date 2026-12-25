@@ -28,6 +28,7 @@ PING_EVERY = 1.0           # seconds without a change before the Mac says it is 
 REPLY_TIMEOUT = 1.5
 API = 2                    # version of the streaming API in docs/STREAMING_API.md (2: JPEG frames)
 JPEG_MAX = 32768           # largest JPEG picture the board takes (STREAM:J)
+AVATAR_APP = 'AI Face Youngil'  # low priority: any explicit stream may take its place
 USER_APP = 'AI Face'       # AI Face's own streaming window: the user, who may always take over
 LEASE = 5.0                # default seconds a stream lives after its app's last request
 MAX_LEASE = 600.0          # e.g. one picture shown for a few minutes

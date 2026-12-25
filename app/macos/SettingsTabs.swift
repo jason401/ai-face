@@ -225,6 +225,7 @@ struct UpdateProgressBar: View {
 
 struct AppearanceTab: View {
     @ObservedObject var store: SettingsStore
+    @AppStorage(YoungilPreference.key) private var character = YoungilPreference.classic
 
     func bind<T>(_ path: ReferenceWritableKeyPath<SettingsStore, T>) -> Binding<T> {
         return Binding(get: { store[keyPath: path] }, set: { store[keyPath: path] = $0; store.saveSaver() })
@@ -233,6 +234,16 @@ struct AppearanceTab: View {
     var body: some View {
         SettingsPage {
             SettingsCard(title: L("Face")) {
+                SettingsRow(title: L("2D character")) {
+                    SettingsMenu(options: [(L("Youngil"), YoungilPreference.youngil), (L("Classic"), YoungilPreference.classic)],
+                                 selection: Binding(get: { character }, set: { value in
+                                     guard !API.preview else { return }
+                                     character = value
+                                     Youngil2D.choice = value
+                                     if !Youngil2D.enabled { Youngil2D.stream.stop() }
+                                 }))
+                }
+                Divider()
                 SettingsRow(title: L("Colors")) {
                     Toggle(L("Monochrome"), isOn: Binding(get: { store.mono }, set: { store.setMono($0) }))
                         .toggleStyle(.checkbox)
