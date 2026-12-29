@@ -143,6 +143,7 @@ final class FacePanel: NSObject {
     weak var actions: FacePanelActions?
     var openSettings: (() -> Void)?
     var willShow: (() -> Void)?                 // fill the model before the size is measured
+    var onVisibilityChange: ((Bool) -> Void)?   // start/stop 30 fps popover avatar refresh while open
     var statusWindow: (() -> NSWindow?)?        // clicks on the face itself are the face's own
     var highlight: ((Bool) -> Void)?
     private var panel: ShelfPanel?
@@ -279,6 +280,7 @@ final class FacePanel: NSObject {
             watchClicks()
         }
         if why == .pinned || wasVisible { highlight?(why == .pinned) }
+        if !wasVisible { onVisibilityChange?(true) }
     }
 
     /// A click inside a peek (or the drag panel) pins it; the click itself still reaches its button.
@@ -292,6 +294,7 @@ final class FacePanel: NSObject {
 
     func hide() {
         stopWatching()
+        onVisibilityChange?(false)
         if reason == .pinned { highlight?(false) }
         if face.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation) { hoverArmed = false }
         reason = nil

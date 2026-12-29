@@ -32,6 +32,7 @@ final class StatusController: NSObject, FacePanelActions {
         panel.actions = self
         panel.openSettings = { [weak self] in self?.openSettings?() }
         panel.willShow = { [weak self] in self?.syncPanel(Date.timeIntervalSinceReferenceDate) }
+        panel.onVisibilityChange = { [weak self] open in self?.setPanelFaceRate(open) }
         panel.statusWindow = { [weak self] in self?.item.button?.window }
         if let button = item.button { panel.watch(button) }
         panel.highlight = { [weak self] on in   // after the button's own click tracking
@@ -54,6 +55,7 @@ final class StatusController: NSObject, FacePanelActions {
     private var updateProgress: UpdateProgress?
     private var polling = false
     private var drawTimer: Timer?
+    private var panelFaceTimer: Timer?
     private var pollTimer: Timer?
     // The photo shown by a photo saver (or picked by hand): board photo id + file version.
     private var photoKey = ""
@@ -353,14 +355,46 @@ final class StatusController: NSObject, FacePanelActions {
         if panel.visible { syncPanel(now) }
     }
 
+    /// Run the popover's 56x56 Youngil preview at 30 fps only while the panel is open and Youngil is active.
+    private func setPanelFaceRate(_ open: Bool) {
+        if open && Youngil2D.enabled {
+            guard panelFaceTimer == nil else { return }
+            let timer = Timer(timeInterval: 1.0 / 30, target: self, selector: #selector(tickPanelFace), userInfo: nil, repeats: true)
+            timer.tolerance = 0.005
+            RunLoop.main.add(timer, forMode: .common)
+            panelFaceTimer = timer
+            tickPanelFace()
+        } else {
+            panelFaceTimer?.invalidate()
+            panelFaceTimer = nil
+        }
+    }
+
+    @objc private func tickPanelFace() {
+        guard panel.visible, Youngil2D.enabled, view.kind == "face" else { setPanelFaceRate(false); return }
+        guard !VideoStreamController.shared.state.active else { return }
+        if let character = Youngil2D.preview(side: 56) {
+            panel.model.face.image = character
+        }
+    }
+
     /// The panel's model: set only what changed, so SwiftUI redraws little (the face is drawn directly).
     private func syncPanel(_ now: Double) {
         let m = panel.model
         let video = VideoStreamController.shared
+        let youngilLive = Youngil2D.enabled && view.kind == "face"
+        if youngilLive && panel.visible && panelFaceTimer == nil { setPanelFaceRate(true) }
+        else if !Youngil2D.enabled && panelFaceTimer != nil { setPanelFaceRate(false) }
         if !video.state.active {
-            let character = Youngil2D.enabled && view.kind == "face" ? Youngil2D.preview(side:56) : nil
-            m.face.image = character ?? renderFace(side: 56, inset: 1, view: menuBarView, pose: animator.pose, fire: fire, now: now,
-                                      offset: bounce(now))
+            if youngilLive && panelFaceTimer != nil {
+                if m.face.image == nil, let character = Youngil2D.preview(side: 56) {
+                    m.face.image = character
+                }
+            } else {
+                let character = youngilLive ? Youngil2D.preview(side: 56) : nil
+                m.face.image = character ?? renderFace(side: 56, inset: 1, view: menuBarView, pose: animator.pose, fire: fire, now: now,
+                                          offset: bounce(now))
+            }
         }
         m.set(\.title, name.isEmpty ? "AI Face" : name)
         m.set(\.detail, Youngil2D.error ?? (view.kind == "face" ? ownerName(view.owner) : (board ? L("Showing on the board") : L("Showing in the menu bar"))))

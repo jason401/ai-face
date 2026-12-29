@@ -16,12 +16,17 @@ struct YoungilPose {
     mutating func pair(_ span: Double, _ height: Double) {
         hands(120-span,height,120+span,height)
     }
-    // A sharper response for eyes than for the torso. Tail settles last.
+    // Overlapping action by mass: torso settles slowest, then head, hands, feet, face, eyelids. Tail trails last.
     typealias Channel = WritableKeyPath<Self, Double>
     static let channels: [(Double,[Channel])] = [
-        (19,[\.x,\.y,\.tilt,\.nod,\.turn,\.lean,\.leftFoot,\.rightFoot,\.stride,\.kick]),
-        (24,[\.lx,\.ly,\.rx,\.ry,\.behind]), (18,[\.ear,\.keyboard]), (11,[\.tail]),
-        (36,[\.gazeX,\.gazeY,\.smile,\.open,\.brow,\.lift,\.width,\.slant]), (60,[\.left,\.right])
+        (14,[\.x,\.y,\.lean,\.stride,\.squash]),
+        (20,[\.tilt,\.nod,\.turn]),
+        (26,[\.lx,\.ly,\.rx,\.ry,\.behind]),
+        (32,[\.leftFoot,\.rightFoot,\.kick]),
+        (18,[\.ear,\.keyboard]),
+        (11,[\.tail]),
+        (36,[\.gazeX,\.gazeY,\.smile,\.open,\.brow,\.lift,\.width,\.slant]),
+        (60,[\.left,\.right])
     ]
 }
 
@@ -127,15 +132,18 @@ final class YoungilMotion {
         target.eyes = f.eyes; target.fx = f.fx
         // Group posture, then the mood's own pose (which may override it).
         let breath = sin(breathPhase)
-        target.y = 1.3*breath+posture.sink
+        target.y = 1.4*breath+posture.sink
+        target.squash = -0.025*breath
         target.tilt = posture.tilt; target.nod = posture.nod
         target.tail = posture.tail + posture.wag*(0.11*sin(tailPhase)+0.05*youngilNoise(clock*0.7, seed &+ 5))
         target.ear = breath*1.2+posture.ear
-        target.lean = posture.sway*0.022*youngilNoise(clock*0.21, seed &+ 6)
-        target.x = posture.sway*1.2*youngilNoise(clock*0.17, seed &+ 7)
+        target.lean = posture.sway*0.052*youngilNoise(clock*0.21, seed &+ 6)
+        target.x = posture.sway*2.4*youngilNoise(clock*0.17, seed &+ 7)
         let flight = now - (launch ?? (now+5))
         if flight > 0.64 { launch = nil }
         target.act(id, t, flight: flight, keyboard: pose.keyboard, wave: swing*sin(wavePhase), quick: swing*sin(quickPhase))
+        // Whole-body anticipation crouch, mid-air stretch, and landing squash for the happy jump.
+        target.squash += pulse(flight+0.20,0.20)*0.14 - pulse(flight,0.42)*0.10 + pulse(flight-0.42,0.21)*0.13
         if id != "processing" && now-releaseAt < 0.10 && releaseAt >= 0 {
             target.keyboard = pose.keyboard
             target.hands(94,157,146,157)
@@ -155,6 +163,10 @@ final class YoungilMotion {
                 move.apply(&target, age, side: moveSide)
             }
         }
+        // Weight shift toward the standing foot when one leg lifts (stomp, tap, kick, eager).
+        let footDiff = target.leftFoot - target.rightFoot
+        target.x += footDiff * 0.16
+        target.lean += footDiff * 0.0028
         // Saccades: random targets, a third of them back to centre; the head follows late.
         if clock >= nextLook {
             look = rng.next() < 0.35 ? (0,0) : (rng.range(-5.5,5.5), rng.range(-2.5,2.5))
@@ -165,12 +177,13 @@ final class YoungilMotion {
         let follow = 1-exp(-dt/0.14)
         head.x += (aim.x-head.x)*follow; head.y += (aim.y-head.y)*follow
         target.gazeX += aim.x; target.gazeY += aim.y
-        target.turn += 0.45*head.x; target.nod += 0.3*head.y; target.tilt += 0.005*head.x
+        target.turn += 0.48*head.x; target.nod += 0.3*head.y; target.tilt += 0.005*head.x
         // Ears and tail lag behind the body.
         let rise = -velocity.y + (dt > 0 ? (pose.jump-lastJump)/dt : 0)
         target.ear += max(-4, min(4, 0.012*rise))
         target.tail += max(-0.12, min(0.12, 0.0015*rise))
         target.y = max(-20, min(22, target.y)); target.x = max(-10, min(10, target.x))
+        target.squash = max(-0.16, min(0.18, target.squash))
         // Keyframes, moves and saccades add up: keep the pupil inside the eye white.
         target.gazeX = max(-9, min(9, target.gazeX)); target.gazeY = max(-8, min(8, target.gazeY))
         // Random blinks with the odd double blink.
@@ -196,7 +209,10 @@ final class YoungilMotion {
         if switchAge < 0.12 { lid = min(lid,abs(switchAge-0.06)/0.06) }
         target.left *= lid; target.right *= lid
         // Analytic critically damped spring. Never reset the velocity on an interruption.
-        for (rate,keys) in YoungilPose.channels {
+        // Moves already carry their own ease/overshoot curve, so brighten action channels slightly to avoid double-damping.
+        let moveBoost = playing != nil ? 1.25 : 1.0
+        for (baseRate,keys) in YoungilPose.channels {
+            let rate = (baseRate >= 20 && baseRate <= 32) ? baseRate * moveBoost : baseRate
             let decay = exp(-rate*dt)
             for k in keys {
                 let delta = pose[keyPath:k] - target[keyPath:k]
@@ -209,9 +225,9 @@ final class YoungilMotion {
         pose.fx = target.fx
         lastJump = pose.jump
         pose.jump = flight >= 0 && flight <= 0.42 ? 14*4*(flight/0.42)*(1-flight/0.42) : 0
-        pose.squash = pulse(flight+0.20,0.20)*6 + pulse(flight-0.42,0.21)*5
         fast = t < 1.3 || launch != nil || playing != nil || switchAge < 0.22 || clock-blink < 0.23 ||
             abs(target.ly-pose.ly) > 1.2 || abs(target.ry-pose.ry) > 1.2 ||
+            abs(target.squash-pose.squash) > 0.015 ||
             abs(target.gazeX-pose.gazeX) > 0.7 || abs(target.left-pose.left) > 0.08 ||
             abs(target.right-pose.right) > 0.08 || lastFX != pose.fx ||
             ["talking","processing","reading","nervous","cold","furious","terrified"].contains(id)

@@ -26,13 +26,13 @@ func youngilNoise(_ t: Double, _ seed: UInt64) -> Double {
     return hash(i)*(1-u) + hash(i+1)*u
 }
 
-/// Anticipation (a small dip), action with a slight overshoot, hold, settle. About -dip...1.1.
+/// Anticipation (a small dip), action with a crisp overshoot, hold, settle. About -dip...1.15.
 func youngilBeat(_ t: Double, _ a: Double, _ b: Double, _ h: Double, _ r: Double, dip: Double = 0.2) -> Double {
     func ease(_ u: Double) -> Double { u*u*(3-2*u) }
     if t <= 0 { return 0 }
     if t < a { return -dip*ease(t/a) }
     if t < a+b {
-        let u = (t-a)/b-1, back = 1+2.7*u*u*u+1.7*u*u
+        let u = (t-a)/b-1, back = 1+3.15*u*u*u+2.15*u*u
         return -dip+(1+dip)*back
     }
     if t < a+b+h { return 1 }
@@ -84,83 +84,99 @@ enum YoungilMove: String, CaseIterable {
 
     /// Blends into the mood target. `side` picks the hand or direction.
     func apply(_ p: inout YoungilPose, _ t: Double, side s: Double) {
-        func reach(_ x: Double, _ y: Double, _ v: Double, hand: Double) {
-            if hand < 0 { p.lx += (x-p.lx)*v; p.ly += (y-p.ly)*v }
-            else { p.rx += (x-p.rx)*v; p.ry += (y-p.ry)*v }
+        /// Arc interpolation: sweeps outward around the torso/cheeks instead of cutting linearly through them.
+        func reach(_ x: Double, _ y: Double, _ v: Double, hand: Double, arc: Double = 0.28) {
+            let sx = hand < 0 ? p.lx : p.rx, sy = hand < 0 ? p.ly : p.ry
+            let dx = x - sx, dy = y - sy
+            let dist = hypot(dx, dy)
+            let u = max(0, min(1, v))
+            let bow = sin(Double.pi * u) * min(24, dist * arc)
+            let nx = sx + dx * v + hand * bow
+            let ny = sy + dy * v + 0.14 * bow
+            if hand < 0 { p.lx = nx; p.ly = ny } else { p.rx = nx; p.ry = ny }
         }
         let fade = min(1, t/0.15, max(0, length-t)/0.25)
         switch self {
         case .hop:
             let v = youngilBeat(t,0.16,0.14,0.05,0.4,dip:0.4)
+            let air = max(0, v)
             p.y -= 10*v
-            p.leftFoot += 6*max(0,v); p.rightFoot += 6*max(0,v)
-            reach(p.lx-6, p.ly-14, max(0,v), hand:-1); reach(p.rx+6, p.ry-14, max(0,v), hand:1)
-            p.tail -= 0.2*v
+            // Feet lift with the body so the legs tuck rather than stretching mid-air.
+            p.leftFoot += 10*air; p.rightFoot += 10*air
+            p.squash += max(0, -v)*0.32 - air*0.10 + pulse(t-0.44,0.24)*0.12
+            reach(p.lx-8, p.ly-16, air, hand:-1, arc:0.18); reach(p.rx+8, p.ry-16, air, hand:1, arc:0.18)
+            p.tail -= 0.22*v
         case .wave:
             let v = youngilBeat(t,0.12,0.22,1.05,0.36)
-            reach(120+s*68, 102+6*max(0,-v), v, hand:s)
+            reach(120+s*64, 104+6*max(0,-v), v, hand:s, arc:0.30)
             let swing = sin(13*(t-0.34))*max(0,min(1,v))
             if s < 0 { p.lx += 8*swing } else { p.rx += 8*swing }
-            p.smile += 4*v; p.lift += 3*v; p.gazeX += s*3*v; p.tilt -= s*0.05*v
+            p.smile += 4*v; p.lift += 3*v; p.gazeX += s*3*v; p.tilt -= s*0.05*v; p.lean -= s*0.03*v
         case .nod:
             p.nod += 7*pulse(t-0.08,0.42)+5*pulse(t-0.52,0.4)
+            p.squash += 0.035*(pulse(t-0.08,0.42)+pulse(t-0.52,0.4))
         case .shake:
             p.turn += 6*sin(4*Double.pi*t/0.6)*fade; p.brow += 3*fade
         case .shrug:
             let v = youngilBeat(t,0.1,0.2,0.45,0.5)
-            reach(120-56, 133, v, hand:-1); reach(120+56, 133, v, hand:1)
-            p.y -= 3*v; p.lift += 6*v; p.tilt += s*0.07*v; p.smile -= 4*v
+            reach(120-54, 134, v, hand:-1, arc:0.24); reach(120+54, 134, v, hand:1, arc:0.24)
+            p.y -= 3*v; p.squash -= 0.05*max(0,v); p.lift += 6*v; p.tilt += s*0.07*v; p.smile -= 4*v
         case .stretch:
             let v = youngilBeat(t,0.3,0.5,0.7,0.8)
-            reach(70, 64, v, hand:-1); reach(170, 64, v, hand:1)
-            p.y -= 5*v; p.nod -= 4*v; p.open += 12*max(0,v)
+            reach(52, 94, v, hand:-1, arc:0.34); reach(188, 94, v, hand:1, arc:0.34)
+            p.y -= 4*v; p.squash -= 0.08*max(0,v); p.nod -= 3.5*v; p.open += 12*max(0,v)
             p.left *= 1-0.9*max(0,v); p.right *= 1-0.9*max(0,v)
             p.leftFoot += 3*max(0,v); p.rightFoot += 3*max(0,v)
         case .look:
             // The eyes go first; the head follows a beat later through its slower spring.
             let a = youngilBeat(t,0,0.12,0.75,0.2), b = youngilBeat(t-1.2,0,0.12,0.75,0.25)
-            p.gazeX += 7*s*(a-b); p.turn += 3.5*s*(a-b); p.tilt += 0.04*s*(a-b)
+            p.gazeX += 7*s*(a-b); p.turn += 4.2*s*(a-b); p.tilt += 0.04*s*(a-b)
         case .scratch:
             let v = youngilBeat(t,0.15,0.25,1.05,0.45)
-            reach(120+s*46, 62, v, hand:s)
+            reach(120+s*58, 88, v, hand:s, arc:0.34)
             let rub = 4*sin(24*t)*max(0,min(1,v))
             if s < 0 { p.ly += rub } else { p.ry += rub }
             p.tilt += s*0.08*v; p.left *= 1-0.25*max(0,v); p.right *= 1-0.25*max(0,v); p.smile -= 3*v
         case .wag:
-            p.tail += 0.34*sin(14*t)*fade; p.tilt += 0.02*sin(7*t)*fade
+            p.tail += 0.36*sin(14*t)*fade; p.tilt += 0.025*sin(7*t)*fade; p.lean += 0.02*sin(7*t)*fade
         case .yawn:
             // The eyes widen and the head dips first, then the mouth opens wide.
             let v = youngilBeat(t,0.3,0.4,0.85,0.75), up = max(0,v)
             p.open += 26*up; p.width += 8*up; p.left *= 1-0.95*v; p.right *= 1-0.95*v
-            p.nod -= 5*v; p.ear += 3*v
-            reach(120+s*16, 118, up, hand:s)
+            p.nod -= 5*v; p.ear += 3*v; p.squash -= 0.04*up
+            reach(120+s*16, 118, up, hand:s, arc:0.32)
         case .stomp:
             // Lift slowly, slam down fast; the body takes the hit on landing.
             let u = min(1, t/0.32), v = t < 0.32 ? u*u*(3-2*u) : max(0, 1-(t-0.32)/0.08)
             if s < 0 { p.leftFoot += 13*v } else { p.rightFoot += 13*v }
-            p.y += 2.5*pulse(t-0.4,0.22); p.brow -= 5*fade
+            let hit = pulse(t-0.4,0.24)
+            p.y += 2.5*hit; p.squash += 0.12*hit - 0.03*v; p.brow -= 5*fade
         case .clap:
             let v = youngilBeat(t,0.1,0.18,0.9,0.32)
             let open = 6+12*abs(sin(Double.pi*3.3*max(0,t-0.28)))
-            reach(120-open, 140, v, hand:-1); reach(120+open, 140, v, hand:1)
-            p.smile += 5*v; p.nod += 2*v
+            reach(120-open, 144, v, hand:-1, arc:0.20); reach(120+open, 144, v, hand:1, arc:0.20)
+            p.smile += 5*v; p.nod += 2*v; p.squash += 0.03*max(0,v)
         case .cheer:
             let v = youngilBeat(t,0.16,0.16,0.4,0.43,dip:0.35)
-            reach(120+s*40, 72, v, hand:s)
-            p.y -= 2*v; p.nod -= 3*v; p.smile += 5*v
+            reach(120+s*62, 94, v, hand:s, arc:0.32)
+            p.y -= 3*v; p.squash += max(0,-v)*0.24 - max(0,v)*0.08
+            p.nod -= 3*v; p.smile += 5*v; p.lean -= s*0.03*v
         case .bounce:
-            p.y -= 5*(pulse(t,0.36)+pulse(t-0.42,0.36))
+            let b1 = pulse(t,0.36), b2 = pulse(t-0.42,0.36)
+            let rise = b1 + b2
+            p.y -= 5*rise
+            p.squash += pulse(t-0.30,0.14)*0.09 + pulse(t-0.72,0.18)*0.09 - rise*0.07
         case .sigh:
             // Breathe in first (the dip lifts), then sag.
             let v = youngilBeat(t,0.5,0.45,0.6,0.85,dip:0.6)
-            p.y += 3*v; p.nod += 3*v; p.ear += 3*v
+            p.y += 3*v; p.squash += 0.08*v; p.nod += 3*v; p.ear += 3*v
             p.ly += 6*max(0,v); p.ry += 6*max(0,v)
             p.left *= 1-0.4*max(0,v); p.right *= 1-0.4*max(0,v)
         case .shiver:
-            p.x += 2.2*sin(55*t)*fade; p.ear -= 2*fade
+            p.x += 2.2*sin(55*t)*fade; p.ear -= 2*fade; p.squash += 0.04*fade
         case .sway:
             let v = youngilBeat(t,0.25,0.6,1.5,0.85,dip:0.15)
-            p.lean += s*0.06*v; p.x += s*2.5*v; p.tilt -= s*0.03*v
+            p.lean += s*0.11*v; p.x += s*4.8*v; p.tilt -= s*0.05*v
         case .tap:
             let lift = 5*max(0,sin(2*Double.pi*3*t))*fade
             if s < 0 { p.leftFoot += lift } else { p.rightFoot += lift }
@@ -168,7 +184,7 @@ enum YoungilMove: String, CaseIterable {
             p.ear += -6*pulse(t,0.24)+3*pulse(t-0.22,0.35)
         case .peek:
             let v = youngilBeat(t,0.12,0.3,1.1,0.55)
-            p.gazeY -= 6*v; p.nod -= 3*v; p.tilt += s*0.08*v
+            p.gazeY -= 6*v; p.nod -= 3*v; p.tilt += s*0.08*v; p.squash -= 0.03*max(0,v)
         }
     }
 }
