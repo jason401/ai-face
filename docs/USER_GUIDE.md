@@ -20,9 +20,11 @@ The interface follows the Mac's preferred language: Korean on Korean systems and
 
 ## Youngil (Beta)
 
-On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The menu bar shows just Youngil’s head, even when 3D is on. Before you choose an expression, Youngil smiles and blinks. Upgrades keep Classic and the existing 3D switch. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch. The cube button still controls 3D.
+On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The menu bar shows just Youngil’s head. Before you choose an expression, Youngil smiles and blinks. Upgrades keep Classic. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch.
 
-The LCD shows the full character. The cap and thin LCD ring use the connected app's color and default to blue for manual choices. The panel shows a live close-up of the head and upper body. The picker shows a still from each of the 78 animations. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
+Youngil starts in **Full body** view. Click the person icon under **Video** to switch the LCD and panel together. The highlighted portrait icon means **Upper-body close-up** is on. Click again to return to full body. AI Face remembers your choice in **Settings → Appearance → Framing**. The button is available when Youngil is the 2D character and 3D is off.
+
+Youngil’s cap shows the connected app’s color, or blue for a manual choice. The LCD has no outer color ring in this mode. The expression picker always shows close-ups of the 78 expressions. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
 
 ## Menu bar panel
 
@@ -41,7 +43,7 @@ Inside the panel:
 - **Keep awake** offers 1, 2 or 4 hours. Active sessions show remaining time and a small sun above the face. It appears only after keep awake is set up in Settings.
 - **Transcribe** (macOS 14.2+) writes down what this Mac plays and what the microphone hears, as text only. See [Transcribe](#transcribe-text-only).
 - **Video** plays a [local file](#local-video) or a [YouTube link](#youtube-video) on the board. YouTube playback requires Beta.
-- **3D face** (cube) keeps a [3D face](#3d-face) on the board that moves by itself between expressions.
+- **Framing** (bottom-right toggle under **Video**) switches Youngil between full body and upper-body close-up on the board and panel.
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
 - **Settings** and **Quit** share the bottom row. When an update is available, a card above them shows **New version** with its short hash and a blue **Update** button (the same card as Cats in Menubar; only the button takes the click). During installation the card shows the same four steps as Settings (Fetch, Test, Build, Install). After a failure the bar turns red and **Update failed** with **Retry** appears below it.
 
@@ -278,16 +280,14 @@ Click **Video**, paste a link to one public YouTube video or select **Paste Link
 
 #### 3D face
 
-The cube button in the menu bar panel (under **Video**) puts a 3D face on the board: a round white head with the current expression in relief, drawn on the Mac (macOS 15 or later) and streamed to the board at up to 30 fps. The panel's face shows the same picture.
-
-**Settings → Appearance → Face → 3D face** picks the character: the round face, or Youngil, a cartoon monkey with a peach face, big ears and a blue cap worn backwards. Both wear every expression; a change shows at once.
+Turn on **Settings → Appearance → Face → 3D face** to stream a 3D character from the Mac (macOS 15 or later) to the board at up to 30 fps. The panel shows the same picture. Use the menu next to the switch to choose a round white head or Youngil, a cartoon monkey with a peach face, big ears and a blue cap worn backwards.
 
 The list also has two anime characters in the VRM format: the **VRoid sample** (pixiv) and **Seed-san** (VirtualCast, Inc.). The first time you pick one, AI Face downloads it (about 11 MB) from its authors' repository on GitHub; the round face stands in until it arrives, and Settings shows the download beside the menu. Their faces come from the models' own expressions: smiles, frowns and raised brows become joy, anger, sorrow, ease and surprise, the mouth opens with the mood, and the blinks, glances and head moves are the same as the other characters'. Hearts, tears and other drawn marks on the face are not shown on them; the waving hand, light bulb and similar signs beside the face are. Seed-san © VirtualCast, Inc.; both under the [VRM Public License 1.0](https://vrm.dev/licenses/1.0/).
 
 - It stays on until you turn it off, also after AI Face restarts. Expressions that the AIs or you pick change smoothly into the new one, and the owner and timer rings appear as usual.
 - Between expressions it lives on by itself: it breathes, sways a little, blinks at random intervals, glances around, and now and then looks aside, tilts its head, nods, looks up, sighs or (when happy) hops. A new expression stops what it was doing and greets the change with a nod, or a shiver for upset moods. Sleepy faces droop and stay still.
 - A video or the Streaming test window takes its place for a while; the 3D face comes back when they end. When the board is unplugged it returns once the board is back.
-- The button again, ■ in the panel, **Campfire**, **Clock**, or a swipe on the board turns it off.
+- Turn it off in Appearance, click ■ in the panel, choose **Campfire** or **Clock**, or swipe on the board.
 - While the 3D face is on, the board does not start its own screen saver (it is streaming); the screen saver in the menu bar puts the 3D face to sleep instead.
 - While it is on, other apps that use the [Streaming API](STREAMING_API.md) get 409 (busy) until you turn it off.
 

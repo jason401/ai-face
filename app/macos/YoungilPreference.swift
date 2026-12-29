@@ -4,6 +4,7 @@ import Foundation
 /// settings, its discovery file, or the launch log. Never infer an upgrade from a missing key.
 enum YoungilPreference {
     static let key = "face2DCharacter"
+    static let closeUpKey = "youngilCloseUp"
     static let youngil = "youngil"
     static let classic = "classic"
 
@@ -19,5 +20,9 @@ enum YoungilPreference {
         let result = existing ? classic : youngil
         defaults.set(result, forKey:key)
         return result
+    }
+
+    static func resolveCloseUp(_ defaults: UserDefaults) -> Bool {
+        return defaults.bool(forKey: closeUpKey)
     }
 }

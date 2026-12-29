@@ -1,4 +1,4 @@
-// The 3D face on the board (the cube button in the panel header). While it is on, the board
+// The 3D face on the board (Settings → Appearance). While it is on, the board
 // shows the 3D head all the time: the mood the AIs or the user pick (/view, the same as the menu
 // bar) turns into the new expression smoothly, and between moods it lives on by itself
 // (Face3DLife.swift). It is played like a video (VideoStreamController.face3dURL), so it has the
@@ -7,7 +7,7 @@
 //
 // On stays on, across launches: a video or the Streaming test window takes its place for a
 // while and it comes back after them; it waits for an unplugged board. It goes off only when
-// the user turns it off: the button, Stop, the campfire or the clock, or a swipe on the board
+// the user turns it off: the switch, Stop, the campfire or the clock, or a swipe on the board
 // (another screen picked there).
 import Cocoa
 import CoreMedia
@@ -39,10 +39,14 @@ enum Face3D {
         }
     }
 
-    static func turnOn() {
+    static func turnOn(board: Bool) {
         wanted = true
+        ours = false    // A previous stop or swipe must not cancel this new request.
         swipeCheckAt = nil
-        start(Date.timeIntervalSinceReferenceDate)
+        retryAt = 0
+        Youngil2D.stream.stop()
+        // Wait for a connected board and let any current video finish.
+        keepUp(board: board, now: Date.timeIntervalSinceReferenceDate)
     }
 
     static func turnOff() {

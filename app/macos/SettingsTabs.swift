@@ -226,6 +226,8 @@ struct UpdateProgressBar: View {
 struct AppearanceTab: View {
     @ObservedObject var store: SettingsStore
     @AppStorage(YoungilPreference.key) private var character = YoungilPreference.classic
+    @AppStorage(YoungilPreference.closeUpKey) private var youngilCloseUp = false
+    @AppStorage(Face3D.wantedKey) private var face3DOn = false
 
     func bind<T>(_ path: ReferenceWritableKeyPath<SettingsStore, T>) -> Binding<T> {
         return Binding(get: { store[keyPath: path] }, set: { store[keyPath: path] = $0; store.saveSaver() })
@@ -242,6 +244,15 @@ struct AppearanceTab: View {
                                      Youngil2D.choice = value
                                      if !Youngil2D.enabled { Youngil2D.stream.stop() }
                                  }))
+                }
+                if character == YoungilPreference.youngil {
+                    Divider()
+                    SettingsRow(title: L("Framing")) {
+                        SettingsMenu(options: [(L("Full body"), false), (L("Upper-body close-up"), true)],
+                                     selection: Binding(get: { youngilCloseUp }, set: { Youngil2D.setCloseUp($0) }))
+                            .disabled(Face3D.supported && face3DOn)
+                            .help(L("Show Youngil full body or zoomed in on the head and upper body. You can also toggle this from the menu bar panel."))
+                    }
                 }
                 Divider()
                 SettingsRow(title: L("Colors")) {
@@ -267,10 +278,16 @@ struct AppearanceTab: View {
                 if Face3D.supported {
                     Divider()
                     SettingsRow(title: L("3D face")) {
+                        Toggle(L("Show the 3D face on the board"), isOn: Binding(get: { face3DOn }, set: { on in
+                            guard !API.preview else { return }
+                            if on { Face3D.turnOn(board: store.connected) } else { Face3D.turnOff() }
+                        }))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .help(face3DOn ? L("Stop the 3D face") : L("Show the 3D face on the board"))
                         SettingsMenu(options: [(L("Round face"), "round"), (L("Youngil (monkey)"), "youngil"),
                                                (L("VRoid sample (VRM)"), "vroid"), (L("Seed-san (VRM)"), "seed")],
                                      selection: $store.face3dLook)
-                            .help(L("The character of the 3D face on the board (the cube button in the panel). A VRM character is downloaded once (about 11 MB) from its authors' repository."))
+                            .help(L("Choose the 3D character for the board. A VRM character is downloaded once (about 11 MB) from its authors' repository."))
                         if let c = Face3DLook(rawValue: store.face3dLook)?.vrm {
                             Group {
                                 switch VRMStore.state(c) {

@@ -53,7 +53,7 @@ protocol FacePanelActions: AnyObject {
     func panelVideoStop()
     func panelVideoMuted(_ muted: Bool)
     func panelVideoFill(_ fill: Bool)
-    func panelFace3D()
+    func panelToggleYoungilCloseUp()
     func panelInstall()
     func panelQuit()
     func panelFaces() -> NSViewController?
@@ -101,6 +101,8 @@ final class PanelModel: ObservableObject {
     @Published var videoLine = ""           // "Playing", "Paused", "Finished"…
     @Published var videoActive = false      // starting, playing or paused: Stop works
     @Published var videoFace3D = false      // the 3D face (Face3D.swift), played as a video
+    @Published var youngilAvailable = false // Youngil 2D character is active (full-body / close-up toggle)
+    @Published var youngilCloseUp = false   // true: upper-body close-up, false: full body
     @Published var videoCanPlay = false     // ▶ resumes, starts a paused start, or plays the file again
     @Published var videoCanPause = false
     @Published var videoMuted = true
@@ -564,10 +566,15 @@ struct FacePanelView: View {
                     modeButton("clock", L("Show the clock"), on: !model.videoActive && model.kind == "clock") {
                         panel.actions?.panelMode("CLOCK")
                     }
-                    let face3DOn = model.videoActive && model.videoFace3D
-                    modeButton("cube", face3DOn ? L("Stop the 3D face") : L("Show the 3D face on the board"), on: face3DOn) {
-                        panel.actions?.panelFace3D()
+                    let closeUpOn = model.youngilAvailable && model.youngilCloseUp
+                    let closeUpTip = !model.youngilAvailable
+                        ? L("To change framing, choose Youngil in Appearance and turn off 3D face.")
+                        : (closeUpOn ? L("Switch to full body") : L("Switch to upper-body close-up"))
+                    modeButton(closeUpOn ? "person.crop.circle" : "figure.stand", closeUpTip, on: closeUpOn) {
+                        panel.actions?.panelToggleYoungilCloseUp()
                     }
+                    .disabled(!model.youngilAvailable)
+                    .opacity(model.youngilAvailable ? 1 : 0.4)
                 }
             }
             .fixedSize()

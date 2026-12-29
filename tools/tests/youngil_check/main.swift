@@ -18,7 +18,7 @@ if args.contains("--pipe") {
             let id = schedule.last(where:{ $0.0 <= t })!.1
             let p = demo.step(id,frames:moods[id]!,now:t)
             let cap: NSColor = t > 4.8 && t < 6.1 ? .systemCyan : blue
-            let image = rig.frame(p,cap:cap,now:t,ownerRing:true)!
+            let image = rig.frame(p,cap:cap,now:t)!
             let pixels = StreamEncoder.rgb565(image)!
             let payload = encoder.next(pixels,image:{ image })
             precondition(payload == nil || payload?.contentType == "image/jpeg")
@@ -38,7 +38,8 @@ for id in sequence {
         try autoreleasepool {
             let p = demo.step(id,frames:moods[id]!,now:elapsed)
             let cap: NSColor = id == "processing" && tick < 40 ? .systemCyan : blue
-            let image = rig.frame(p,cap:cap,now:elapsed,ownerRing:true)!
+            let image = rig.frame(p,cap:cap,now:elapsed)!
+            let closeUpImage = rig.frame(p,cap:cap,now:elapsed,closeUp:true)!
             if id == "happy" && tick == count-1 { precondition(p.jump > 12) }
             if id == "worried" && tick == 0 { precondition(p.jump > 12 && p.fx == FX_SWEAT) }
             if id == "worried" && tick == 25 { precondition(p.jump == 0 && p.keyboard < 0.01) }
@@ -46,8 +47,10 @@ for id in sequence {
             if args.count > 3 {
                 let out = URL(fileURLWithPath:args[3])
                 try StreamEncoder.jpeg(image,quality:0.8)!.write(to:out.appendingPathComponent("\(samples).jpg"))
-                if tick == min(18,count-1) {
-                    try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent(id+".png"))
+                if tick == min(18,count-1) || (id == "processing" && tick == 50) {
+                    let suffix = (id == "processing" && tick == 50) ? "-typing" : ""
+                    try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent(id+suffix+".png"))
+                    try NSBitmapImageRep(cgImage:closeUpImage).representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent(id+suffix+"-closeup.png"))
                 }
             }
             samples += 1
@@ -97,6 +100,9 @@ defaults.removePersistentDomain(forName:suite)
 try FileManager.default.createDirectory(at:support.deletingLastPathComponent().appendingPathComponent("ESP32Face"),
                                         withIntermediateDirectories:true)
 precondition(resolve() == "classic")
+precondition(!YoungilPreference.resolveCloseUp(defaults))
+defaults.set(true, forKey: YoungilPreference.closeUpKey)
+precondition(YoungilPreference.resolveCloseUp(defaults))
 print("Youngil migration OK")
 
 // At a retarget instant no joint can teleport, even on a second interruption.
@@ -157,36 +163,51 @@ let beats = ["happy": 13, "waking": 36, "processing": 20, "love": 20, "dazed": 4
 for id in ids {
     autoreleasepool {
         let frames = moods[id]!
-        let still = rig.pickerFrame(id, frames: frames, cap: blue)!
+        let still = rig.pickerFrame(id, frames: frames, cap: blue, closeUp: false)!
+        let closeStill = rig.pickerFrame(id, frames: frames, cap: blue, closeUp: true)!
         inspect(still, id)
+        inspect(closeStill, id + " closeUp")
         if let tick = beats[id] {
             let playback = YoungilMotion()
             for n in 0...tick { _ = playback.step(id, frames: frames, now: Double(n)/30) }
-            let reference = rig.frame(playback.pose, cap: blue, now: Double(tick)/30)!
+            let reference = rig.frame(playback.pose, cap: blue, now: Double(tick)/30, closeUp: false)!
+            let closeRef = rig.frame(playback.pose, cap: blue, now: Double(tick)/30, closeUp: true)!
             precondition(StreamEncoder.rgb565(still) == StreamEncoder.rgb565(reference), id)
+            precondition(StreamEncoder.rgb565(closeStill) == StreamEncoder.rgb565(closeRef), id + " closeUp")
+            if args.count > 3 {
+                let out = URL(fileURLWithPath: args[3])
+                try? NSBitmapImageRep(cgImage: closeStill).representation(using: .png, properties: [:])?
+                    .write(to: out.appendingPathComponent("beat-\(id)-closeup.png"))
+            }
         }
-        checkPortrait(still, side: 40)
         checkPortrait(still, side: 56)
+        checkPortrait(closeStill, side: 40)
+        checkPortrait(closeStill, side: 56)
     }
 }
-for cap in [blue, NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)] {
-    let lcd = rig.frame(YoungilPose(), cap: cap, now: 0, ownerRing: true)!
-    inspect(lcd, "owner ring")
-    let plain = rig.frame(YoungilPose(), cap: cap, now: 0)!
-    let bytes = lcd.dataProvider!.data!
-    let data = CFDataGetBytePtr(bytes)!
-    for x in [0, 1, 2, 3, 236, 237, 238, 239] {
-        let i = 120*lcd.bytesPerRow + x*4
-        let inside = [1, 2, 237, 238].contains(x)
-        let color = inside ? cap : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-        for (channel, value) in [color.redComponent, color.greenComponent, color.blueComponent].enumerated() {
-            precondition(abs(CGFloat(data[i+channel]) - value*255) < 5, "ring x=\(x)")
+// Changing the owner's color must recolor the cap, never the 117–119 px LCD rim.
+// Compare both renders so the close-up can still touch the rim at the bottom.
+var capAreas = [Int]()
+for closeUp in [false, true] {
+    let red = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+    let a = rig.frame(YoungilPose(), cap: blue, now: 0, closeUp: closeUp)!
+    let b = rig.frame(YoungilPose(), cap: red, now: 0, closeUp: closeUp)!
+    let first = Array(a.dataProvider!.data! as Data)
+    let second = Array(b.dataProvider!.data! as Data)
+    var changed = 0
+    for y in 0..<240 {
+        for x in 0..<240 {
+            let i = y * a.bytesPerRow + x * 4
+            if first[i] == second[i] && first[i+2] == second[i+2] { continue }
+            precondition(y < 100 && (x-120)*(x-120)+(y-120)*(y-120) < 117*117,
+                         "owner color outside cap at \(x),\(y), closeUp=\(closeUp)")
+            changed += 1
         }
     }
-    checkPortrait(lcd, side: 56, matching: plain)
-    checkPortrait(lcd, side: 40, matching: plain)
+    capAreas.append(changed)
 }
-print("Youngil 78 picker stills, 40/56 pt portraits and 2 px LCD ring OK")
+precondition(capAreas[0] > 500 && capAreas[1] > capAreas[0] * 3 / 2, "cap must enlarge in close-up")
+print("Youngil 78 picker stills, full/close-up framing and ring-free LCD OK")
 let live = YoungilMotion()
 var clock = 0.0
 for id in ids {
@@ -195,8 +216,8 @@ for id in ids {
         let p = live.step(action,frames:moods[action]!,now:clock)
         if [4,13,31,66,76,91].contains(n) {
             autoreleasepool {
-                let image = rig.frame(p,cap:blue,now:clock)!
-                inspect(image,id)
+                inspect(rig.frame(p,cap:blue,now:clock)!,id)
+                inspect(rig.frame(p,cap:blue,now:clock,closeUp:true)!,id + " closeUp")
             }
         }
         clock += 1.0/30
@@ -208,7 +229,7 @@ for i in 0..<108000 {
     precondition(p.x.isFinite && p.y.isFinite && abs(p.x) < 12 && abs(p.y) < 25)
     clock += 1.0/30
 }
-print("Youngil 468 screen checks + 1 virtual hour OK")
+print("Youngil 468 poses in both framings + 1 virtual hour OK")
 
 // Three minutes of one mood: it keeps moving. Fidgets vary and never repeat back to back,
 // blinks come at random gaps with the odd double blink, and every pose stays on screen.

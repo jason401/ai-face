@@ -404,6 +404,8 @@ final class StatusController: NSObject, FacePanelActions {
         let running = [shortTimerText(now), shortAwakeText(now)].compactMap { $0 }.joined(separator: "  ")
         m.set(\.extra, !running.isEmpty || rec >= 0 ? running : (board ? L("● Board connected") : L("○ No board")))
         m.set(\.kind, view.kind)
+        m.set(\.youngilAvailable, Youngil2D.enabled)
+        m.set(\.youngilCloseUp, Youngil2D.closeUp)
         m.set(\.timerOn, view.timerEnd > 0)
         m.set(\.timerSeconds, view.timerEnd > 0 ? Int(view.timerTotal.rounded()) : 0)
         m.set(\.timerTip, timerText(now) ?? "")
@@ -454,7 +456,8 @@ final class StatusController: NSObject, FacePanelActions {
             line = L("Paused")
             canPlay = true
         case .finished(let url, let end):
-            canPlay = url != nil && url != VideoStreamController.face3dURL   // the 3D face has its own button
+            if video.isFace3D && !Face3D.wanted { break }
+            canPlay = url != nil && url != VideoStreamController.face3dURL   // controlled in Appearance
             switch end {
             case .stopped, .ended:
                 break
@@ -676,21 +679,11 @@ final class StatusController: NSObject, FacePanelActions {
         syncPanel(Date.timeIntervalSinceReferenceDate)
     }
 
-    /// The 3D face on the board, on or off (Face3D.swift); it replaces a video that plays.
-    func panelFace3D() {
-        let video = VideoStreamController.shared
-        if video.isFace3D && video.state.active {
-            Face3D.turnOff()
-        } else if Face3D.supported {
-            Face3D.turnOn()
-        } else {
-            panel.hide()
-            let alert = NSAlert()
-            alert.messageText = L("3D face")
-            alert.informativeText = L("The 3D face needs macOS 15 or later.")
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-        }
+    /// Toggle Youngil between full-body and upper-body close-up on the board and panel.
+    func panelToggleYoungilCloseUp() {
+        guard Youngil2D.enabled else { return }
+        Youngil2D.setCloseUp(!Youngil2D.closeUp)
+        tickPanelFace()
         syncPanel(Date.timeIntervalSinceReferenceDate)
     }
 

@@ -66,7 +66,7 @@ struct YoungilRender {
 
     /// Advance a separate rig at the live cadence. Skipping straight to the still would
     /// miss eye switches, intermediate keyframes and the lead-in to each gesture.
-    func pickerFrame(_ id: String, frames: [Frame], cap: NSColor) -> CGImage? {
+    func pickerFrame(_ id: String, frames: [Frame], cap: NSColor, closeUp: Bool = false) -> CGImage? {
         let motion = YoungilMotion()
         let tick: Int
         switch id {
@@ -81,22 +81,20 @@ struct YoungilRender {
         for i in 0...tick {
             _ = motion.step(id, frames: frames, now: Double(i) / 30)
         }
-        return frame(motion.pose, cap: cap, now: Double(tick) / 30)
+        return frame(motion.pose, cap: cap, now: Double(tick) / 30, closeUp: closeUp)
     }
 
-    /// The 56 pt panel and 40 pt picker share the same 1.38x upper-body crop.
-    static func preview(_ image: CGImage, side: CGFloat, portrait: Bool) -> NSImage {
-        let crop = CGRect(x: 33, y: 9, width: 174, height: 174)
-        let framed = portrait ? (image.cropping(to: crop) ?? image) : image
+    /// Circular preview for the 56 pt panel and 40 pt expression picker.
+    static func preview(_ image: CGImage, side: CGFloat) -> NSImage {
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             NSBezierPath(ovalIn: rect).addClip()
             NSGraphicsContext.current?.cgContext.interpolationQuality = .high
-            NSGraphicsContext.current?.cgContext.draw(framed, in: rect)
+            NSGraphicsContext.current?.cgContext.draw(image, in: rect)
             return true
         }
     }
 
-    func frame(_ p: YoungilPose, cap: NSColor, now: Double, ownerRing: Bool = false) -> CGImage? {
+    func frame(_ p: YoungilPose, cap: NSColor, now: Double, closeUp: Bool = false) -> CGImage? {
         guard let c = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 960,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -104,6 +102,19 @@ struct YoungilRender {
         c.setFillColor(NSColor.black.cgColor); c.fill(CGRect(x:0,y:0,width:240,height:240))
         c.interpolationQuality = .high
         c.setLineCap(.round); c.setLineJoin(.round)
+
+        // Native 240x240 upper-body close-up camera: same 1.38x framing as the popover,
+        // clipped to the circular LCD with gentle jump follow so the cap stays inside the glass.
+        c.saveGState()
+        if closeUp {
+            c.addEllipse(in: CGRect(x: 1, y: 1, width: 238, height: 238))
+            c.clip()
+            let camScale = 240.0 / 174.0
+            let camCenterY = 96.0 - p.jump * 0.35
+            c.translateBy(x: 120.0, y: 120.0)
+            c.scaleBy(x: camScale, y: camScale)
+            c.translateBy(x: -120.0, y: -camCenterY)
+        }
 
         let fur = NSColor(srgbRed:0.847, green:0.420, blue:0.169, alpha:1) // matches Parts.png (216, 107, 43)
 
@@ -201,8 +212,20 @@ struct YoungilRender {
             let layer: ArmLayer
         }
         let arms: [ArmIK] = [-1.0, 1.0].map { d in
-            let rawX = (d < 0 ? p.lx : p.rx) + p.x * (1.0 - keyboard)
-            let rawY = (d < 0 ? p.ly : p.ry) + (p.y - p.jump) * (1.0 - keyboard)
+            var rawX = (d < 0 ? p.lx : p.rx) + p.x * (1.0 - keyboard)
+            var rawY = (d < 0 ? p.ly : p.ry) + (p.y - p.jump) * (1.0 - keyboard)
+            if closeUp {
+                // Keep typing paws aligned with the raised close-up desk keyboard.
+                rawY -= 20.0 * keyboard
+                // Softly tuck very wide raised gestures (wave, triumph, stretch) inside the 1.28" circle.
+                let wide = abs(rawX - 120.0)
+                let raiseHint = smoothstep(156.0, 126.0, rawY) * (1.0 - smoothstep(0.02, 0.15, keyboard))
+                if wide > 62.0 && raiseHint > 0.001 {
+                    let tucked = 62.0 + (wide - 62.0) * 0.45
+                    let targetX = 120.0 + (rawX < 120.0 ? -tucked : tucked)
+                    rawX += (targetX - rawX) * raiseHint
+                }
+            }
             let clampedY = min(206.0, rawY)
             let riseAboveShoulder = max(0.0, (150.5 + dy) - clampedY)
             let shoulderLift = min(7.5, riseAboveShoulder * 0.11)
@@ -266,8 +289,9 @@ struct YoungilRender {
         }
         func drawTypingFingers(_ arm: ArmIK) {
             if keyboard > 0.02 {
+                let scale = closeUp ? 0.84 : 1.0
                 c.saveGState(); c.setAlpha(keyboard)
-                sprite(art.fingers, arm.wrist.x, arm.wrist.y, -arm.d * 38.0, 25.0)
+                sprite(art.fingers, arm.wrist.x, arm.wrist.y, -arm.d * 38.0 * scale, 25.0 * scale)
                 c.restoreGState()
             }
         }
@@ -494,8 +518,11 @@ struct YoungilRender {
 
         // 5. Desk keyboard (world-fixed) + typing fingers over keys.
         if keyboard > 0.005 {
+            let keyY = closeUp ? 160.0 : 189.0
+            let keyW = closeUp ? 92.0 : 116.0
+            let keyH = closeUp ? 23.0 : 29.0
             c.saveGState(); c.setAlpha(keyboard)
-            sprite(art.keys, 120, 189 + 28*(1-keyboard), 116, 29); c.restoreGState()
+            sprite(art.keys, 120, keyY + 28*(1-keyboard), keyW, keyH); c.restoreGState()
             if p.behind <= 0.5 {
                 upperBody {
                     for arm in arms { drawTypingFingers(arm) }
@@ -521,13 +548,8 @@ struct YoungilRender {
             }
         }
 
+        c.restoreGState()   // leave close-up camera so effects stay crisp inside the 240x240 LCD
         effects(p.fx, c, now)
-        // Streaming replaces the firmware's face layer, including its 117–119 px ring.
-        if ownerRing {
-            c.setStrokeColor(cap.cgColor)
-            c.setLineWidth(2)
-            c.strokeEllipse(in: CGRect(x: 2, y: 2, width: 236, height: 236))
-        }
         return c.makeImage()
     }
 

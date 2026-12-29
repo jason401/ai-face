@@ -725,7 +725,7 @@
 "Youngil (monkey)" = "영일 (원숭이)";
 "VRoid sample (VRM)" = "VRoid 샘플 (VRM)";
 "Seed-san (VRM)" = "Seed-san (VRM)";
-"The character of the 3D face on the board (the cube button in the panel). A VRM character is downloaded once (about 11 MB) from its authors' repository." = "보드에 띄우는 3D 얼굴의 캐릭터 (패널의 큐브 버튼). VRM 캐릭터는 처음 한 번 제작사 저장소에서 내려받아 (약 11 MB).";
+"Choose the 3D character for the board. A VRM character is downloaded once (about 11 MB) from its authors' repository." = "보드에 표시할 3D 캐릭터를 골라요. VRM 캐릭터는 처음 한 번 제작사 저장소에서 내려받아요(약 11 MB).";
 "Downloading…" = "내려받는 중…";
 "Download failed: %@" = "내려받기 실패: %@";
 
@@ -824,3 +824,10 @@
 "2D character" = "2D 캐릭터";
 "Youngil" = "영일이";
 "Youngil artwork unavailable. Choose Classic in Appearance." = "영일이 그림을 불러오지 못했어. 모양에서 클래식을 선택해 줘.";
+"Framing" = "화면 구도";
+"Full body" = "전신";
+"Upper-body close-up" = "상반신 클로즈업";
+"Switch to full body" = "전신 보기로 전환";
+"Switch to upper-body close-up" = "상반신 클로즈업으로 전환";
+"To change framing, choose Youngil in Appearance and turn off 3D face." = "화면 구도를 바꾸려면 설정 → 모양에서 영일이를 선택하고 3D 얼굴을 꺼 주세요.";
+"Show Youngil full body or zoomed in on the head and upper body. You can also toggle this from the menu bar panel." = "영일이를 전신으로 보거나 얼굴·상반신을 확대해서 봐요. 메뉴바 패널에서도 바로 전환할 수 있어요.";

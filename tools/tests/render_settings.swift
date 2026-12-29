@@ -9,6 +9,7 @@ import SwiftUI
             fatalError("Preview requires an isolated home")
         }
         precondition(FileManager.default.homeDirectoryForCurrentUser.path == home)
+        UserDefaults.standard.register(defaults: [YoungilPreference.key: YoungilPreference.youngil])
         let key = FacePanel.hoverKey
         let before = UserDefaults.standard.object(forKey: key) as? Bool
         let probe = SettingsStore()
@@ -130,6 +131,7 @@ import SwiftUI
             m.awakeSupported = true; m.awakeReady = awake; m.awakeOn = awake
             m.awakeLines = [String(format: L("%@ · %ld min"), "Claude Code", 42)]
             m.updateProgress = progress; m.updateOffer = offer; m.updateNext = "a1b2c3d"
+            m.youngilAvailable = !face3D; m.youngilCloseUp = !pinned
             m.face.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
             if video {
                 m.videoName = face3D ? L("3D face") : "Ocean.mp4"

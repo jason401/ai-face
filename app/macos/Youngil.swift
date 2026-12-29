@@ -5,8 +5,9 @@ import CoreMedia
 /// the ordinary video controls (including Play again) entirely independent.
 enum Youngil2D {
     static var choice = YoungilPreference.classic
+    private(set) static var closeUp = false
     static var menuIcon: Bool { choice == YoungilPreference.youngil }
-    static var enabled: Bool { menuIcon && !Face3D.wanted }
+    static var enabled: Bool { menuIcon && !(Face3D.supported && Face3D.wanted) }
     static let stream = VideoStreamController(makeSource: { _ in YoungilSource() }, appName:"AI Face Youngil")
     static let motion = YoungilMotion(seed:UInt64(Date().timeIntervalSince1970))
     private static var retry = 0.0
@@ -27,6 +28,7 @@ enum Youngil2D {
     static func install() {
         guard !API.preview else { return }
         choice = YoungilPreference.resolve(.standard,support:Deployment.support)
+        closeUp = YoungilPreference.resolveCloseUp(.standard)
         stream.onStateChange = { state in
             guard case .finished(_,let reason) = state else { return }
             latestCharacter = nil
@@ -100,6 +102,13 @@ enum Youngil2D {
         return nil
     }
 
+    static func setCloseUp(_ on: Bool) {
+        guard !API.preview, closeUp != on else { return }
+        closeUp = on
+        latestCharacter = nil
+        UserDefaults.standard.set(on, forKey: YoungilPreference.closeUpKey)
+    }
+
     static func sample(_ now: Double, forBoard: Bool = false) -> CGImage? {
         if let timedPhoto { return timedPhoto }
         let pose = motion.step(current,frames:frames,now:now)
@@ -107,19 +116,19 @@ enum Youngil2D {
         if let key = colorKey { cap = AppRingColors.shared.color(for:key) }
         else if owner == "user" { cap = YoungilMenuIcon.blue }
         else { cap = ownerColor(owner) }
-        let image = renderer?.frame(pose, cap: cap, now: now, ownerRing: forBoard)
+        let image = renderer?.frame(pose, cap: cap, now: now, closeUp: closeUp)
         if forBoard { latestCharacter = image }
         return image
     }
 
     static func preview(side: CGFloat, id: String, mood: [String:Any]) -> NSImage? {
-        guard let image = renderer?.pickerFrame(id, frames: framesOf(mood), cap: YoungilMenuIcon.blue) else { return nil }
-        return YoungilRender.preview(image, side: side, portrait: true)
+        guard let image = renderer?.pickerFrame(id, frames: framesOf(mood), cap: YoungilMenuIcon.blue, closeUp: true) else { return nil }
+        return YoungilRender.preview(image, side: side)
     }
 
     static func preview(side: CGFloat) -> NSImage? {
         guard let image = latestCharacter ?? sample(ProcessInfo.processInfo.systemUptime) else { return nil }
-        return YoungilRender.preview(image, side: side, portrait: timedPhoto == nil)
+        return YoungilRender.preview(image, side: side)
     }
 }
 
