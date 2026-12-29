@@ -449,6 +449,37 @@ do {
           "yt-dlp cache folder: \(resolverArgs)")
 }
 
+// A stalled board must not cause speculative drawing. At ACK only the last request
+// runs, with the encoder already in raw mode if the board just refused JPEG.
+do {
+    let rig = Rig()
+    rig.transport.hold = ["stream/frame"]
+    rig.controller.play(fileA)
+    spin(until: { rig.playing(fileA) }, "start live rig")
+    let source = rig.source
+    var draws: [UInt64] = []
+    for k: UInt64 in 1...8 {
+        rig.controller.offerImage(from: source) {
+            check(Thread.isMainThread, "drawing off main")
+            draws.append(k)
+            return frame(k).image
+        }
+    }
+    spin(until: { rig.transport.waiting.count == 1 }, "first image")
+    check(draws == [1] && rig.transport.waiting[0].contentType == "image/jpeg", "rendered before ACK")
+    rig.transport.answer(rig.transport.waiting[0], (false, ["reason": "jpeg_off", "streaming": true]))
+    spin(until: { rig.transport.waiting.count == 1 }, "latest image")
+    check(draws == [1,8] && rig.controller.framesDropped == 6, "obsolete draws")
+    check(rig.transport.waiting[0].body == StreamEncoder.rgb565(frame(8).image), "wrong raw fallback")
+    rig.controller.offerImage(from: source) { fail("rendered after stop") }
+    rig.controller.stop()
+    rig.transport.answer(rig.transport.waiting[0])
+    rig.controller.play(fileB)
+    spin(until: { rig.playing(fileB) }, "replace live rig")
+    rig.controller.offerImage(from: source) { fail("accepted a stale source") }
+    rig.controller.stop()
+}
+
 // Only the newest frame goes, one at a time, while a frame's reply is slow.
 do {
     let rig = Rig()
@@ -457,7 +488,7 @@ do {
     spin(until: { rig.playing(fileA) }, "start")
     check(rig.transport.requests("stream/start").count == 1, "one start")
     check(rig.source.opened?.0 == fileA && rig.source.opened?.1 == true, "player opened, playing")
-    check(!rig.controller.fullRateTarget, "a raw-only board is not a 30 fps target")
+    check(!rig.controller.jpeg, "unexpected JPEG on a raw-only board")
     rig.transport.hold = ["stream/frame"]
     let first = frame(1)
     rig.source.emit(first)
@@ -657,7 +688,7 @@ do {
     let rig = Rig()
     rig.controller.play(fileA)
     spin(until: { rig.playing(fileA) }, "start")
-    check(rig.controller.fullRateTarget, "a JPEG board is a 30 fps target")
+    check(rig.controller.jpeg, "did not negotiate JPEG")
     var k: UInt64 = 1
     func next() {
         let before = rig.transport.requests("stream/frame").count
@@ -680,7 +711,7 @@ do {
     spin(until: { !rig.controller.jpeg }, "jpeg_off seen")
     next()
     check(rig.transport.requests("stream/frame").last?.contentType == "application/octet-stream", "JPEG after jpeg_off")
-    check(rig.playing(fileA) && !rig.controller.fullRateTarget, "jpeg_off: raw, playing, not a 30 fps target")
+    check(rig.playing(fileA) && !rig.controller.jpeg, "jpeg_off: raw, playing")
     rig.controller.stop()
 }
 

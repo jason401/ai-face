@@ -39,7 +39,16 @@ final class StreamEncoder {
     /// (also in JPEG mode, for a picture too big as JPEG).
     private(set) var sentQuality: Int?
     private var last: Data?                // the last picture sent, as RGB565 (not the JPEG's decode)
+    // Image-only streams compare the two masked sRGB bitmaps directly on the encode queue.
+    private var previousImage: CGContext?
+    private var scratchImage: CGContext?
+    private var rawCanvas: CGContext?
     private var busy = 0, calm = 0, refusals = 0
+
+    private func invalidatePicture() {
+        last = nil
+        previousImage = nil
+    }
 
     /// A new stream: nothing sent yet, raw first (JPEG first with `jpegOnly`).
     func reset(jpegAllowed: Bool, jpegOnly: Bool = false) {
@@ -48,7 +57,7 @@ final class StreamEncoder {
         jpeg = self.jpegOnly
         quality = StreamEncoder.initialQuality
         sentQuality = nil
-        last = nil
+        invalidatePicture()
         busy = 0
         calm = 0
         refusals = 0
@@ -57,6 +66,7 @@ final class StreamEncoder {
     /// The board takes no JPEG this stream (reason "jpeg_off": older firmware, or no memory
     /// for it): raw from now on.
     func refuseJPEG() {
+        invalidatePicture()
         jpegAllowed = false
         jpegOnly = false
         jpeg = false
@@ -69,7 +79,7 @@ final class StreamEncoder {
     /// before it, so the next one goes whole. Several in a row: this encoder's JPEGs do not
     /// suit the board, raw from now on.
     func refused() {
-        last = nil
+        invalidatePicture()
         refusals += 1
         if refusals >= StreamEncoder.maxRefused { refuseJPEG() }
     }
@@ -78,7 +88,7 @@ final class StreamEncoder {
     /// it, so the next one goes whole (even if it is the same picture).
     func taken(lost: Bool) {
         refusals = 0
-        if lost { last = nil }
+        if lost { invalidatePicture() }
     }
 
     /// The share of visible tiles in which `new` differs from `old` (1 without `old`).
@@ -103,6 +113,7 @@ final class StreamEncoder {
     /// `image` (made only when a JPEG is wanted). nil when there is nothing to send (JPEG mode
     /// and not one tile changed: the board already shows it).
     func next(_ rgb565: Data, image: () -> CGImage?) -> (body: Data, contentType: String)? {
+        previousImage = nil
         let share = StreamEncoder.changedShare(last, rgb565)
         if jpegAllowed && !jpegOnly && last != nil {   // the first picture of a stream is all new: it does not count
             busy = share > StreamEncoder.toJPEG.share ? busy + 1 : 0
@@ -117,19 +128,55 @@ final class StreamEncoder {
         }
         if jpeg {
             if share == 0 { return nil }
-            let used = quality
-            if let picture = image(), let data = StreamEncoder.jpeg(picture, quality: Double(used) / 100) {
-                adjust(data.count)
-                if data.count <= StreamEncoder.jpegMax {
-                    last = rgb565
-                    sentQuality = used
-                    return (data, "image/jpeg")
-                }
+            if let picture = image(), let data = encodeJPEG(picture, masked: false) {
+                last = rgb565
+                return (data, "image/jpeg")
             }   // too big even now (noise) or not encoded: this one goes raw
         }
         last = rgb565
         sentQuality = nil
         return (rgb565, "application/octet-stream")
+    }
+
+    enum EncodingError: Error { case rawConversion }
+
+    /// Youngil supplies just an image. JPEG-only sessions need an equality test, not a
+    /// changed-tile fraction. Compare what ImageIO sees, including sub-RGB565 changes.
+    func nextImage(_ image: CGImage) throws -> (body: Data, contentType: String)? {
+        if jpegOnly {
+            last = nil
+            if scratchImage == nil {
+                scratchImage = Self.jpegCanvas(CGColorSpace(name: CGColorSpace.sRGB)!)
+            }
+            if let canvas = scratchImage {
+                Self.draw(image, on: canvas)
+                if let old = previousImage?.data, let new = canvas.data,
+                   memcmp(old, new, Self.n * Self.n * 4) == 0 { return nil }
+                if let masked = canvas.makeImage(), let data = encodeJPEG(masked, masked: true) {
+                    let spare = previousImage
+                    previousImage = canvas
+                    scratchImage = spare
+                    return (data, "image/jpeg")
+                }
+            }
+            // Too large or ImageIO failed. Never suppress the next JPEG against stale pixels.
+            previousImage = nil
+            sentQuality = nil
+        }
+        if rawCanvas == nil { rawCanvas = Self.makeRawCanvas() }
+        guard let ctx = rawCanvas, let raw = Self.rgb565(image, on: ctx) else { throw EncodingError.rawConversion }
+        if jpegOnly || !jpegAllowed { return (raw, "application/octet-stream") }
+        return next(raw, image: { image })
+    }
+
+    private func encodeJPEG(_ image: CGImage, masked: Bool) -> Data? {
+        let used = quality
+        let q = Double(used) / 100
+        guard let data = masked ? Self.compress(image, quality: q) : Self.jpeg(image, quality: q) else { return nil }
+        adjust(data.count)
+        guard data.count <= Self.jpegMax else { return nil }
+        sentQuality = used
+        return data
     }
 
     /// One step toward the target size: lower when over it, higher when well under it (a band
@@ -148,6 +195,13 @@ final class StreamEncoder {
         // A 16x16 tile is also one 4:2:0 MCU. Make the tiles wholly outside the round
         // screen black so their detail costs no USB bandwidth.
         let colorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = jpegCanvas(colorSpace) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
+        guard let visibleImage = context.makeImage() else { return nil }
+        return compress(visibleImage, quality: quality)
+    }
+
+    private static func jpegCanvas(_ colorSpace: CGColorSpace) -> CGContext? {
         guard let context = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8,
                                       bytesPerRow: n * 4, space: colorSpace,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -155,9 +209,16 @@ final class StreamEncoder {
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(bounds)
         context.clip(to: jpegTiles)
-        context.draw(image, in: bounds)
-        guard let visibleImage = context.makeImage() else { return nil }
+        return context
+    }
 
+    private static func draw(_ image: CGImage, on context: CGContext) {
+        let bounds = CGRect(x: 0, y: 0, width: n, height: n)
+        context.fill(bounds)   // clear the previous picture beneath any transparent pixels
+        context.draw(image, in: bounds)
+    }
+
+    private static func compress(_ visibleImage: CGImage, quality: Double) -> Data? {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
         let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality,
@@ -168,20 +229,29 @@ final class StreamEncoder {
 
     /// The board's pixel format: 240x240 RGB565, little-endian.
     static func rgb565(_ image: CGImage) -> Data? {
-        let n = 240
-        var bgra = [UInt8](repeating: 0, count: n * n * 4)
-        guard let ctx = CGContext(data: &bgra, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
-        var out = [UInt8](repeating: 0, count: n * n * 2)
-        for i in 0..<(n * n) {
-            let b = UInt16(bgra[i * 4]) >> 3, g = UInt16(bgra[i * 4 + 1]) >> 2, r = UInt16(bgra[i * 4 + 2]) >> 3
-            let v = (r << 11) | (g << 5) | b
-            out[i * 2] = UInt8(v & 255)
-            out[i * 2 + 1] = UInt8(v >> 8)
+        guard let ctx = makeRawCanvas() else { return nil }
+        return rgb565(image, on: ctx)
+    }
+
+    private static func makeRawCanvas() -> CGContext? {
+        CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    }
+
+    private static func rgb565(_ image: CGImage, on ctx: CGContext) -> Data? {
+        draw(image, on: ctx)
+        guard let bgra = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        // The payload itself must outlive this call, so write straight into its owned Data.
+        var out = Data(count: n * n * 2)
+        out.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            for i in 0..<(n * n) {
+                let b = UInt16(bgra[i * 4]) >> 3, g = UInt16(bgra[i * 4 + 1]) >> 2, r = UInt16(bgra[i * 4 + 2]) >> 3
+                let v = (r << 11) | (g << 5) | b
+                bytes[i * 2] = UInt8(v & 255)
+                bytes[i * 2 + 1] = UInt8(v >> 8)
+            }
         }
-        return Data(out)
+        return withExtendedLifetime(ctx) { out }
     }
 }

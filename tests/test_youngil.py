@@ -1,4 +1,5 @@
 """Compile the actual 2D renderer and run it with a virtual clock and an isolated catalog."""
+import base64
 import json
 import os
 import re
@@ -90,3 +91,14 @@ class YoungilTests(unittest.TestCase):
             out = os.environ.get('AIFACE_YOUNGIL_OUT')
             subprocess.run([*cmd, *([out] if out else [])],
                            check=True, timeout=180)
+            # Exercise the live probe protocol without opening a board session.
+            ticks = ''.join(f'{i/30}\n' for i in [*range(90), *range(280, 460)])
+            probe = subprocess.run([*cmd, '--pipe'], input=ticks, text=True, stdout=subprocess.PIPE,
+                                   check=True, timeout=30)
+            samples = [line.split(' ', 1) for line in probe.stdout.splitlines()]
+            self.assertEqual(len(samples), 270)
+            self.assertTrue(any(rate == '10' and not data for rate, data in samples))
+            self.assertTrue(all(rate == '30' and data for rate, data in samples[60:90]))
+            for _, data in samples:
+                if data:
+                    self.assertEqual(stream.jpeg_info(base64.b64decode(data))['sampling'], '4:2:0')

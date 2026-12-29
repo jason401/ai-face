@@ -1,5 +1,19 @@
 import Foundation
 
+/// Advance the rig every 30 Hz tick. Only the expensive drawing is decimated.
+struct YoungilCadence {
+    private var ticksSinceFrame = 0
+    private var first = true
+
+    mutating func due(interval: Int) -> Bool {
+        ticksSinceFrame += 1
+        guard first || ticksSinceFrame >= interval else { return false }
+        first = false
+        ticksSinceFrame = 0
+        return true
+    }
+}
+
 /// All positions are LCD pixels. Hands are screen-left and screen-right.
 struct YoungilPose {
     var x = 0.0, y = 0.0, tilt = 0.0, nod = 0.0, turn = 0.0, lean = 0.0
@@ -57,6 +71,12 @@ final class YoungilMotion {
     private(set) var blinks = 0, doubles = 0
     private(set) var mood = ""
     private(set) var fast = true
+    var renderInterval: Int {
+        if fast { return 1 }
+        if YoungilBehavior.quiet.contains(mood) { return 5 }
+        if mood == "calm" && pose.fx == 0 { return 3 }
+        return 2
+    }
     private var origin = 0.0
     private var releaseAt = -1.0
     private let animator = FaceAnimator()
@@ -225,12 +245,13 @@ final class YoungilMotion {
         pose.fx = target.fx
         lastJump = pose.jump
         pose.jump = flight >= 0 && flight <= 0.42 ? 14*4*(flight/0.42)*(1-flight/0.42) : 0
-        fast = t < 1.3 || launch != nil || playing != nil || switchAge < 0.22 || clock-blink < 0.23 ||
+        fast = t < 1.3 || launch != nil || playing != nil || switchAge < 0.22 || (automatic && clock-blink < 0.23) ||
             abs(target.ly-pose.ly) > 1.2 || abs(target.ry-pose.ry) > 1.2 ||
             abs(target.squash-pose.squash) > 0.015 ||
-            abs(target.gazeX-pose.gazeX) > 0.7 || abs(target.left-pose.left) > 0.08 ||
+            abs(target.gazeX-pose.gazeX) > 0.7 || abs(target.gazeY-pose.gazeY) > 0.7 || abs(target.left-pose.left) > 0.08 ||
             abs(target.right-pose.right) > 0.08 || lastFX != pose.fx ||
-            ["talking","processing","reading","nervous","cold","furious","terrified"].contains(id)
+            ["talking","processing","reading","nervous","cold","furious","terrified",
+             "excited","laughing","cheering","eager","crying","rueful","flustered","hot","dizzy"].contains(id)
         lastFX = pose.fx
         return pose
     }

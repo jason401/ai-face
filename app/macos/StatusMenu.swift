@@ -357,6 +357,7 @@ final class StatusController: NSObject, FacePanelActions {
 
     /// Run the popover's 56x56 Youngil preview at 30 fps only while the panel is open and Youngil is active.
     private func setPanelFaceRate(_ open: Bool) {
+        Youngil2D.panelVisible = open && Youngil2D.enabled
         if open && Youngil2D.enabled {
             guard panelFaceTimer == nil else { return }
             let timer = Timer(timeInterval: 1.0 / 30, target: self, selector: #selector(tickPanelFace), userInfo: nil, repeats: true)

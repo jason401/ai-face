@@ -126,13 +126,13 @@ final class VideoStreamController {
     /// JPEG this stream) still plays, but only at the few frames per second raw pictures allow:
     /// not a 30 fps target.
     private(set) var jpeg = false
-    var fullRateTarget: Bool { jpeg && state.active }
     private(set) var scaleMode: VideoScaleMode = .fit
     /// The sound plays on the Mac (the board has no speaker); muted until the user turns it on.
     private(set) var muted = true
     /// The last frame accepted by the board, sampled by the panel when it is visible.
     private(set) var previewImage: CGImage?
-    /// Diagnostics: frames the board took, and frames replaced by a newer one before they went.
+    /// Diagnostics: frames the board took, and pending requests superseded before
+    /// sending. For a live rig the latter can be replaced before any drawing.
     private(set) var framesSent = 0, framesDropped = 0
     /// The server's words for the last end, when it gave any (e.g. "X is streaming to the board.").
     private(set) var message: String?
@@ -160,8 +160,9 @@ final class VideoStreamController {
     private var session: String?
     private var source: VideoFrameSource?
     private var encoder: StreamEncoder?     // this playback's; used only on encodeQueue
-    private var pending: VideoFrame?        // the newest frame not sent yet (latest wins)
-    private var held: VideoFrame?           // the frame last sent: the board shows it while paused
+    private typealias Picture = (image: CGImage, rgb565: Data?)
+    private var pending: (() -> Picture?)?  // only materialize the newest frame when ready to send
+    private var held: Picture?              // the frame last sent: the board shows it while paused
     private var inFlight: UInt64?           // the one frame or keepalive request out now
     private var requestSeq: UInt64 = 0
     private var lastRequest: CFTimeInterval = 0
@@ -209,7 +210,9 @@ final class VideoStreamController {
 
         // A player per playback: frames an earlier one still had on its queue carry its generation.
         let player = makeSource(url)
-        player.onFrame = { [weak self] frame in DispatchQueue.main.async { self?.offer(frame, gen) } }
+        player.onFrame = { [weak self] frame in
+            DispatchQueue.main.async { self?.offer(gen) { (frame.image, frame.rgb565) } }
+        }
         player.onEnd = { [weak self] _ in
             DispatchQueue.main.async { if self?.generation == gen { self?.finish(.ended) } }
         }
@@ -420,23 +423,41 @@ final class VideoStreamController {
 
     // MARK: - Frames
 
-    private func offer(_ frame: VideoFrame, _ gen: UInt64) {
+    /// A main-thread rig can keep animating while the board is busy. Replacing this
+    /// request costs no drawing; pump runs the latest one on the main thread at ACK.
+    func offerImage(from sender: VideoFrameSource, render: @escaping () -> CGImage?) {
+        guard sender === source else { return }
+        offer(generation) { render().map { ($0, nil) } }
+    }
+
+    private func offer(_ gen: UInt64, render: @escaping () -> Picture?) {
         guard gen == generation, session != nil else { return }
         if pending != nil { framesDropped += 1 }
-        pending = frame
+        pending = render
         resends = 0
         pump()
     }
 
     /// Sends the newest frame when nothing is out: encoded off the main thread, one at a time.
     private func pump() {
-        guard let session, inFlight == nil, let frame = pending, let encoder else { return }
+        guard let session, inFlight == nil, let render = pending, let encoder else { return }
         pending = nil
+        guard let frame = render() else { return }
         requestSeq &+= 1
         let seq = requestSeq, gen = generation
         inFlight = seq
         encodeQueue.async { [weak self] in
-            let body = encoder.next(frame.rgb565, image: { frame.image })
+            let body: (body: Data, contentType: String)?
+            do {
+                if let raw = frame.rgb565 { body = encoder.next(raw, image: { frame.image }) }
+                else { body = try encoder.nextImage(frame.image) }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen, self.inFlight == seq else { return }
+                    self.finish(.failed(L("The video stopped with an error.")))
+                }
+                return
+            }
             DispatchQueue.main.async {
                 guard let self, self.generation == gen, self.inFlight == seq else { return }
                 self.held = frame
@@ -494,7 +515,7 @@ final class VideoStreamController {
                     // raw, even when its resends are used up (a frame out now is encoded raw already).
                     if before && !allowed, case .paused = self.state, self.inFlight == nil, self.pending == nil,
                        let held = self.held {
-                        self.pending = held
+                        self.pending = { held }
                         self.pump()
                     }
                 }
@@ -513,7 +534,7 @@ final class VideoStreamController {
     private func resendIfPaused() {
         guard case .paused = state, pending == nil, let held, resends < VideoStreamController.maxResends else { return }
         resends += 1
-        pending = held
+        pending = { held }
     }
 
     // MARK: - Lease

@@ -1,5 +1,4 @@
 import Cocoa
-import CoreMedia
 
 /// One live rig for the panel and board. A dedicated low-priority lease keeps
 /// the ordinary video controls (including Play again) entirely independent.
@@ -19,11 +18,12 @@ enum Youngil2D {
     private static var frames = [Frame]()
     // Share the source's latest character with the panel, independently of USB acknowledgements.
     private static var latestCharacter: CGImage?
+    static var panelVisible = false
     private static var timedPhoto: CGImage? {
         didSet { if timedPhoto != nil { latestCharacter = nil } }
     }
     private static let fire = Campfire()
-    private static var renderer: YoungilRender? { YoungilArt.shared.map(YoungilRender.init) }
+    private static let renderer = YoungilArt.shared.map(YoungilRender.init)
 
     static func install() {
         guard !API.preview else { return }
@@ -109,14 +109,19 @@ enum Youngil2D {
         UserDefaults.standard.set(on, forKey: YoungilPreference.closeUpKey)
     }
 
-    static func sample(_ now: Double, forBoard: Bool = false) -> CGImage? {
+    fileprivate static func advance(_ now: Double) -> Int {
+        if timedPhoto != nil { return 5 }
+        _ = motion.step(current, frames: frames, now: now)
+        return latestCharacter == nil ? 1 : motion.renderInterval
+    }
+
+    fileprivate static func render(_ now: Double, forBoard: Bool = false) -> CGImage? {
         if let timedPhoto { return timedPhoto }
-        let pose = motion.step(current,frames:frames,now:now)
         let cap: NSColor
         if let key = colorKey { cap = AppRingColors.shared.color(for:key) }
         else if owner == "user" { cap = YoungilMenuIcon.blue }
         else { cap = ownerColor(owner) }
-        let image = renderer?.frame(pose, cap: cap, now: now, closeUp: closeUp)
+        let image = renderer?.frame(motion.pose, cap: cap, now: now, closeUp: closeUp)
         if forBoard { latestCharacter = image }
         return image
     }
@@ -127,7 +132,15 @@ enum Youngil2D {
     }
 
     static func preview(side: CGFloat) -> NSImage? {
-        guard let image = latestCharacter ?? sample(ProcessInfo.processInfo.systemUptime) else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        // The source has no running tick while starting or paused. Ignore a held
+        // board image then, and let the panel advance the same rig independently.
+        if case .playing = stream.state {
+            if let latestCharacter { return YoungilRender.preview(latestCharacter, side: side) }
+        } else {
+            _ = advance(now)
+        }
+        guard let image = render(now) else { return nil }
         return YoungilRender.preview(image, side: side)
     }
 }
@@ -140,8 +153,7 @@ private final class YoungilSource: VideoFrameSource {
     var isMuted = true
     private var timer: Timer?
     private var paused = false
-    private var sequence: UInt64 = 0
-    private var skip = false
+    private var cadence = YoungilCadence()
 
     func open(_ url: URL, autoPlay: Bool) {
         paused = !autoPlay
@@ -155,16 +167,23 @@ private final class YoungilSource: VideoFrameSource {
     func resume() { paused = false }
     private func tick() {
         guard !paused else { return }
-        skip.toggle()
-        // Keep full 30 fps while JPEG streaming is active; halve idle frames only on raw-only boards.
-        if skip && !Youngil2D.motion.fast && !Youngil2D.stream.fullRateTarget && sequence > 0 { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard let image = Youngil2D.sample(now, forBoard: true), let pixels = StreamEncoder.rgb565(image) else {
-            onError?(.playbackFailed(L("Youngil artwork unavailable. Choose Classic in Appearance.")))
-            return
+        let interval = Youngil2D.advance(now)
+        let due = cadence.due(interval: interval)
+        if Youngil2D.panelVisible {
+            // The popover needs every tick, even while USB is stalled. Share its snapshot.
+            guard let image = draw(now), due else { return }
+            Youngil2D.stream.offerImage(from: self) { image }
+        } else if due {
+            Youngil2D.stream.offerImage(from: self) { [weak self] in
+                self?.draw(ProcessInfo.processInfo.systemUptime)
+            }
         }
-        sequence &+= 1
-        onFrame?(VideoFrame(image:image,rgb565:pixels,presentationTime:CMTime(seconds:now,preferredTimescale:600),
-                            scaleMode:.fit,sequence:sequence))
+    }
+
+    private func draw(_ now: Double) -> CGImage? {
+        let image = Youngil2D.render(now, forBoard: true)
+        if image == nil { onError?(.playbackFailed(L("Youngil artwork unavailable. Choose Classic in Appearance."))) }
+        return image
     }
 }

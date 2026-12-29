@@ -49,10 +49,11 @@ def run(folder):
                 sample = time.monotonic()
                 print(sample-start, file=process.stdin, flush=True)
                 rate, payload = process.stdout.readline().rstrip('\n').split(' ', 1)
-                render.append((time.monotonic()-sample)*1000)
-                next_tick = max(next_tick+1/int(rate),sample)
+                # The fixture advances motion on every tick and skips drawing internally.
+                next_tick = max(next_tick+1/30,sample)
                 if not payload:
                     continue
+                render.append((time.monotonic()-sample)*1000)
                 reply = request('stream/frame', base64.b64decode(payload))
                 if not reply['streaming']:
                     sys.exit('Board left the test screen')
@@ -64,7 +65,7 @@ def run(folder):
             process.stdin.close()
             if process.wait(timeout=3):
                 sys.exit('Renderer failed')
-        print('30/15 Hz samples', len(active), len(idle), 'render + encode + IPC p95 ms',
+        print('30 fps / slower samples', len(active), len(idle), 'render + encode + IPC p95 ms',
               round(sorted(render[2:])[int((len(render)-2)*.95)],2))
         time.sleep(0.15)
         stats = request('stream/stats', b'')

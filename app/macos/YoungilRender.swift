@@ -5,8 +5,15 @@ import Cocoa
 /// compact 63x60 pear torso, plump curved 2-bone IK limbs with C1 continuous stretch/blending, crisp outlined
 /// rotated paws, 2-pass seamless shoulders behind the chin, raised arms layered cleanly between ears and cheeks,
 /// volume-preserving squash, 2.5D head parallax, soft chin & ground shadows).
-struct YoungilRender {
+final class YoungilRender {
     let art: YoungilArt
+    // Main thread only, shared by board, panel and picker. The preview and in-flight
+    // image usually have their own backing store. makeImage() snapshots stay immutable
+    // even when a consumer keeps one longer than a full turn of the ring.
+    private var canvases = [CGContext?](repeating: nil, count: 3)
+    private var index = 0
+
+    init(art: YoungilArt) { self.art = art }
 
     private func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
         let t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
@@ -95,9 +102,16 @@ struct YoungilRender {
     }
 
     func frame(_ p: YoungilPose, cap: NSColor, now: Double, closeUp: Bool = false) -> CGImage? {
-        guard let c = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 960,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        if canvases[index] == nil {
+            canvases[index] = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 960,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
+        guard let c = canvases[index] else { return nil }
+        index = (index + 1) % canvases.count
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.beginPath()
         c.translateBy(x: 0, y: 240); c.scaleBy(x: 1, y: -1)
         c.setFillColor(NSColor.black.cgColor); c.fill(CGRect(x:0,y:0,width:240,height:240))
         c.interpolationQuality = .high

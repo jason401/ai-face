@@ -10,6 +10,7 @@ let demo = YoungilMotion()
 // The optional LCD probe requests the newest sample only after the last ACK.
 if args.contains("--pipe") {
     let encoder = StreamEncoder()
+    var cadence = YoungilCadence()
     encoder.reset(jpegAllowed:true,jpegOnly:true)
     while let line = readLine(), let t = Double(line) {
         autoreleasepool {
@@ -17,18 +18,63 @@ if args.contains("--pipe") {
                             (7.3,"happy"),(7.93,"worried"),(9.3,"calm")]
             let id = schedule.last(where:{ $0.0 <= t })!.1
             let p = demo.step(id,frames:moods[id]!,now:t)
+            let rate = String(30 / demo.renderInterval) + " "
+            guard cadence.due(interval: demo.renderInterval) else {
+                FileHandle.standardOutput.write(Data((rate + "\n").utf8))
+                return
+            }
             let cap: NSColor = t > 4.8 && t < 6.1 ? .systemCyan : blue
             let image = rig.frame(p,cap:cap,now:t)!
-            let pixels = StreamEncoder.rgb565(image)!
-            let payload = encoder.next(pixels,image:{ image })
+            let payload = try! encoder.nextImage(image)
             precondition(payload == nil || payload?.contentType == "image/jpeg")
-            let output = (demo.fast ? "30 " : "15 ") + (payload?.body.base64EncodedString() ?? "") + "\n"
+            let output = rate + (payload?.body.base64EncodedString() ?? "") + "\n"
             FileHandle.standardOutput.write(Data(output.utf8))
         }
     }
     exit(0)
 }
 try checkMenuIcon(moods, output: args.count > 3 ? URL(fileURLWithPath: args[3]) : nil)
+
+// A slow sender/preview can retain a snapshot beyond several canvas rotations.
+let held = rig.frame(YoungilPose(), cap: blue, now: 0)!
+let before = StreamEncoder.rgb565(held)!
+for i in 1...9 {
+    _ = rig.frame(YoungilPose(), cap: .red, now: Double(i), closeUp: true)!
+}
+precondition(StreamEncoder.rgb565(held) == before)
+precondition(StreamEncoder.rgb565(rig.frame(YoungilPose(), cap: blue, now: 0)!) == before)
+
+// Fixed virtual time, no USB or sleeps. Time the whole motion -> JPEG path, including
+// skipped ticks. CPU time is diagnostic only, never a pass/fail criterion.
+for id in ["calm", "sleeping", "thinking", "processing"] {
+    let motion = YoungilMotion(seed: 7)
+    let encoder = StreamEncoder()
+    encoder.reset(jpegAllowed: true, jpegOnly: true)
+    let frames = moods[id]!
+    var cadence = YoungilCadence()
+    var rendered = 0, sent = 0
+    let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+    for tick in 0..<900 {
+        autoreleasepool {
+            let now = Double(tick)/30
+            let pose = motion.step(id, frames: frames, now: now)
+            let due = cadence.due(interval: motion.renderInterval)
+            if motion.fast { precondition(due) }
+            guard due else { return }
+            let image = rig.frame(pose, cap: blue, now: now)!
+            rendered += 1
+            if let payload = try! encoder.nextImage(image) {
+                precondition(payload.contentType == "image/jpeg")
+                encoder.taken(lost: false)
+                sent += 1
+            }
+        }
+    }
+    let ms = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - start) / 1e6
+    precondition(sent > 0 && (id == "processing" ? rendered == 900 : rendered < 800))
+    print("Youngil 30s", id, "renders", rendered, "JPEGs", sent, "CPU ms", Int(ms))
+}
+
 var samples = 0
 let sequence = ["calm","listening","thinking","processing","happy","worried","calm"]
 var elapsed = 0.0

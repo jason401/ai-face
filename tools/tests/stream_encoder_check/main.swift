@@ -70,6 +70,36 @@ var corner = flat.rgb565
 corner[0] ^= 0xFF                                // (0, 0): off the round screen
 precondition(StreamEncoder.changedShare(flat.rgb565, corner) == 0)
 
+// The image-only path uses the same visible mask, and only suppresses duplicates
+// until a loss, refusal, oversized frame or a new session.
+do {
+    let live = StreamEncoder()
+    live.reset(jpegAllowed: true, jpegOnly: true)
+    let first = try live.nextImage(flat.image)!
+    precondition(first.contentType == "image/jpeg")
+    try first.body.write(to: outDir.appendingPathComponent("image-only.jpg"))
+    live.taken(lost: false)
+    let outside = picture { x, y in x < 8 && y < 8 ? (255, 0, 0) : (10, 20, 30) }
+    precondition(try! live.nextImage(outside.image) == nil)
+    let inside = picture { x, y in x == 120 && y == 120 ? (255, 0, 0) : (10, 20, 30) }
+    precondition(try! live.nextImage(inside.image)?.contentType == "image/jpeg")
+    live.taken(lost: true)
+    precondition(try! live.nextImage(inside.image) != nil)
+    live.reset(jpegAllowed: true, jpegOnly: true)
+    for _ in 0..<StreamEncoder.maxRefused {
+        precondition(try! live.nextImage(inside.image)?.contentType == "image/jpeg")
+        live.refused()
+    }
+    precondition(try! live.nextImage(inside.image)?.body == StreamEncoder.rgb565(inside.image))
+    live.reset(jpegAllowed: false)
+    precondition(try! live.nextImage(flat.image)?.body == StreamEncoder.rgb565(flat.image))
+    live.reset(jpegAllowed: true, jpegOnly: true)
+    for i in 1...12 { _ = try live.nextImage(picture { _, _ in (UInt8(i*10), 0, 0) }.image) }
+    let noisy = noise(10).image
+    precondition(try! live.nextImage(noisy)?.body == StreamEncoder.rgb565(noisy))
+    precondition(try! live.nextImage(flat.image)?.contentType == "image/jpeg")
+}
+
 // Without JPEG on the board: always raw, however much changes.
 let e = StreamEncoder()
 e.reset(jpegAllowed: false)
