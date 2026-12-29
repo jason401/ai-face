@@ -8,7 +8,7 @@ enum Youngil2D {
     static var menuIcon: Bool { choice == YoungilPreference.youngil }
     static var enabled: Bool { menuIcon && !Face3D.wanted }
     static let stream = VideoStreamController(makeSource: { _ in YoungilSource() }, appName:"AI Face Youngil")
-    static let motion = YoungilMotion()
+    static let motion = YoungilMotion(seed:UInt64(Date().timeIntervalSince1970))
     private static var retry = 0.0
     private static var showFailure = false
     private static var current = "calm"

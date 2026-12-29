@@ -174,3 +174,27 @@ for i in 0..<108000 {
     clock += 1.0/30
 }
 print("Youngil 468 screen checks + 1 virtual hour OK")
+
+// Three minutes of one mood: it keeps moving. Fidgets vary and never repeat back to back,
+// blinks come at random gaps with the odd double blink, and every pose stays on screen.
+for id in ["calm","processing","sad","sleeping"] {
+    let idle = YoungilMotion(seed:7)
+    var still = 0.0, previous = YoungilPose()
+    for n in 0..<(30*180) {
+        let t = Double(n)/30
+        let p = idle.step(id,frames:moods[id]!,now:t)
+        if id == "processing", let move = idle.playing { precondition(move.light,"\(move) over typing") }
+        if id == "sleeping", let move = idle.playing { precondition([.ear,.wag].contains(move)) }
+        let body = abs(p.ly-previous.ly) + abs(p.ry-previous.ry) + abs(p.y-previous.y) + abs(p.nod-previous.nod)
+        let moved = body + abs(p.gazeX-previous.gazeX) + abs(p.tail-previous.tail)*40 + abs(p.left-previous.left)*10
+        still = moved < 0.02 ? still+1.0/30 : 0
+        if id != "sleeping" { precondition(still < 6,"\(id) frozen at \(t)") }
+        previous = p
+        if n % 37 == 0 { autoreleasepool { inspect(rig.frame(p,cap:blue,now:t)!,id) } }
+    }
+    let played = idle.history
+    precondition(played.count >= 6 && Set(played).count >= (id == "sleeping" ? 2 : 3),"\(id) \(played)")
+    precondition(zip(played,played.dropFirst()).allSatisfy { $0 != $1 },"\(id) \(played)")
+    if id == "calm" { precondition(idle.blinks > 30 && idle.doubles > 2,"blinks \(idle.blinks) \(idle.doubles)") }
+    print("Youngil", id, played.count, "moves", Set(played).count, "kinds", idle.blinks, "blinks", idle.doubles, "double")
+}

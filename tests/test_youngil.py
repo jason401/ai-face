@@ -24,6 +24,18 @@ class YoungilContracts(unittest.TestCase):
         self.assertEqual(len(actions), 78)
         self.assertIn('appName:"'+stream.AVATAR_APP+'"', (ROOT / 'app/macos/Youngil.swift').read_text())
 
+    def test_groups(self):
+        # The rig's group postures follow the catalog groups, one group per mood.
+        source = (ROOT / 'app/macos/YoungilBehavior.swift').read_text()
+        table = source[source.index('static let groups'):source.index('static let groupOf')]
+        swift = {g: re.findall(r'"([a-z_]+)"', ids) for g, ids in re.findall(r'"([a-z]+)": \[([^\]]*)\]', table)}
+        catalog = {}
+        for m in moods.CATALOG:
+            catalog.setdefault(moods.GROUP_IDS[m[3]], []).append(m[0])
+        self.assertEqual(swift, catalog)
+        for g in catalog:
+            self.assertIn('"'+g+'": YoungilPosture(', source)
+
     def test_screen_priority_and_sleep(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as temp, patch.object(moods, 'SETTINGS', Path(temp)/'s.json'):
@@ -60,7 +72,7 @@ def build_fixture(tmp):
     swift = ROOT / 'app/macos'
     exe = Path(tmp) / 'check'
     paths = ['Face', 'StreamEncoder', 'YoungilArt', 'YoungilRender', 'YoungilActions', 'YoungilMotion',
-             'YoungilPreference', 'YoungilMenuIcon']
+             'YoungilBehavior', 'YoungilPreference', 'YoungilMenuIcon']
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-O', '-o', exe,
                     *(swift / (p+'.swift') for p in paths),
                     ROOT / 'tools/tests/youngil_check/MenuIcon.swift',

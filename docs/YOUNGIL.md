@@ -27,6 +27,16 @@
 - 펌웨어는 스트리밍 중 대기 시간을 멈춘다. 자동 사진은 Mac에서 시계를 합성하고, 타이머와 알람, 절전용 수면, 시계와 모닥불은 보드에 넘긴다. 스트리밍 미지원 보드와 Mac 연결 전 화면은 기존 펌웨어 동작을 유지한다.
 - 기본 애니메이션은 내장 파츠만 사용한다. 실행 시 모델 호출이나 원화 다운로드가 없다.
 
+## 모션 구조
+
+세 층으로 합성한다(`YoungilMotion.swift`, `YoungilBehavior.swift`).
+
+- 자율층: 호흡과 흔들림 tempo는 seed 고정 noise로 조금씩 흔들려 정확한 반복이 없다. 깜빡임은 2.2–5.2초 랜덤 간격, 20% 확률로 두 번. 시선은 1.2–3.6초마다 랜덤 목표(35%는 정면)로 옮기고 머리가 0.14초 늦게 따라온다. 몸통 lean, 몸이 뜨고 내릴 때 귀와 꼬리가 늦게 반응한다.
+- mood층: 78개 mood는 `moods.py`의 11개 그룹 posture(자세·호흡·시선 범위·fidget 표·간격) 위에 mood별 얼굴과 pose를 얹는다. 그룹 표는 `test_groups`가 `moods.py`와 대조한다.
+- 행동층: 20개 move(hop, wave, nod, … peek)는 준비(dip) → 동작(overshoot) → 멈춤 → 정리 envelope를 가지고 mood pose에서 시작해 mood pose로 끝난다. mood 진입 시 그룹 대표 move를 1회(mood keyframe에 자체 진입 동작이 있으면 생략), 이후 그룹 간격마다 가중치로 fidget을 고르고 직전 move는 다시 고르지 않는다. 손을 쓰는 mood(타이핑·읽기·말하기 등)는 손과 몸을 건드리지 않는 move만, 잠·기절은 귀와 꼬리만 움직인다.
+
+미리보기: `tools/youngil_gif/run.sh <출력 폴더> [비교 revision] [fps]`가 이전 revision과 작업 트리를 나란히 놓은 `youngil-compare.gif`와 move 시트 `youngil-moves.gif`를 만든다(ffmpeg 필요, gifsicle 있으면 압축).
+
 ## 검증
 
-`test-youngil`은 임시 HOME에서 실제 Swift 렌더러로 78종, 6,006쌍, 동일 ID, 추가 중단, 한 시간의 가상 시계와 240px 경계를 검사한다. 메뉴바는 24pt @2x에서 머리 크기, 모자 색, 깜빡임, 타이머, 흑백 및 78개 대표 표정을 검사한다. `youngil-preview`는 임시 폴더에 검사용 프레임과 메뉴바의 기본 이미지(`menu-default.png`), 상태 비교표(`menu-states.png`), 표정 모음(`menu-expressions.png`)을 남긴다. `youngil-live`는 선택 실행하는 USB 검사다. 설치 앱이 연결한 빈 얼굴 화면에서만 12초간 테스트 렌더러의 최신 JPEG를 전송하고 세션을 반환한다. ACK 간격에는 유휴 15Hz 구간도 포함된다. 보드 통계는 광학 지연이나 실제 사용자 거리에서의 구분성을 측정하지 않는다.
+`test-youngil`은 임시 HOME에서 실제 Swift 렌더러로 78종, 6,006쌍, 동일 ID, 추가 중단, 한 시간의 가상 시계와 240px 경계를 검사한다. mood별 3분 검사로 calm·processing·sad·sleeping이 멈추지 않고 fidget이 여러 종류이며 연속 반복이 없는지, 깜빡임에 두 번 깜빡임이 섞이는지 확인한다. 메뉴바는 24pt @2x에서 머리 크기, 모자 색, 깜빡임, 타이머, 흑백 및 78개 대표 표정을 검사한다. `youngil-preview`는 임시 폴더에 검사용 프레임과 메뉴바의 기본 이미지(`menu-default.png`), 상태 비교표(`menu-states.png`), 표정 모음(`menu-expressions.png`)을 남긴다. `youngil-live`는 선택 실행하는 USB 검사다. 설치 앱이 연결한 빈 얼굴 화면에서만 12초간 테스트 렌더러의 최신 JPEG를 전송하고 세션을 반환한다. ACK 간격에는 유휴 15Hz 구간도 포함된다. 보드 통계는 광학 지연이나 실제 사용자 거리에서의 구분성을 측정하지 않는다.

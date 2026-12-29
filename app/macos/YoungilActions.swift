@@ -1,11 +1,14 @@
 import Foundation
 
 extension YoungilPose {
-    mutating func act(_ id: String, _ t: Double, flight: Double, keyboard previous: Double) {
-        let wave = sin(t*5), quick = sin(t*13), bob = pulse(t,0.48)
+    /// The mood layer: a held pose and the mood's own entry beat over the group posture.
+    /// `wave` and `quick` are drifting oscillators (about 5 and 13 rad/s), never an exact loop.
+    mutating func act(_ id: String, _ t: Double, flight: Double, keyboard previous: Double,
+                      wave: Double, quick: Double) {
+        let bob = pulse(t,0.48)
         switch id {
         case "calm":
-            smile = 17; tilt = 0.025*sin(t*1.3)
+            smile = 17
             if t < 0.35 { left = 1; right = 1; eyes = Eye.normal }
         case "listening":
             tilt = -0.14; ear = -3; nod = 5*(pulse(t-0.16,0.38)+pulse(t-0.62,0.38))
@@ -31,7 +34,7 @@ extension YoungilPose {
             ear = 5; eyes = Eye.normal; fx = FX_SWEAT
             if flight > 0 && flight < 0.37 { pair(56,124) }
         case "sleeping":
-            y = 18+sin(t*1.6); nod = 6; tilt = -0.13; ear = 6; tail = 0.16
+            y = 18+y/1.3; nod = 6; tilt = -0.13; ear += 6; tail = 0.16
             stride = 6; pair(19,196); left = 0; right = 0; eyes = Eye.normal; fx = FX_ZZZ
         case "waking":
             let stretch = pulse(t-0.15,2.0)
