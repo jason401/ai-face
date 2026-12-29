@@ -9,6 +9,7 @@ final class StatusController: NSObject, FacePanelActions {
     let fire = Campfire()
     var view = FaceView()
     private var appColorKey: String?
+    private var resting = true
     var name = L("Starting…")
     var board = false
     var moods: [String: [String: Any]] = [:]
@@ -220,6 +221,7 @@ final class StatusController: NSObject, FacePanelActions {
         let kind = (v["kind"] as? String) ?? "face"
         if kind == "fire" && view.kind != "fire" { fire.warmUp() }   // flames already up
         view.kind = kind
+        resting = v["resting"] as? Bool == true
         view.owner = (v["owner"] as? String) ?? "user"
         appColorKey = v["app_color_key"] as? String
         if let e = v["emotion"] as? String, !e.isEmpty { applyEmotion(e) }
@@ -283,7 +285,7 @@ final class StatusController: NSObject, FacePanelActions {
         }
         lastChange = change
         name = (v["name"] as? String) ?? ""
-        if Youngil2D.enabled && kind == "face" && v["resting"] as? Bool == true { name = L("Youngil") }
+        if Youngil2D.menuIcon && kind == "face" && resting { name = L("Youngil") }
         board = (v["board"] as? Bool) ?? false
         Face3D.view = view
         Face3D.appColorKey = appColorKey
@@ -336,9 +338,15 @@ final class StatusController: NSObject, FacePanelActions {
         animator.step(now)
         if view.kind == "fire" { fire.step() }
         let side = NSStatusBar.system.thickness
-        let face = renderFace(side: side, inset: 2, view: menuBarView, pose: animator.pose, fire: fire, now: now,
-                              offset: bounce(now))
-        item.button?.image = Transcriber.shared.capturing ? Self.recDot(face) : face
+        let face: NSImage
+        if Youngil2D.menuIcon && view.kind == "face" {
+            let pose = resting ? YoungilMenuIcon.restingPose(now: now) : animator.pose
+            face = YoungilMenuIcon.image(side: side, view: menuBarView, pose: pose, now: now, offset: bounce(now))
+        } else {
+            face = renderFace(side: side, inset: 2, view: menuBarView, pose: animator.pose, fire: fire,
+                              now: now, offset: bounce(now))
+        }
+        item.button?.image = Transcriber.shared.capturing ? withRecordingDot(face) : face
         if let face = item.button?.window?.frame, API.shared.ready {
             panel.tick(face: face, now: now)
         }
@@ -432,21 +440,6 @@ final class StatusController: NSObject, FacePanelActions {
         m.set(\.videoError, error)
         m.set(\.videoCanPlay, canPlay)
         m.set(\.videoCanPause, canPause)
-    }
-
-    /// The face with a small red dot while AI Face Listener transcribes (macOS's orange microphone dot
-    /// shows too; this one says it is ours).
-    static func recDot(_ face: NSImage?) -> NSImage? {
-        guard let face = face else { return nil }
-        let size = face.size
-        return NSImage(size: size, flipped: false) { rect in
-            face.draw(in: rect)
-            let d = max(5, size.width * 0.28)
-            let dot = NSRect(x: size.width - d, y: size.height - d, width: d, height: d)
-            NSColor.systemRed.setFill()
-            NSBezierPath(ovalIn: dot).fill()
-            return true
-        }
     }
 
     /// A click: the panel.

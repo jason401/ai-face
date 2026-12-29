@@ -548,7 +548,7 @@ struct AITab: View {
                         .help(L("For an app that is not listed: makes a key just for it and shows what to paste into its MCP settings. Disconnect here stops it."))
                 }
                 SettingsNote(text: store.aiNotice.isEmpty ? L("Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request.") : store.aiNotice, lines: 3)
-                    .help(L("Click the color dot beside an app to change its Mac menu bar face ring."))
+                    .help(L("Click the color dot beside an app to change the color of Youngil’s cap or the Classic ring in the menu bar."))
             }
 
             SettingsCard(title: L("AI access")) {

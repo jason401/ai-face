@@ -123,12 +123,12 @@ final class FaceAnimator {
 }
 
 // Draws one face in a 240x240 space (y down), like the LCD.
-func drawFaceFeatures(_ p: Pose, _ now: Double) {
+func drawFaceFeatures(_ p: Pose, _ now: Double, compact: Bool = false) {
     let col = rgb(p.rgb[0], p.rgb[1], p.rgb[2])
     let sx = p.v[P.shake] * sin(now * 71.0), sy = p.v[P.shake] * 0.6 * cos(now * 93.0)
     let ey = 90 + p.v[P.y] + sy
     let ex = [80 + p.v[P.x] + sx, 160 + p.v[P.x] + sx]
-    let LINE = 9.0
+    let LINE = compact ? 11.0 : 9.0
 
     if p.fx & FX_BLUSH != 0 {
         rgb(240, 100, 140).setFill()
@@ -194,9 +194,11 @@ func drawFaceFeatures(_ p: Pose, _ now: Double) {
             path.move(to: pt(x - 8 * d, ey - 9)); path.line(to: pt(x + 8 * d, ey)); path.line(to: pt(x - 8 * d, ey + 9))
             path.stroke()
         default:   // normal
-            let h = max(3, 17 * open / 100)
-            NSBezierPath(roundedRect: NSRect(x: x - 12, y: ey - h, width: 24, height: h * 2),
-                         xRadius: CGFloat(min(11, h)), yRadius: CGFloat(min(11, h))).fill()
+            let h = compact ? max(4, 20 * open / 100) : max(3, 17 * open / 100)
+            let w = compact ? 9.0 : 12.0
+            let radius = min(11, w, h)
+            NSBezierPath(roundedRect: NSRect(x: x - w, y: ey - h, width: 2 * w, height: h * 2),
+                         xRadius: radius, yRadius: radius).fill()
         }
     }
     col.setStroke()
@@ -517,6 +519,19 @@ func ownerColor(_ owner: String) -> NSColor {
     case "gpt": return .systemGreen
     case "other": return rgb(90, 200, 250)
     default: return rgb(255, 255, 255)
+    }
+}
+
+/// The status item's recording indicator stays fixed while the face moves.
+func withRecordingDot(_ face: NSImage) -> NSImage {
+    let size = face.size
+    return NSImage(size: size, flipped: false) { rect in
+        face.draw(in: rect)
+        let d = max(5, size.width * 0.28)
+        let dot = NSRect(x: size.width - d, y: size.height - d, width: d, height: d)
+        NSColor.systemRed.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+        return true
     }
 }
 

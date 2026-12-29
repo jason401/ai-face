@@ -44,7 +44,7 @@
 "Copy JSON again" = "JSON 다시 복사";
 "Copied the MCP settings with a new key. Paste them into that app's MCP settings." = "새 열쇠가 든 MCP 설정을 복사했어요. 그 앱의 MCP 설정에 붙여 넣으세요.";
 "Which AI may use which tool is set in each connected app. Disconnect stops that app from its next request." = "어느 AI가 어떤 도구를 쓸지는 연결한 앱에서 정해요. 해제하면 그 앱은 다음 요청부터 아무것도 못 해요.";
-"Click the color dot beside an app to change its Mac menu bar face ring." = "앱 옆의 색 점을 누르면 Mac 메뉴 막대 얼굴의 테두리 색을 바꿀 수 있어요.";
+"Click the color dot beside an app to change the color of Youngil’s cap or the Classic ring in the menu bar." = "앱 옆의 색 점을 누르면 메뉴바에서 영일이 모자나 클래식 얼굴 테두리의 색을 바꿀 수 있어요.";
 "Change %@ color…" = "%@ 색 바꾸기…";
 "%@ Color" = "%@ 색";
 "Other Color…" = "다른 색…";

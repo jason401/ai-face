@@ -5,7 +5,8 @@ import CoreMedia
 /// the ordinary video controls (including Play again) entirely independent.
 enum Youngil2D {
     static var choice = YoungilPreference.classic
-    static var enabled: Bool { choice == YoungilPreference.youngil && !Face3D.wanted }
+    static var menuIcon: Bool { choice == YoungilPreference.youngil }
+    static var enabled: Bool { menuIcon && !Face3D.wanted }
     static let stream = VideoStreamController(makeSource: { _ in YoungilSource() }, appName:"AI Face Youngil")
     static let motion = YoungilMotion()
     private static var retry = 0.0
@@ -99,7 +100,7 @@ enum Youngil2D {
         let pose = motion.step(current,frames:frames,now:now)
         let cap: NSColor
         if let key = colorKey { cap = AppRingColors.shared.color(for:key) }
-        else if owner == "user" { cap = AppRingColors.color(from:0x246BFF) }
+        else if owner == "user" { cap = YoungilMenuIcon.blue }
         else { cap = ownerColor(owner) }
         return renderer?.frame(pose,cap:cap,now:now)
     }
@@ -110,7 +111,7 @@ enum Youngil2D {
             let rig = YoungilMotion(), list = framesOf(mood)
             _ = rig.step(id,frames:list,now:0)
             let pose = rig.step(id,frames:list,now:id == "happy" ? 0.44 : 0.65)
-            image = renderer?.frame(pose,cap:AppRingColors.color(from:0x246BFF),now:0.65)
+            image = renderer?.frame(pose,cap:YoungilMenuIcon.blue,now:0.65)
         } else {
             image = stream.previewImage ?? sample(ProcessInfo.processInfo.systemUptime)
         }

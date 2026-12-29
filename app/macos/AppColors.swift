@@ -259,6 +259,9 @@ private struct AppColorEditor: View {
     private var sample: NSImage {
         var view = FaceView()
         view.ringColor = colors.color(for: colorKey)
+        if Youngil2D.menuIcon {
+            return YoungilMenuIcon.image(side: 58, view: view, pose: YoungilMenuIcon.restingPose(now: 0), now: 0)
+        }
         return renderFace(side: 58, inset: 0, view: view, pose: Self.pose, fire: Self.fire, now: 0)
     }
 

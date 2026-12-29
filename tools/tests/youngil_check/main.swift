@@ -28,6 +28,7 @@ if args.contains("--pipe") {
     }
     exit(0)
 }
+try checkMenuIcon(moods, output: args.count > 3 ? URL(fileURLWithPath: args[3]) : nil)
 var samples = 0
 let sequence = ["calm","listening","thinking","processing","happy","worried","calm"]
 var elapsed = 0.0

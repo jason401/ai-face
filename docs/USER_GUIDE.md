@@ -20,9 +20,9 @@ The interface follows the Mac's preferred language: Korean on Korean systems and
 
 ## Youngil (Beta)
 
-On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The small menu bar glyph stays compact. Upgrades keep Classic and the existing 3D switch. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch. The cube button still controls 3D.
+On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The menu bar shows just Youngil’s head, even when 3D is on. Before you choose an expression, Youngil smiles and blinks. Upgrades keep Classic and the existing 3D switch. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch. The cube button still controls 3D.
 
-The cap uses the connected app's ring color and defaults to blue for manual choices. All 78 expression IDs work as before. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
+The cap uses the connected app's color and defaults to blue for manual choices. All 78 expression IDs work as before. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
 
 ## Menu bar panel
 
@@ -35,7 +35,7 @@ Everything is in one panel under the menu bar face.
 
 Inside the panel:
 
-- Click the large face for all 78 expressions (the panel switches to a grid; **← Back** returns). Recent manual picks appear first; a manual selection uses a white ring.
+- Click the large face for all 78 expressions (the panel switches to a grid; **← Back** returns). Recent manual picks appear first; a manual selection uses a blue cap on Youngil or a white ring on Classic.
 - The **Campfire** and **Clock** buttons stay active until another expression arrives.
 - **Timer** offers 5, 25 or 50 minutes; **Custom…** asks for the minutes right in the panel. **Cancel timer** appears while one runs.
 - **Keep awake** offers 1, 2 or 4 hours. Active sessions show remaining time and a small sun above the face. It appears only after keep awake is set up in Settings.
@@ -45,7 +45,7 @@ Inside the panel:
 - **Shared folders**: drop folders on the dashed line, click a folder to open it in Finder, use its switch to pause it, or right-click for more.
 - **Settings** and **Quit** share the bottom row. When an update is available, a card above them shows **New version** with its short hash and a blue **Update** button (the same card as Cats in Menubar; only the button takes the click). During installation the card shows the same four steps as Settings (Fetch, Test, Build, Install). After a failure the bar turns red and **Update failed** with **Retry** appears below it.
 
-Default ring colors are orange for Claude, green for GPT, sky blue for other connected apps and white for manual selection. Choose a different Mac menu bar ring color for each app in **Settings → AI → Connected apps**. A board with older firmware shows other apps' faces with a white ring (or the earlier gold) until its firmware is updated. Timers use a progress ring. Expression changes can bounce or shake. Working expressions such as processing and reading return to calm after three minutes without a new expression.
+Youngil’s cap and the Classic ring default to orange for Claude, green for GPT and sky blue for other connected apps. The timer follows the face outline and leaves the cap visible. Choose a different menu bar color for each app in **Settings → AI → Connected apps**. A board with older firmware shows other apps' faces with a white ring (or the earlier gold) until its firmware is updated. Expression changes can bounce or shake. Working expressions such as processing and reading return to calm after three minutes without a new expression.
 
 ## Settings
 
@@ -113,7 +113,7 @@ Open **Settings → History → Saved history** and turn on **Sync history** on 
 
 On first enable, choose whether to import existing records. If you manually copied the same history to more than one Mac, use **Import existing** on one and **New records only** on the others. Turning sync off keeps saved local and cloud copies. Deleting this Mac’s history propagates when sync is enabled again. History sync copies expression records, including timestamps and who selected the expression, plus a generated device ID and the Mac’s network name, which labels the device in History. These are stored in your iCloud Drive. Conversation text stays out of history.
 
-Select the color dot in **Settings → AI → Connected apps** to change that app’s ring in the menu bar and its color across History, including past records. Each Mac uses its own color for shared records. A record keeps its app even if that app quits or disconnects. The ESP32 uses the USB-connected Mac’s color after a one-time firmware update. Older firmware uses its built-in colors.
+Select the color dot in **Settings → AI → Connected apps** to change that app’s cap or ring color in the menu bar and its color across History, including past records. Each Mac uses its own color for shared records. A record keeps its app even if that app quits or disconnects. The ESP32 uses the USB-connected Mac’s color after a one-time firmware update. Older firmware uses its built-in colors.
 
 The sync code stores date-based JSONL files and a versioned, checksummed manifest for each Mac. It replaces its cache of another Mac only after verifying a complete generation. Missing files and failed downloads preserve the last verified copy.
 
@@ -123,8 +123,8 @@ Permissions work like Notion's or Google's MCP servers. **AI Face** decides what
 
 - **Connected apps.** Each **Connect** writes a new key for that app into its MCP entry (`AIFACE_KEY`). Follow the instruction on the gray **Registered** row: quit Claude desktop (⌘Q) and reopen it, restart Codex, start a new Claude Code session, or enable AI Face in AI Illuminati. After the app uses its key, the row turns green and shows **Connected** with the last-used time. **Disconnect** removes the key and refuses the app's next request, even if its server is still running. AI Face stores only a hash of the key (`connections.json`). The settings files that hold a key are readable only by you. A disconnected app gets an error with the reason.
 - **Codex.** Connect also writes tool rules into `~/.codex/config.toml`: `default_tools_approval_mode = "writes"` (read-only tools run, others ask), face tools and calendar changes run without asking (AI Face asks before calendar changes itself), firmware update and keep awake always ask.
-- **App colors.** Click the color dot beside an app to preview and change its Mac menu bar ring. Choose a swatch, open **Other Color…**, or click **Use Default**. Changes apply as you pick. The four built-in rows keep their choices when reconnected. Each manually added connection has its own choice. Custom colors appear in the Mac's color style when the app uses its connection key.
-- **AI Illuminati.** Connect writes the same form of MCP entry as for Claude desktop into `~/Library/Application Support/AI Illuminati/mcp.json` (other servers in it are kept). When connecting for the first time on a new Mac, open **AI Illuminati → Settings → MCP** and click **Enable** for **ai-face** once. Its row in AI Face appears as **Not installed** until AI Illuminati has made its data folder. Its default ring is sky blue. Set its tool permissions in AI Illuminati.
+- **App colors.** Click the color dot beside an app to preview and change its menu bar cap or ring color. Choose a swatch, open **Other Color…**, or click **Use Default**. Changes apply as you pick. The four built-in rows keep their choices when reconnected. Each manually added connection has its own choice. Custom colors appear in the Mac's color style when the app uses its connection key.
+- **AI Illuminati.** Connect writes the same form of MCP entry as for Claude desktop into `~/Library/Application Support/AI Illuminati/mcp.json` (other servers in it are kept). When connecting for the first time on a new Mac, open **AI Illuminati → Settings → MCP** and click **Enable** for **ai-face** once. Its row in AI Face appears as **Not installed** until AI Illuminati has made its data folder. Its default color is sky blue. Set its tool permissions in AI Illuminati.
 - **Claude Code.** Connect registers it user-scoped (the `claude` command or the copy inside Claude's Code tab) and adds matching allow / ask / deny rules to `~/.claude/settings.json`; only the rules AI Face added are ever removed.
 - **Old limits.** Earlier versions allowed each AI per feature (for example GPT could not read mail). The update moves those limits into each app's own tool rules where AI Face can write and read them back (Codex, Claude Code). For Claude desktop, AI Illuminati and other apps it cannot, so AI Face keeps applying them to that connection (**Old limits kept**) until you click **Lift**. Updating never widens what an AI could do.
 - **Connect another app…** copies an MCP entry with a new key (`AIFACE_KEY` in `env`) for a local stdio MCP client. The gray **Not used yet** row asks you to paste the entry into the app's MCP settings. Connections made by an earlier version for apps without their own button now appear here with the same key. For compatibility with older servers, keyless requests keep their old per-AI limits while an automatically registered connection is still waiting to use its key. Keys made for pasting are excluded from that check.
