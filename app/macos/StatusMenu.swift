@@ -118,10 +118,12 @@ final class StatusController: NSObject, FacePanelActions {
         }
         if folderPolls % 15 == 0 { loadFolders() }
         folderPolls += 1
-        API.shared.getJSON("view") { [weak self] json in
+        let activity = Youngil2D.sampleActivity()
+        let headers = ["X-Youngil-Idle": activity?.header ?? "off"]
+        API.shared.getJSON("view", headers: headers) { [weak self] json in
             guard let self = self else { return }
             self.polling = false
-            if let v = json as? [String: Any] { self.apply(v) }
+            if let v = json as? [String: Any] { self.apply(v, activity: activity) }
         }
     }
 
@@ -218,7 +220,7 @@ final class StatusController: NSObject, FacePanelActions {
         animator.show(id, frames: framesOf(mood))
     }
 
-    func apply(_ v: [String: Any]) {
+    func apply(_ v: [String: Any], activity: YoungilActivity? = nil) {
         fire.setWeather((v["weather"] as? [String: Any]) ?? [:])
         let kind = (v["kind"] as? String) ?? "face"
         if kind == "fire" && view.kind != "fire" { fire.warmUp() }   // flames already up
@@ -280,7 +282,7 @@ final class StatusController: NSObject, FacePanelActions {
         }
         let emotion = (v["emotion"] as? String) ?? ""
         let change = "\(kind)|\(emotion)|\(view.owner)"
-        if !lastChange.isEmpty && change != lastChange {
+        if !lastChange.isEmpty && change != lastChange && !(Youngil2D.enabled && resting) {
             bounceStart = now
             bounceShake = StatusController.SHAKE_MOODS.contains(emotion)
             if view.owner == "user" { loadRecent() }
@@ -293,7 +295,7 @@ final class StatusController: NSObject, FacePanelActions {
         Face3D.appColorKey = appColorKey
         Face3D.emotion = pendingEmotion
         Face3D.keepUp(board: board, now: now)
-        Youngil2D.update(v, now:now)
+        Youngil2D.update(v, now:now, activity:activity)
         item.button?.toolTip = "AI Face · \(name) · \(ownerName(view.owner))"
     }
 
@@ -321,6 +323,7 @@ final class StatusController: NSObject, FacePanelActions {
     }
 
     func ownerName(_ owner: String) -> String {
+        if Youngil2D.enabled && resting && view.kind == "face" { return L("Free play") }
         switch owner {
         case "claude": return L("Chosen by Claude")
         case "gpt": return L("Chosen by GPT")

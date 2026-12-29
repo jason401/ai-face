@@ -64,6 +64,7 @@ final class YoungilMotion {
     private var lastJump = 0.0
     private var rng: YoungilRandom
     private let seed: UInt64
+    private var autonomous = false
     private var nextMove = 0.8
     private var moveStart = 0.0, moveSide = 1.0
     private(set) var playing: YoungilMove?
@@ -112,13 +113,14 @@ final class YoungilMotion {
         start(move, now); moveSide = side
     }
 
-    func step(_ id: String, frames: [Frame], now: Double) -> YoungilPose {
+    func step(_ id: String, frames: [Frame], now: Double, life: YoungilLife? = nil) -> YoungilPose {
         if last == nil { origin = now }
         let dt = min(0.25, max(0, now-(last ?? now)))
         last = now
         let clock = now-origin
         let posture = YoungilBehavior.posture(id)
-        if id != mood {
+        if id != mood || autonomous != (life != nil) {
+            autonomous = life != nil
             if let start = launch, now < start { launch = nil }
             if id == "happy" && launch == nil { launch = now + (pose.keyboard > 0.1 ? 0.42 : 0.23) }
             if mood == "processing" { releaseAt = now }
@@ -168,8 +170,10 @@ final class YoungilMotion {
             target.keyboard = pose.keyboard
             target.hands(94,157,146,157)
         }
-        // Moves: one entry beat, then weighted fidgets at random gaps.
-        if playing == nil && now >= nextMove && launch == nil {
+        if let life {
+            if let move = life.next(now: now, busy: playing != nil, last: history.last) { start(move, now) }
+            life.apply(&target, now: now)
+        } else if playing == nil && now >= nextMove && launch == nil {
             let entry = t < 1.5 && !YoungilBehavior.ownEntry.contains(id) ? posture.entry : nil
             if let move = entry ?? pick(id) { start(move, now) }
             nextMove = .infinity

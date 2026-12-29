@@ -1,25 +1,23 @@
 import Foundation
 
-/// The 3D switch remains independent. Resolve this choice before the server creates
-/// settings, its discovery file, or the launch log. Never infer an upgrade from a missing key.
 enum YoungilPreference {
     static let key = "face2DCharacter"
     static let closeUpKey = "youngilCloseUp"
     static let youngil = "youngil"
     static let classic = "classic"
+    private static let migrated = "youngilDefaultV1"
 
-    static func resolve(_ defaults: UserDefaults, support: URL) -> String {
-        if let saved = defaults.string(forKey:key) { return saved == youngil ? youngil : classic }
-        let files = FileManager.default
-        let legacy = support.deletingLastPathComponent().appendingPathComponent("ESP32Face")
-        let lived = ["app-launch.log","controller.json","settings.json","history","moods.json",
-                     "face_modes.json","connections.json","update.json","connected-app-colors.json"]
-        let existing = files.fileExists(atPath:legacy.path) ||
-            lived.contains { files.fileExists(atPath:support.appendingPathComponent($0).path) } ||
-            ["face3dOn","face3dLook","connectedAppRingColors"].contains { defaults.object(forKey:$0) != nil }
-        let result = existing ? classic : youngil
-        defaults.set(result, forKey:key)
-        return result
+    static func resolve(_ defaults: UserDefaults) -> String {
+        // Old builds saved both automatic and explicit Classic identically.
+        // Mark the migration complete even if 3D is currently selected.
+        let saved = defaults.string(forKey: key)
+        if !defaults.bool(forKey: migrated) {
+            let choice = defaults.bool(forKey: "face3dOn") ? (saved ?? classic) : youngil
+            defaults.set(choice, forKey: key)
+            defaults.set(true, forKey: migrated)
+            return choice
+        }
+        return saved == classic ? classic : youngil
     }
 
     static func resolveCloseUp(_ defaults: UserDefaults) -> Bool {

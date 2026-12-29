@@ -20,7 +20,9 @@ The interface follows the Mac's preferred language: Korean on Korean systems and
 
 ## Youngil (Beta)
 
-On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The menu bar shows just Youngil’s head. Before you choose an expression, Youngil smiles and blinks. Upgrades keep Classic. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch.
+The panel, expression picker and connected JPEG-streaming LCD default to Youngil. The menu bar shows his head. The first launch after this change switches existing 2D users to Youngil once, including previous Classic selections. It preserves 3D users’ settings. Choose **Settings → Appearance → 2D character → Classic** to switch back. Your choice persists.
+
+Between commands Youngil looks around, plays and daydreams. He moves less during sustained activity and at night. A manual expression stays selected until the next command and gets five seconds of priority over a concurrent AI request. AI work expressions have a three-minute window. Other AI reactions and the update greeting last 12 seconds. Timers, alarms and dedicated screens keep display priority.
 
 Youngil starts in **Full body** view. Click the person icon under **Video** to switch the LCD and panel together. The highlighted portrait icon means **Upper-body close-up** is on. Click again to return to full body. AI Face remembers your choice in **Settings → Appearance → Framing**. The button is available when Youngil is the 2D character and 3D is off.
 
@@ -81,7 +83,7 @@ This optional feature holds a MacBook awake for a limited time, including with t
 
 ### Screen savers
 
-After the configured idle interval, choose sleepy → sleeping, analog clock, the selected board photo, photo slideshow, pixel-art campfire, or no screen saver. The default becomes sleepy after N minutes and sleeping after 2N minutes.
+After the configured idle interval, choose sleepy → sleeping, analog clock, the selected board photo, photo slideshow, pixel-art campfire, or no screen saver. With the sleep saver, Youngil gets sleepy after N minutes without Mac input and sleeps after 2N minutes (10 and 20 by default). Locking the Mac puts an idle Youngil to sleep. A fresh command takes priority. When you return after at least three minutes away or unlock the Mac, an idle Youngil stretches and waves. The app uses only elapsed time and lock status, locally and without recording input. Other savers and Classic retain their expression-based timing.
 
 **Clock design** (Settings → Appearance → Face) picks how the board draws the clock screen and the clock screen saver: Classic, Minimal, Railway, Roman numerals, Numbers, Chronograph, Rings, Digital, Radar or Hangul words (a Korean word clock). Digital and Chronograph also show the date. The menu bar keeps the simple clock. Needs the board's PSRAM (Update firmware switches it on); without it the board shows Classic.
 

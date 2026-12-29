@@ -20,6 +20,8 @@ from . import moods as face_modes
 
 
 WORKING_LIMIT = 180   # seconds a working mood may stay before the face returns to calm
+MANUAL_PRIORITY = 5
+REACTION_TIME = 12
 RING_REFRESH = 3     # recover the RAM-only color if the board resets without dropping USB
 
 
@@ -38,6 +40,9 @@ class Device:
         self.mode = ''
         self.emotion = ''
         self.face_revision = 0
+        self.youngil_activity = None
+        self.manual_face = None
+        self.expression_at = 0.0  # a swipe resets the saver clock, not this command clock
         self.owner = ''  # user / claude / gpt / other: who chose the current face
         self.app_color_key = None  # the connected app's Mac color preference
         self.owner_colors = 3   # owner ring colors the board knows (OWNERS reply), set in prepare()
@@ -641,6 +646,7 @@ class Device:
         if mode == 'FIRE':
             if self.fd is not None:
                 self.exchange('FIRE', 'OK FIRE')
+            self.manual_face = None
             self.mode, self.emotion, self.screen = 'FIRE', '', 'fire'
             self.message = T('모닥불을 피웠습니다.', 'Campfire lit.')
             return
@@ -654,6 +660,7 @@ class Device:
             self.sync_time(dt)
             self.exchange('CLOCK', 'OK CLOCK')
         self.mode = 'CLOCK'
+        self.manual_face = None
         self.emotion = ''
         self.screen = 'clock'
         self.message = T('시계를 설정했습니다.', 'Clock shown.')
@@ -709,7 +716,10 @@ class Device:
                 self.close()
         self.owner, self.app_color_key = owner, app_color_key
         self.emotion, self.screen, self.changed = preset['id'], 'face', time.time()
+        self.expression_at = self.changed
         self.face_revision += 1
+        if owner == 'user':
+            self.manual_face = (self.emotion, self.changed) if record else None
         if record:
             history.record(owner, preset['id'], app=app_color_key, app_name=app_name)
         self.mode = preset['name']
@@ -726,10 +736,38 @@ class Device:
         calm = next(m for m in face_modes.emotions() if m['id'] == 'calm')
         changed = self.changed
         self.show_emotion(calm, self.owner, record=False, app_color_key=self.app_color_key)
+        self.expression_at = 0.0  # watchdog reset, no new reaction
         self.changed = changed   # the screen saver keeps counting from the AI's last change
         return True
 
-    def view(self, now=None):
+    def set_youngil_activity(self, value):
+        """Only the authenticated app poll supplies a sample. Never save it to disk."""
+        if value == 'locked':
+            idle = float('inf')
+        elif value.isascii() and value.isdecimal() and len(value) <= 6:
+            idle = int(value)
+        else:
+            self.youngil_activity = None
+            return
+        self.youngil_activity = (time.monotonic(), idle)
+
+    def youngil_idle(self):
+        # /view, stream_start and resume_avatar_saver must agree, even with the LCD off.
+        sample = self.youngil_activity
+        if sample is not None and time.monotonic() - sample[0] < 5:
+            return sample[1]
+        return None
+
+    def avatar_target(self, now):
+        # A manual pick gets its first five seconds even if an AI sends a
+        # command concurrently. Keep only the latest command behind it.
+        manual = self.manual_face
+        if manual and self.emotion and 0 <= now - manual[1] < MANUAL_PRIORITY and self.youngil_idle() is not None:
+            return dict(revision=self.face_revision, emotion=manual[0], owner='user', app_color_key=None)
+        return dict(revision=self.face_revision, emotion=self.emotion,
+                    owner=self.owner, app_color_key=self.app_color_key)
+
+    def view(self, now=None, *, youngil=True):
         """What the menu bar face should show now (mirrors the board, screen saver included)."""
         now = time.time() if now is None else now
         settings = face_modes.load_settings()
@@ -738,6 +776,26 @@ class Device:
         revision = self.face_revision
         kind, emotion = self.screen, self.emotion or 'sleeping'
         resting = not self.emotion
+        owner, color = self.owner or 'user', self.app_color_key
+        supported = self.stream_supported is not False and self.stream_jpeg is not False
+        can_show_avatar = supported and not self.flashing and (not self.streaming or self.stream_app == stream.AVATAR_APP)
+        mac_idle = self.youngil_idle() if youngil and can_show_avatar and kind == 'face' else None
+        showing_command = False
+        if mac_idle is not None:
+            # Direct picks stay until another command. Give work the existing
+            # watchdog window, and show results (including update happy) briefly.
+            target = self.avatar_target(now)
+            owner, color = target['owner'] or 'user', target['app_color_key']
+            emotion = target['emotion'] or 'calm'
+            manual = bool(self.emotion) and owner == 'user' and self.manual_face is not None
+            work = emotion in ('thinking', 'focused', 'listening', 'talking', 'on_it', *face_modes.WORKING)
+            start = self.expression_at
+            if owner != 'user' and self.manual_face and not work:
+                start = max(start, self.manual_face[1] + MANUAL_PRIORITY)
+            duration = WORKING_LIMIT if work and not manual else REACTION_TIME
+            showing_command = bool(self.emotion) and now - start < duration
+            if not manual and not showing_command:
+                resting, emotion, owner, color = True, 'calm', 'user', None
         photo, clock = -1, False
         if kind == 'photo':
             photo = self.current_photo
@@ -746,6 +804,10 @@ class Device:
             if timer and timer['end'] <= now:
                 changed = max(changed, timer['end'])   # the alarm woke the face, as on the board
             idle, after = now - changed, saver['after'] * 60
+            if saver['type'] == 'sleep' and mac_idle is not None:
+                idle = 0 if showing_command else mac_idle
+                if timer and timer['end'] <= now:
+                    idle = min(idle, now - timer['end'])
             if idle >= after:
                 resting = False
                 # Menu bar: the same saver as the board. Photos come from the Mac copies of
@@ -774,16 +836,14 @@ class Device:
         dark = kind == 'face' and not resting and emotion == 'sleeping' and settings['light']['off_sleeping']
         # A timed photo stays on the Mac stream, so slides and their clock do
         # not write PHOTO:SHOW (which persists the selected photo in flash).
-        supported = self.stream_supported is not False and self.stream_jpeg is not False
-        available = (supported and self.screen == 'face' and kind in ('face', 'photo')
-                     and not timer_visible and not dark and not self.flashing
-                     and (not self.streaming or self.stream_app == stream.AVATAR_APP))
+        available = (can_show_avatar and self.screen == 'face' and kind in ('face', 'photo')
+                     and not timer_visible and not dark)
         return dict(avatar_allowed=available, avatar_supported=supported, resting=resting, revision=revision,
                     kind=kind, photo=photo if kind == 'photo' else -1, photo_v=photo_v, clock=clock, mono=settings['mono'],
                     emotion=emotion if kind == 'face' else '',
                     name={'clock': T('시계', 'Clock'), 'fire': T('모닥불', 'Campfire'), 'photo': T('사진', 'Photo')}.get(kind)
                     or names.get(emotion, emotion),
-                    owner=self.owner or 'user', app_color_key=self.app_color_key, board=self.fd is not None,
+                    owner=owner, app_color_key=color, board=self.fd is not None,
                     timer=dict(left=left, total=timer['total'], color=timer['color']) if left else None)
 
     def status(self):

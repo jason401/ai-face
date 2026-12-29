@@ -222,6 +222,35 @@ class VideoSessionServerTests(unittest.TestCase):
         self.assertIsNone(self.device.stream_supported)
         self.assertIsNone(self.device.stream_jpeg)
 
+    def test_youngil_dark_sleep_wake_and_reconnect(self):
+        board = FakeBoard(self.master)
+        d = self.device
+        face_modes.save_settings(saver=dict(after=1, type='sleep', clock=False, slide=60),
+                                 light=dict(face_modes.LIGHT_DEFAULT, off_sleeping=True))
+        d.set_youngil_activity('0')
+        status, first = self.start(stream.AVATAR_APP)
+        self.assertEqual(status, 200)
+        d.set_youngil_activity('locked')
+        self.assertFalse(d.view()['avatar_allowed'])
+        self.assertEqual(self.request('/stream/stop', session=first['session'])[0], 200)
+        self.assertFalse(board.on)
+        self.assertIn(f'PLAY:{face_modes.SLEEPING_SLOT}', board.lines)
+        self.assertEqual(self.start(stream.AVATAR_APP)[0], 409)
+        d.set_youngil_activity('0')
+        self.assertEqual(self.start(stream.AVATAR_APP)[0], 200)
+        self.assertTrue(board.on)
+        d.close()
+        self.assertFalse(d.view()['board'])
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        tty.setraw(slave)
+        replacement = FakeBoard(master)
+        d.fd = slave
+        status, new = self.start(stream.AVATAR_APP)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(new['session'], first['session'])
+        self.assertTrue(replacement.on)
+
     def test_youngil_yields_to_video_and_receives_only_latest_mood(self):
         board = FakeBoard(self.master)
         status, first = self.start(stream.AVATAR_APP)

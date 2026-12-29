@@ -16,7 +16,7 @@ mkdir -p "$out" "$work/old/src" "$work/old/frames" "$work/new/frames" "$work/mov
 PYTHONDONTWRITEBYTECODE=1 python3 -I -c "
 import json, sys; sys.path.insert(0, 'core'); from aiface import moods
 open('$work/moods.json', 'w').write(json.dumps(moods.emotions()))"
-rig=(Face YoungilArt YoungilRender YoungilActions YoungilMotion YoungilBehavior)
+rig=(Face YoungilArt YoungilRender YoungilActions YoungilMotion YoungilBehavior YoungilLife)
 for f in $rig; do git show "${base}:app/macos/$f.swift" > "$work/old/src/$f.swift" 2>/dev/null || rm -f "$work/old/src/$f.swift"; done
 xcrun swiftc -swift-version 5 -O -o "$work/old/run" "$work"/old/src/*.swift tools/youngil_gif/compare/main.swift
 xcrun swiftc -swift-version 5 -O -o "$work/new/run" app/macos/${^rig}.swift tools/youngil_gif/compare/main.swift

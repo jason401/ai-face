@@ -46,7 +46,9 @@ precondition(StreamEncoder.rgb565(rig.frame(YoungilPose(), cap: blue, now: 0)!) 
 
 // Fixed virtual time, no USB or sleeps. Time the whole motion -> JPEG path, including
 // skipped ticks. CPU time is diagnostic only, never a pass/fail criterion.
-for id in ["calm", "sleeping", "thinking", "processing"] {
+for scenario in ["calm", "sleeping", "thinking", "processing", "autonomous"] {
+    let life = scenario == "autonomous" ? YoungilLife(seed: 7) : nil
+    let id = life == nil ? scenario : "calm"
     let motion = YoungilMotion(seed: 7)
     let encoder = StreamEncoder()
     encoder.reset(jpegAllowed: true, jpegOnly: true)
@@ -57,7 +59,7 @@ for id in ["calm", "sleeping", "thinking", "processing"] {
     for tick in 0..<900 {
         autoreleasepool {
             let now = Double(tick)/30
-            let pose = motion.step(id, frames: frames, now: now)
+            let pose = motion.step(id, frames: frames, now: now, life: life)
             let due = cadence.due(interval: motion.renderInterval)
             if motion.fast { precondition(due) }
             guard due else { return }
@@ -72,7 +74,7 @@ for id in ["calm", "sleeping", "thinking", "processing"] {
     }
     let ms = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - start) / 1e6
     precondition(sent > 0 && (id == "processing" ? rendered == 900 : rendered < 800))
-    print("Youngil 30s", id, "renders", rendered, "JPEGs", sent, "CPU ms", Int(ms))
+    print("Youngil 30s", scenario, "renders", rendered, "JPEGs", sent, "CPU ms", Int(ms))
 }
 
 var samples = 0
@@ -125,27 +127,26 @@ for (i,id) in ["sleeping","listening","waking","processing","on_it","facepalm","
 }
 print("Youngil 12 OK")
 
-// Fresh, upgrade, persisted selection, legacy data and retained 3D. No standard defaults.
+// Exercise upgrades in an isolated preferences domain.
 let suite = "local.aiface.test."+UUID().uuidString
 let defaults = UserDefaults(suiteName:suite)!
-let support = URL(fileURLWithPath:args[1]).deletingLastPathComponent().appendingPathComponent("AI Face")
-try FileManager.default.createDirectory(at:support,withIntermediateDirectories:true)
 defer { defaults.removePersistentDomain(forName:suite) }
-func resolve() -> String { YoungilPreference.resolve(defaults,support:support) }
-precondition(resolve() == "youngil")
-try Data().write(to:support.appendingPathComponent("settings.json"))
-precondition(resolve() == "youngil")
-defaults.removeObject(forKey:YoungilPreference.key)
-precondition(resolve() == "classic")
-try FileManager.default.removeItem(at:support.appendingPathComponent("settings.json"))
-precondition(resolve() == "classic")
-defaults.removeObject(forKey:YoungilPreference.key)
-defaults.set(true,forKey:"face3dOn")
-precondition(resolve() == "classic" && defaults.bool(forKey:"face3dOn"))
-defaults.removePersistentDomain(forName:suite)
-try FileManager.default.createDirectory(at:support.deletingLastPathComponent().appendingPathComponent("ESP32Face"),
-                                        withIntermediateDirectories:true)
-precondition(resolve() == "classic")
+func resolve() -> String { YoungilPreference.resolve(defaults) }
+for old in [nil, "classic", "youngil"] as [String?] {
+    for threeD in [false, true] {
+        defaults.removePersistentDomain(forName:suite)
+        defaults.set(old, forKey:YoungilPreference.key)
+        defaults.set(threeD, forKey:"face3dOn")
+        let expected = threeD ? (old ?? "classic") : "youngil"
+        precondition(resolve() == expected && defaults.bool(forKey:"face3dOn") == threeD)
+        defaults.set(false, forKey:"face3dOn")
+        precondition(resolve() == expected)
+        for pick in ["classic","youngil"] {
+            defaults.set(pick, forKey:YoungilPreference.key)
+            precondition(resolve() == pick)
+        }
+    }
+}
 precondition(!YoungilPreference.resolveCloseUp(defaults))
 defaults.set(true, forKey: YoungilPreference.closeUpKey)
 precondition(YoungilPreference.resolveCloseUp(defaults))
@@ -299,4 +300,85 @@ for id in ["calm","processing","sad","sleeping"] {
     precondition(zip(played,played.dropFirst()).allSatisfy { $0 != $1 },"\(id) \(played)")
     if id == "calm" { precondition(idle.blinks > 30 && idle.doubles > 2,"blinks \(idle.blinks) \(idle.doubles)") }
     print("Youngil", id, played.count, "moves", Set(played).count, "kinds", idle.blinks, "blinks", idle.doubles, "double")
+}
+
+// Real scheduler and rig, virtual poll clock. Exercise the no-tick interval
+// when sleep turns the display off, and cancellation even by a manual calm.
+do {
+    let life = YoungilLife(seed: 42)
+    let rig = YoungilMotion(seed: 42)
+    func observe(_ time: Double, _ idle: Double, locked: Bool = false, available: Bool = true) {
+        life.observe(YoungilActivity(idle: idle, locked: locked), available: available, now: time, hour: 10)
+    }
+    func tick(_ t: Double) {
+        _ = rig.step("calm", frames: moods["calm"]!, now: t, life: life)
+    }
+    observe(0, 0)
+    tick(0)
+    observe(180, 180)
+    tick(180)
+    precondition(life.mood == .curious)
+    observe(300, 300)
+    tick(300)
+    precondition(life.mood == .bored)
+    observe(1200, 1200, available: false)
+    observe(1500, 0)
+    for n in 0...150 {
+        // First frame after a failed stream retry and USB handshake.
+        if n % 30 == 0 { observe(1517 + Double(n)/30, 0) }
+        tick(1517 + Double(n)/30)
+    }
+    precondition(rig.history == [.stretch, .wave])
+    observe(1523, 0, locked: true, available: false)
+    observe(1524, 0)
+    tick(1524)
+    precondition(rig.playing == .stretch)
+    life.cancel()
+    _ = rig.step("calm", frames: moods["calm"]!, now: 1524.1)
+    precondition(rig.playing == nil)
+    observe(1525, 0)
+    tick(1525)
+    tick(1526)
+    _ = rig.step("processing", frames: moods["processing"]!, now: 1526.1)
+    precondition(rig.playing == nil && rig.mood == "processing")
+    precondition(rig.history.filter { $0 == .wave }.count == 1)
+    print("Youngil absence, return, unlock, manual calm and AI preemption OK")
+}
+
+do {
+    let life = YoungilLife(seed: 7)
+    let motion = YoungilMotion(seed: 7)
+    var seen = Set<YoungilLife.Mood>()
+    var cadence = YoungilCadence()
+    var draws = 0
+    let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+    for n in 0..<108000 {
+        let now = Double(n)/30
+        if n % 30 == 0 {
+            // Periodic short breaks avoid the sustained-focus suppression.
+            let idle = Double((n / 30) % 75)
+            life.observe(YoungilActivity(idle: idle, locked: false), available: true, now: now, hour: 18)
+        }
+        let p = motion.step("calm", frames: moods["calm"]!, now: now, life: life)
+        precondition(p.x.isFinite && p.y.isFinite && abs(p.x) < 12 && abs(p.y) < 25)
+        seen.insert(life.mood)
+        if cadence.due(interval: motion.renderInterval) { draws += 1 }
+        else { precondition(!motion.fast) }
+    }
+    let ms = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - start) / 1e6
+    precondition(seen.count == 6 && (20...95).contains(life.sequences))
+    precondition((1...20).contains(life.bigMoves) && (1...4).contains(life.rareMoves))
+    precondition(draws < 81000)
+    print("Youngil 1h autonomous", seen.count, "moods", life.sequences, "sequences",
+          life.bigMoves, "big", life.rareMoves, "rare", draws, "draws, motion CPU ms", Int(ms))
+    for hour in [2, 10] {
+        let focused = YoungilLife(seed: 1)
+        for n in 0...3600 {
+            let now = Double(n)
+            focused.observe(YoungilActivity(idle: 0, locked: false), available: true, now: now, hour: hour)
+            let count = focused.bigMoves + focused.rareMoves
+            _ = focused.next(now: now, busy: false, last: nil)
+            if hour == 2 || n >= 1200 { precondition(count == focused.bigMoves + focused.rareMoves) }
+        }
+    }
 }

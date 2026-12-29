@@ -223,8 +223,7 @@ def _stream_reply(device, path, headers, body):
             result = device.stream_jpeg_frame(body, session) if jpeg else device.stream_frame(body, session)
             # In-band latest target. No polling of calendar, mail or settings at frame rate.
             if result.get('streaming') and device.stream_app == stream.AVATAR_APP:
-                result['avatar'] = dict(revision=device.face_revision, emotion=device.emotion,
-                                        owner=device.owner, app_color_key=device.app_color_key)
+                result['avatar'] = device.avatar_target(time.time())
         elif path == '/stream/keepalive':
             result = device.stream_keepalive(session)
         elif path == '/stream/stats':
@@ -379,6 +378,8 @@ def main():
                     return self.reply(404, {})
                 return self.reply(200, data, kind)
             if self.path == '/view':   # for the menu bar face; no lock (a flash can hold it for minutes)
+                if self.headers.get('X-ESP-Token') == token and 'X-Youngil-Idle' in self.headers:
+                    device.set_youngil_activity(self.headers['X-Youngil-Idle'])
                 # Waiting emails (their whole text) and recent sends only with the app's token.
                 mail = (dict(mail_pending=mail_access.pending(), mail_sent=mail_access.notices(),
                              mail_organized=mail_access.organize_notices())
@@ -413,7 +414,7 @@ def main():
                 except ValueError:
                     limit = 10
                 limit = limit if 1 <= limit <= 50 else 10
-                return self.reply(200, {'text': expression_text(device.view(), limit)})
+                return self.reply(200, {'text': expression_text(device.view(youngil=False), limit)})
             if self.path.startswith('/calendar/'):   # calendar reads: token needed (personal data)
                 if self.headers.get('X-ESP-Token') != token:
                     return self.reply(403, {'message': 'Invalid token'})

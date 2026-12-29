@@ -89,6 +89,84 @@ class ViewTests(unittest.TestCase):
         face_modes.save_settings(saver=dict(after=1, type='off', clock=False, slide=60))
         self.assertEqual(self.d.view(now + 9999)['emotion'], 'happy')
 
+    def test_youngil_sleep_tracks_input_and_lock_only_in_sleep_mode(self):
+        d = self.d
+        now = d.changed + 2400
+        face_modes.save_settings(saver=dict(after=10, type='sleep', clock=False, slide=60),
+                                 light=dict(face_modes.LIGHT_DEFAULT, off_sleeping=True))
+        for value, mood, allowed in [('0', 'calm', True), ('599', 'calm', True),
+                                     ('600', 'sleepy', True), ('1199', 'sleepy', True),
+                                     ('1200', 'sleeping', False), ('0', 'calm', True),
+                                     ('locked', 'sleeping', False)]:
+            d.set_youngil_activity(value)
+            v = d.view(now)
+            self.assertEqual((v['emotion'], v['resting'], v['avatar_allowed']),
+                             (mood, mood == 'calm', allowed))
+        face_modes.save_settings(saver=dict(after=1, type='off', clock=False, slide=60))
+        self.assertTrue(d.view(now)['resting'])
+        d.set_youngil_activity('0')
+        face_modes.save_settings(saver=dict(after=1, type='clock', clock=False, slide=60))
+        self.assertEqual(d.view(now)['kind'], 'clock')
+        face_modes.save_settings(saver=dict(after=1, type='sleep', clock=False, slide=60))
+        for invalid in ('off', '-1', 'nan', '9999999', ''):
+            d.set_youngil_activity(invalid)
+            self.assertEqual(d.view(now)['emotion'], 'sleeping')
+        with patch.object(time, 'monotonic', return_value=10):
+            d.set_youngil_activity('0')
+        with patch.object(time, 'monotonic', return_value=16):
+            self.assertEqual(d.view(now)['emotion'], 'sleeping')
+
+    def test_youngil_commands_preempt_life_without_rewriting_history(self):
+        from aiface import history
+        by = {m['id']: m for m in face_modes.emotions()}
+        d = self.d
+        d.set_youngil_activity('0')
+        d.show_emotion(self.happy, 'user', record=False)  # automatic update announcement
+        self.assertEqual(d.view(d.changed + 1)['emotion'], 'happy')
+        self.assertTrue(d.view(d.changed + 13)['resting'])
+        d.show_emotion(by['calm'], 'user')
+        self.assertFalse(d.view(d.changed + 900)['resting'])
+        d.show_emotion(by['processing'], 'gpt', app_color_key='codex')
+        self.assertEqual(d.avatar_target(d.changed + 1)['emotion'], 'calm')
+        self.assertEqual(d.view(d.changed + 1)['owner'], 'user')
+        d.set_youngil_activity('locked')
+        v = d.view(d.changed + 100)
+        self.assertEqual((v['emotion'], v['app_color_key']), ('processing', 'codex'))
+        self.assertEqual(d.view(d.changed + 181)['emotion'], 'sleeping')
+        d.show_emotion(self.happy, 'gpt', app_color_key='codex')
+        self.assertEqual(d.view(d.changed + 6)['emotion'], 'happy')
+        d.set_youngil_activity('0')
+        before = history.recent(10)
+        self.assertEqual(d.view(d.manual_face[1] + 16)['emotion'], 'happy')
+        v = d.view(d.changed + 18)
+        self.assertEqual((v['resting'], v['emotion'], v['app_color_key']), (True, 'calm', None))
+        self.assertEqual((d.emotion, d.owner, history.recent(10)), ('happy', 'gpt', before))
+        mcp = d.view(d.changed + 18, youngil=False)
+        self.assertEqual((mcp['emotion'], mcp['owner']), ('happy', 'gpt'))
+        d.set_youngil_activity('off')
+        self.assertEqual(d.view(d.changed + 13)['emotion'], 'happy')
+
+    def test_youngil_screen_swipes_and_native_fallback(self):
+        d = self.d
+        d.set_youngil_activity('0')
+        d.show_emotion(self.happy, 'user')
+        d.event('EVT SCREEN:fire')
+        d.event('EVT SCREEN:face')
+        self.assertEqual(d.view(d.changed + 60)['emotion'], 'happy')
+        d.set_mode('CLOCK')  # explicit mode command clears the previous expression
+        d.event('EVT SCREEN:face')
+        self.assertTrue(d.view()['resting'])
+        d.show_emotion(self.happy, 'gpt')
+        with patch.object(time, 'time', return_value=d.changed + 30):
+            d.event('EVT SCREEN:fire')
+            d.event('EVT SCREEN:face')
+            self.assertTrue(d.view()['resting'])  # no replay of stale AI commands
+            d.stream_jpeg = False
+            self.assertEqual(d.view()['emotion'], 'happy')
+            d.stream_jpeg = True
+            d.streaming, d.stream_app = True, 'another app'
+            self.assertEqual(d.view()['emotion'], 'happy')
+
     def test_history_and_mono(self):
         from aiface import history
         self.d.show_emotion(self.happy, 'claude')

@@ -73,7 +73,7 @@ def build_fixture(tmp):
     swift = ROOT / 'app/macos'
     exe = Path(tmp) / 'check'
     paths = ['Face', 'StreamEncoder', 'YoungilArt', 'YoungilRender', 'YoungilActions', 'YoungilMotion',
-             'YoungilBehavior', 'YoungilPreference', 'YoungilMenuIcon']
+             'YoungilBehavior', 'YoungilLife', 'YoungilPreference', 'YoungilMenuIcon']
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-O', '-o', exe,
                     *(swift / (p+'.swift') for p in paths),
                     ROOT / 'tools/tests/youngil_check/MenuIcon.swift',

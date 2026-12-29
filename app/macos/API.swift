@@ -30,9 +30,10 @@ final class API {
     }
 
     /// GET; `done` runs on the main thread with the body, or nil on any failure.
-    func get(_ path: String, timeout: TimeInterval = 5, done: @escaping (Data?) -> Void) {
+    func get(_ path: String, timeout: TimeInterval = 5, headers: [String: String] = [:], done: @escaping (Data?) -> Void) {
         guard let u = url(path) else { done(nil); return }
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         req.setValue(token, forHTTPHeaderField: "X-ESP-Token")   // calendar reads need it
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             let ok = (resp as? HTTPURLResponse)?.statusCode == 200
@@ -40,8 +41,8 @@ final class API {
         }.resume()
     }
 
-    func getJSON(_ path: String, timeout: TimeInterval = 5, done: @escaping (Any?) -> Void) {
-        get(path, timeout: timeout) { data in
+    func getJSON(_ path: String, timeout: TimeInterval = 5, headers: [String: String] = [:], done: @escaping (Any?) -> Void) {
+        get(path, timeout: timeout, headers: headers) { data in
             guard let data = data else { done(nil); return }
             done(try? JSONSerialization.jsonObject(with: data, options: []))
         }

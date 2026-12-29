@@ -9,6 +9,8 @@ enum Youngil2D {
     static var enabled: Bool { menuIcon && !(Face3D.supported && Face3D.wanted) }
     static let stream = VideoStreamController(makeSource: { _ in YoungilSource() }, appName:"AI Face Youngil")
     static let motion = YoungilMotion(seed:UInt64(Date().timeIntervalSince1970))
+    private static let life = YoungilLife(seed: UInt64.random(in: 1...UInt64.max))
+    private static var autonomous = false
     private static var retry = 0.0
     private static var showFailure = false
     private static var current = "calm"
@@ -25,9 +27,20 @@ enum Youngil2D {
     private static let fire = Campfire()
     private static let renderer = YoungilArt.shared.map(YoungilRender.init)
 
+    // Once per /view poll, never per frame. Only the aggregate age leaves this process.
+    static func sampleActivity() -> YoungilActivity? {
+        guard enabled, !API.preview else { return nil }
+        let events: [CGEventType] = [.keyDown, .flagsChanged, .mouseMoved, .leftMouseDown,
+                                     .rightMouseDown, .otherMouseDown, .scrollWheel,
+                                     .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        let age = events.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min()
+        guard let age, age.isFinite, age >= 0 else { return nil }
+        return YoungilActivity(idle: min(age, 604800), locked: MirrorInput.screenLocked)
+    }
+
     static func install() {
         guard !API.preview else { return }
-        choice = YoungilPreference.resolve(.standard,support:Deployment.support)
+        choice = YoungilPreference.resolve(.standard)
         closeUp = YoungilPreference.resolveCloseUp(.standard)
         stream.onStateChange = { state in
             guard case .finished(_,let reason) = state else { return }
@@ -51,6 +64,11 @@ enum Youngil2D {
         let serial = v["revision"] as? Int ?? 0
         guard serial >= revision else { return }
         revision = serial
+        // In-band expression replies don't include "resting". Preempt a
+        // sequence immediately, including on a direct request for calm.
+        autonomous = v["resting"] as? Bool == true && v["kind"] as? String == "face"
+            && v["avatar_allowed"] as? Bool == true && v["install_pending"] as? Bool != true
+        if !autonomous { life.cancel() }
         if v["kind"] as? String != "photo" { timedPhoto = nil }
         let id = v["resting"] as? Bool == true ? "calm" : v["emotion"] as? String ?? ""
         guard !id.isEmpty else { return }
@@ -62,10 +80,13 @@ enum Youngil2D {
         }
     }
 
-    static func update(_ v: [String:Any], now: Double) {
+    static func update(_ v: [String:Any], now: Double, activity: YoungilActivity?) {
         // Ignore the entire stale snapshot, including the saver photo and lease decision.
         guard (v["revision"] as? Int ?? 0) >= revision else { return }
         receive(v)
+        if !enabled || VideoStreamController.shared.state.active { autonomous = false }
+        life.observe(enabled ? activity : nil, available: autonomous,
+                     now: ProcessInfo.processInfo.systemUptime, hour: Calendar.current.component(.hour, from: Date()))
         showFailure = v["board"] as? Bool == true && v["avatar_supported"] as? Bool != false
         guard enabled, v["board"] as? Bool == true, v["avatar_allowed"] as? Bool == true,
               v["install_pending"] as? Bool != true, !VideoStreamController.shared.state.active,
@@ -111,7 +132,7 @@ enum Youngil2D {
 
     fileprivate static func advance(_ now: Double) -> Int {
         if timedPhoto != nil { return 5 }
-        _ = motion.step(current, frames: frames, now: now)
+        _ = motion.step(current, frames: frames, now: now, life: autonomous ? life : nil)
         return latestCharacter == nil ? 1 : motion.renderInterval
     }
 
