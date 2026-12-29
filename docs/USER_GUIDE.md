@@ -22,7 +22,7 @@ The interface follows the Mac's preferred language: Korean on Korean systems and
 
 On a fresh installation the panel, expression picker and connected JPEG-streaming LCD show Youngil. The menu bar shows just Youngil’s head, even when 3D is on. Before you choose an expression, Youngil smiles and blinks. Upgrades keep Classic and the existing 3D switch. Select **Settings → Appearance → 2D character → Youngil / Classic** to switch. The cube button still controls 3D.
 
-The cap uses the connected app's color and defaults to blue for manual choices. All 78 expression IDs work as before. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
+The LCD shows the full character. The cap and thin LCD ring use the connected app's color and default to blue for manual choices. The panel shows a live close-up of the head and upper body. The picker shows a still from each of the 78 animations. The Mac animates the character locally. A video, a manually selected screen or a timer can temporarily replace the character. Before connection, after disconnect, or on boards without streaming support, the board uses its built-in display.
 
 ## Menu bar panel
 

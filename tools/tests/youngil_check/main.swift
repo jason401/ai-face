@@ -18,7 +18,7 @@ if args.contains("--pipe") {
             let id = schedule.last(where:{ $0.0 <= t })!.1
             let p = demo.step(id,frames:moods[id]!,now:t)
             let cap: NSColor = t > 4.8 && t < 6.1 ? .systemCyan : blue
-            let image = rig.frame(p,cap:cap,now:t)!
+            let image = rig.frame(p,cap:cap,now:t,ownerRing:true)!
             let pixels = StreamEncoder.rgb565(image)!
             let payload = encoder.next(pixels,image:{ image })
             precondition(payload == nil || payload?.contentType == "image/jpeg")
@@ -38,7 +38,7 @@ for id in sequence {
         try autoreleasepool {
             let p = demo.step(id,frames:moods[id]!,now:elapsed)
             let cap: NSColor = id == "processing" && tick < 40 ? .systemCyan : blue
-            let image = rig.frame(p,cap:cap,now:elapsed)!
+            let image = rig.frame(p,cap:cap,now:elapsed,ownerRing:true)!
             if id == "happy" && tick == count-1 { precondition(p.jump > 12) }
             if id == "worried" && tick == 0 { precondition(p.jump > 12 && p.fx == FX_SWEAT) }
             if id == "worried" && tick == 25 { precondition(p.jump == 0 && p.keyboard < 0.01) }
@@ -152,6 +152,41 @@ func inspect(_ image: CGImage, _ id: String) {
     }
     precondition(lit > 9000 && outside == 0,"\(id) lit=\(lit) outside=\(outside)")
 }
+// Compare picker stills with an independent 30 Hz playback, including delayed eye changes.
+let beats = ["happy": 13, "waking": 36, "processing": 20, "love": 20, "dazed": 48, "triumph": 20]
+for id in ids {
+    autoreleasepool {
+        let frames = moods[id]!
+        let still = rig.pickerFrame(id, frames: frames, cap: blue)!
+        inspect(still, id)
+        if let tick = beats[id] {
+            let playback = YoungilMotion()
+            for n in 0...tick { _ = playback.step(id, frames: frames, now: Double(n)/30) }
+            let reference = rig.frame(playback.pose, cap: blue, now: Double(tick)/30)!
+            precondition(StreamEncoder.rgb565(still) == StreamEncoder.rgb565(reference), id)
+        }
+        checkPortrait(still, side: 40)
+        checkPortrait(still, side: 56)
+    }
+}
+for cap in [blue, NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)] {
+    let lcd = rig.frame(YoungilPose(), cap: cap, now: 0, ownerRing: true)!
+    inspect(lcd, "owner ring")
+    let plain = rig.frame(YoungilPose(), cap: cap, now: 0)!
+    let bytes = lcd.dataProvider!.data!
+    let data = CFDataGetBytePtr(bytes)!
+    for x in [0, 1, 2, 3, 236, 237, 238, 239] {
+        let i = 120*lcd.bytesPerRow + x*4
+        let inside = [1, 2, 237, 238].contains(x)
+        let color = inside ? cap : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        for (channel, value) in [color.redComponent, color.greenComponent, color.blueComponent].enumerated() {
+            precondition(abs(CGFloat(data[i+channel]) - value*255) < 5, "ring x=\(x)")
+        }
+    }
+    checkPortrait(lcd, side: 56, matching: plain)
+    checkPortrait(lcd, side: 40, matching: plain)
+}
+print("Youngil 78 picker stills, 40/56 pt portraits and 2 px LCD ring OK")
 let live = YoungilMotion()
 var clock = 0.0
 for id in ids {

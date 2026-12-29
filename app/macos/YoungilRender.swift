@@ -64,7 +64,39 @@ struct YoungilRender {
         return ((p0, q0, m), (m, q1, p2))
     }
 
-    func frame(_ p: YoungilPose, cap: NSColor, now: Double) -> CGImage? {
+    /// Advance a separate rig at the live cadence. Skipping straight to the still would
+    /// miss eye switches, intermediate keyframes and the lead-in to each gesture.
+    func pickerFrame(_ id: String, frames: [Frame], cap: NSColor) -> CGImage? {
+        let motion = YoungilMotion()
+        let tick: Int
+        switch id {
+        case "happy": tick = 13    // apex
+        case "surprised", "furious": tick = 9    // first reaction
+        case "waking": tick = 36   // full stretch
+        default:
+            // Let slow expressions like dazed reach their first pose before the first blink.
+            let moveMS = frames.first?.v[F.move] ?? 0
+            tick = max(20, min(48, moveMS * 30 / 1000 + 3))
+        }
+        for i in 0...tick {
+            _ = motion.step(id, frames: frames, now: Double(i) / 30)
+        }
+        return frame(motion.pose, cap: cap, now: Double(tick) / 30)
+    }
+
+    /// The 56 pt panel and 40 pt picker share the same 1.38x upper-body crop.
+    static func preview(_ image: CGImage, side: CGFloat, portrait: Bool) -> NSImage {
+        let crop = CGRect(x: 33, y: 9, width: 174, height: 174)
+        let framed = portrait ? (image.cropping(to: crop) ?? image) : image
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(ovalIn: rect).addClip()
+            NSGraphicsContext.current?.cgContext.interpolationQuality = .high
+            NSGraphicsContext.current?.cgContext.draw(framed, in: rect)
+            return true
+        }
+    }
+
+    func frame(_ p: YoungilPose, cap: NSColor, now: Double, ownerRing: Bool = false) -> CGImage? {
         guard let c = CGContext(data: nil, width: 240, height: 240, bitsPerComponent: 8, bytesPerRow: 960,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -490,6 +522,12 @@ struct YoungilRender {
         }
 
         effects(p.fx, c, now)
+        // Streaming replaces the firmware's face layer, including its 117–119 px ring.
+        if ownerRing {
+            c.setStrokeColor(cap.cgColor)
+            c.setLineWidth(2)
+            c.strokeEllipse(in: CGRect(x: 2, y: 2, width: 236, height: 236))
+        }
         return c.makeImage()
     }
 

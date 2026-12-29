@@ -14,7 +14,7 @@ The GitHub download is the starting point. Once installed, choose **Settings →
 
 ## What you can do on the Mac
 
-- **Youngil (Beta).** New installations show Youngil’s head in the menu bar and the full character in the panel and on JPEG-streaming round displays. Choose **Settings → Appearance → 2D character** to switch between Youngil and Classic. Existing installations keep their look. [How it works](docs/YOUNGIL.md)
+- **Youngil (Beta).** New installations show Youngil’s head in the menu bar, a close-up in the panel and expression picker, and the full animated character on JPEG-streaming round displays. Choose **Settings → Appearance → 2D character** to switch between Youngil and Classic. Existing installations keep their look. [How it works](docs/YOUNGIL.md)
 
 - **Use the face.** Pick from 78 animated expressions, choose a color or monochrome menu bar display, and use the panel to start a timer or manage shared folders. Click the color dot next to an app in **Settings → AI → Connected apps** to choose its color for Youngil’s cap or the Classic ring.
 - **See expression history.** Browse day, week, month or year. Optionally combine history across your Macs using iCloud Drive. History records the time, expression and who picked it.

@@ -11,6 +11,24 @@ private func bitmap(_ w: Int, _ h: Int, draw: (CGContext) -> Void) -> CGImage {
     return context.makeImage()!
 }
 
+func checkPortrait(_ image: CGImage, side: Int, matching plain: CGImage? = nil) {
+    let size = side * 2
+    func render(_ source: CGImage) -> [UInt8] {
+        let preview = YoungilRender.preview(source, side: CGFloat(side), portrait: true)
+        let raster = bitmap(size, size) { context in
+            context.scaleBy(x: 2, y: 2)
+            preview.draw(in: NSRect(origin: .zero, size: preview.size))
+        }
+        return Array(raster.dataProvider!.data! as Data)
+    }
+    let rgba = render(image)
+    let center = (size/2 * size + size/2)*4
+    precondition(rgba[3] == 0 && rgba[center+3] == 255)
+    let warm = stride(from: 0, to: rgba.count, by: 4).filter { rgba[$0] > 100 }.count
+    precondition(warm > size * size / 8, "empty portrait")
+    if let plain { precondition(rgba == render(plain), "LCD ring visible in portrait") }
+}
+
 func checkMenuIcon(_ moods: [String: [Frame]], output: URL?) throws {
     let smile = YoungilMenuIcon.restingPose(now: 0)
     func icon(_ view: FaceView, _ pose: Pose, recording: Bool = false) -> CGImage {

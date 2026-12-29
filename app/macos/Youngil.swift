@@ -16,7 +16,11 @@ enum Youngil2D {
     private static var colorKey: String?
     private static var revision = -1
     private static var frames = [Frame]()
-    private static var timedPhoto: CGImage?
+    // Share the source's latest character with the panel, independently of USB acknowledgements.
+    private static var latestCharacter: CGImage?
+    private static var timedPhoto: CGImage? {
+        didSet { if timedPhoto != nil { latestCharacter = nil } }
+    }
     private static let fire = Campfire()
     private static var renderer: YoungilRender? { YoungilArt.shared.map(YoungilRender.init) }
 
@@ -25,6 +29,7 @@ enum Youngil2D {
         choice = YoungilPreference.resolve(.standard,support:Deployment.support)
         stream.onStateChange = { state in
             guard case .finished(_,let reason) = state else { return }
+            latestCharacter = nil
             let wait: Double
             switch reason {
             case .failed: wait = 15
@@ -95,40 +100,26 @@ enum Youngil2D {
         return nil
     }
 
-    static func sample(_ now: Double) -> CGImage? {
+    static func sample(_ now: Double, forBoard: Bool = false) -> CGImage? {
         if let timedPhoto { return timedPhoto }
         let pose = motion.step(current,frames:frames,now:now)
         let cap: NSColor
         if let key = colorKey { cap = AppRingColors.shared.color(for:key) }
         else if owner == "user" { cap = YoungilMenuIcon.blue }
         else { cap = ownerColor(owner) }
-        return renderer?.frame(pose,cap:cap,now:now)
+        let image = renderer?.frame(pose, cap: cap, now: now, ownerRing: forBoard)
+        if forBoard { latestCharacter = image }
+        return image
     }
 
-    /// Portrait crop for compact circular previews (56x56 popover, 40x40 face picker): 1.38x zoom on head + upper torso.
-    static let portraitCrop = CGRect(x: 33, y: 9, width: 174, height: 174)
+    static func preview(side: CGFloat, id: String, mood: [String:Any]) -> NSImage? {
+        guard let image = renderer?.pickerFrame(id, frames: framesOf(mood), cap: YoungilMenuIcon.blue) else { return nil }
+        return YoungilRender.preview(image, side: side, portrait: true)
+    }
 
-    static func preview(side: CGFloat, id: String? = nil, mood: [String:Any]? = nil, portrait: Bool = true) -> NSImage? {
-        let image: CGImage?
-        let isCharacter: Bool
-        if let id, let mood {
-            let rig = YoungilMotion(), list = framesOf(mood)
-            _ = rig.step(id,frames:list,now:0)
-            let pose = rig.step(id,frames:list,now:id == "happy" ? 0.44 : 0.65)
-            image = renderer?.frame(pose,cap:YoungilMenuIcon.blue,now:0.65)
-            isCharacter = true
-        } else {
-            image = stream.previewImage ?? sample(ProcessInfo.processInfo.systemUptime)
-            isCharacter = timedPhoto == nil
-        }
-        guard let image else { return nil }
-        let framed = (portrait && isCharacter) ? (image.cropping(to: portraitCrop) ?? image) : image
-        return NSImage(size:NSSize(width:side,height:side),flipped:false) { rect in
-            NSBezierPath(ovalIn:rect).addClip()
-            NSGraphicsContext.current?.cgContext.interpolationQuality = .high
-            NSGraphicsContext.current?.cgContext.draw(framed,in:rect)
-            return true
-        }
+    static func preview(side: CGFloat) -> NSImage? {
+        guard let image = latestCharacter ?? sample(ProcessInfo.processInfo.systemUptime) else { return nil }
+        return YoungilRender.preview(image, side: side, portrait: timedPhoto == nil)
     }
 }
 
@@ -159,7 +150,7 @@ private final class YoungilSource: VideoFrameSource {
         // Keep full 30 fps while JPEG streaming is active; halve idle frames only on raw-only boards.
         if skip && !Youngil2D.motion.fast && !Youngil2D.stream.fullRateTarget && sequence > 0 { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard let image = Youngil2D.sample(now), let pixels = StreamEncoder.rgb565(image) else {
+        guard let image = Youngil2D.sample(now, forBoard: true), let pixels = StreamEncoder.rgb565(image) else {
             onError?(.playbackFailed(L("Youngil artwork unavailable. Choose Classic in Appearance.")))
             return
         }
